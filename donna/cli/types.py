@@ -20,10 +20,9 @@ from donna.workspaces.artifacts import has_donna_artifact_extension
 
 
 def _parse_raw_artifact_path(value: str) -> str:
-    normalized = value.strip()
-    if not normalized:
+    if not value:
         raise typer.BadParameter("Artifact path must not be empty.")
-    return normalized
+    return value
 
 
 def _artifact_filename(value: str) -> str:
@@ -58,11 +57,10 @@ def _parse_action_request_id(value: str) -> ActionRequestId:
 
 
 def _parse_input_path(value: str) -> PathInput:
-    normalized = value.strip()
-    if normalized == "-":
+    if value == "-":
         return PathInput(pathlib.Path("-"))
 
-    path = pathlib.Path(normalized).expanduser()
+    path = pathlib.Path(value).expanduser()
     if not path.exists():
         raise typer.BadParameter(f"Input path '{value}' does not exist.")
     if not path.is_file():

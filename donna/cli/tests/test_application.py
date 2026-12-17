@@ -54,13 +54,13 @@ class TestApp:
 class TestMain:
     @pytest.fixture
     def initialized_settings(self, isolated_settings: None) -> None:
-        """Keep the label unset so main must initialize it."""
+        """Leave the tool name unset so main must initialize it."""
 
     @pytest.mark.parametrize(
         ("arguments", "exit_code"),
         [(["skill"], 0), (["--protocol", "invalid", "version"], 1)],
     )
-    def test_initializes_label_before_parsing(
+    def test_initializes_tool_name_before_parsing(
         self,
         mocker: MockerFixture,
         capsys: pytest.CaptureFixture[str],

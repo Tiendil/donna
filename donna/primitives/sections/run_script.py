@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess  # noqa: S404
 import tempfile
 from typing import TYPE_CHECKING, ClassVar, cast
@@ -64,9 +65,21 @@ class RunScriptInvalidExitCode(ArtifactValidationError):
     code: str = "donna.workflows.run_script_invalid_exit_code"
     message: str = "Run script operation `{error.section_id}` has invalid exit code `{error.exit_code}`."
     ways_to_fix: list[str] = [
-        'Use integer exit code keys in `goto_on_code` (e.g., `"1" = "next_op"`).',
+        'Use nonzero decimal keys such as `"2"` without spaces, a plus sign or leading zeros.',
     ]
     exit_code: str
+
+
+class RunScriptExecutionFailed(core_errors.EnvironmentError):
+    code: str = "donna.workflows.run_script_execution_failed"
+    message: str = "Could not execute script `{error.section_id}` in `{error.artifact_id}`. {error.reason}"
+    ways_to_fix: list[str] = [
+        "Put a shebang such as `#!/bin/sh` before any comments or commands.",
+        "Check that the interpreter is available and the temporary directory allows execution.",
+    ]
+    artifact_id: ArtifactId
+    section_id: SectionId
+    reason: str
 
 
 class RunScriptConfig(OperationConfig):
@@ -146,6 +159,7 @@ class RunScript(MarkdownSectionMixin, OperationKind):
     ) -> Result[list["Change"]]:
         from donna.machine.changes import ChangeAddWorkUnit, ChangeSetTaskContext
 
+        self.validate_section(artifact, section_id).unwrap()
         operation = artifact.get_section(section_id).unwrap()
         meta = cast(RunScriptMeta, operation.meta)
 
@@ -155,11 +169,17 @@ class RunScript(MarkdownSectionMixin, OperationKind):
         output.get().journal(f"Run script `{operation.title}`", actor_id="donna").unwrap()
 
         project_dir = project_config.get().project_dir
-        stdout, stderr, exit_code = _run_script(
-            script=script,
-            timeout=meta.timeout,
-            project_dir=project_dir,
-        )
+        try:
+            stdout, stderr, exit_code = _run_script(
+                script=script,
+                timeout=meta.timeout,
+                project_dir=project_dir,
+            )
+        except OSError as exc:
+            error = RunScriptExecutionFailed(
+                artifact_id=artifact.id, section_id=section_id, reason=exc.strerror or str(exc)
+            )
+            return Err([error.with_cause(exc)])
 
         output.get().journal(
             f"Script finished `{operation.title}`, exit code: {exit_code}, "
@@ -196,9 +216,9 @@ class RunScript(MarkdownSectionMixin, OperationKind):
             errors.append(RunScriptMissingGotoOnFailure(artifact_id=artifact.id, section_id=section_id))
 
         for code in meta.goto_on_code:
-            try:
-                parsed = int(code)
-            except ValueError:
+            if code == "0":
+                errors.append(RunScriptGotoOnCodeIncludesZero(artifact_id=artifact.id, section_id=section_id))
+            elif not re.fullmatch(r"-?[1-9][0-9]*", code):
                 errors.append(
                     RunScriptInvalidExitCode(
                         artifact_id=artifact.id,
@@ -206,10 +226,6 @@ class RunScript(MarkdownSectionMixin, OperationKind):
                         exit_code=code,
                     )
                 )
-                continue
-
-            if parsed == 0:
-                errors.append(RunScriptGotoOnCodeIncludesZero(artifact_id=artifact.id, section_id=section_id))
 
         if errors:
             return Err(errors)
@@ -222,7 +238,8 @@ def _run_script(script: str, timeout: int, project_dir: ProjectRootPath) -> tupl
 
     try:
         with tempfile.NamedTemporaryFile("w", prefix="donna-script-", delete=False) as temp:
-            temp.write(script)
+            trimmed = script.lstrip()
+            temp.write(trimmed if trimmed.startswith("#!") else script)
             temp.flush()
             temp_path = temp.name
 

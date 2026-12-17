@@ -57,7 +57,7 @@ class SessionStateCell(UniformCell):
 
         return cell_type.build_markdown(
             kind="session_state_status",
-            content=message,
+            content=message.strip(),
             tasks=self.tasks,
             queued_work_units=self.queued_work_units,
             pending_action_requests=self.pending_action_requests,

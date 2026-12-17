@@ -1,10 +1,12 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 from llm_tool_cli.config.runtime import RuntimeConfig, runtime_config
 from llm_tool_cli.core.errors import EnvironmentErrors
 from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.output import output
+from llm_tool_cli.paths import CacheRootPath
 from llm_tool_cli.protocol import Protocol
 
 from donna.context.tests.helpers import FakeOutputEmitter
@@ -96,6 +98,6 @@ def services_scope(value: MachineServices) -> Iterator[None]:
         caches.scope(value.caches),
         output.scope(value.output),
         execution_context.scope(ExecutionContext()),
-        runtime_config.scope(RuntimeConfig(protocol=Protocol.human)),
+        runtime_config.scope(RuntimeConfig(protocol=Protocol.human, cache_dir=CacheRootPath(Path("/cache")))),
     ):
         yield

@@ -24,7 +24,7 @@ class TestRenderedArtifactCell:
         assert rendered.model_dump(exclude={"id"}) == {
             "kind": "rendered_artifact",
             "media_type": "text/markdown",
-            "content": content.strip(),
+            "content": content,
             "meta": {"type": "rendered_artifact"},
         }
         assert project(cell, protocol).id != rendered.id

@@ -92,7 +92,6 @@ Entities SHOULD inherit its base unless direct Pydantic use has a specific reaso
 
 Shared defaults SHOULD:
 
-- strip surrounding string whitespace.
 - validate defaults.
 - reject unknown fields.
 - prefer immutable values.

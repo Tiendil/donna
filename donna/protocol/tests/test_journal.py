@@ -2,7 +2,7 @@ import json
 import subprocess  # noqa: S404
 
 import pytest
-from llm_tool_cli.core.settings import ToolLabel
+from llm_tool_cli.core.entities import ToolName
 from llm_tool_cli.output.journal import CommandJournalProcessor
 from llm_tool_cli.protocol import Protocol
 from llm_tool_cli.protocol.output_cells.base import RenderContext
@@ -24,35 +24,44 @@ class TestJournalCell:
         ],
     )
     def test_render__preserves_compact_context(self, protocol: Protocol, expected: str) -> None:
-        context = RenderContext(index=0, total=1, tool_label=ToolLabel("TEST"))
+        context = RenderContext(index=0, total=1, tool_name=ToolName("test"))
         assert journal_record().render(protocol)[0].render(context).decode() == expected
 
     @pytest.mark.parametrize("protocol", list(Protocol))
     def test_render__multiline_message_is_preserved_and_displayed_on_one_line(self, protocol: Protocol) -> None:
-        cell = journal_record(message="  line\nnext\rfinal  ")
-        context = RenderContext(index=0, total=1, tool_label=ToolLabel("TEST"))
+        message = "\t  line\nnext\rfinal  \n"
+        cell = journal_record(message=message)
+        context = RenderContext(index=0, total=1, tool_name=ToolName("test"))
         text = cell.render(protocol)[0].render(context).decode()
         assert len(text.splitlines()) == 1
         if protocol == Protocol.automation:
             record = json.loads(text)
             assert record == cell.model_dump(mode="json")
-            assert record["message"] == "line\nnext\rfinal"
+            assert record["message"] == message
         else:
-            assert r"line\nnext\rfinal" in text
+            assert text.endswith(" line\\nnext\\rfinal\n")
+            assert "  line" not in text
 
     def test_render__missing_context_uses_placeholders(self) -> None:
         cell = journal_record(
             actor_id=None, current_task_id=None, current_work_unit_id=None, current_operation_id=None
         )
-        context = RenderContext(index=0, total=1, tool_label=ToolLabel("TEST"))
+        context = RenderContext(index=0, total=1, tool_name=ToolName("test"))
         assert cell.render(Protocol.human)[0].render(context).decode() == "10:30:45 [-] <-> Completed step\n"
         assert (
             cell.render(Protocol.llm)[0].render(context).decode()
             == "2026-05-18T10:30:45+00:00 [-] <-> [-] [-] Completed step\n"
         )
 
+    def test_render__whitespace_only_message_is_empty_only_in_compact_text(self) -> None:
+        cell = journal_record(message=" \t\n")
+
+        assert cell.human_line().endswith("<agent>")
+        assert cell.llm_line().endswith("[@/workflow.donna.md:operation]")
+        assert cell.to_journal_record().message == " \t\n"
+
     def test_render__automation_keeps_existing_fields(self) -> None:
-        context = RenderContext(index=0, total=1, tool_label=ToolLabel("TEST"))
+        context = RenderContext(index=0, total=1, tool_name=ToolName("test"))
         record = json.loads(journal_record().render(Protocol.automation)[0].render(context))
         assert record == {
             "timestamp": "2026-05-18T10:30:45Z",
@@ -85,7 +94,7 @@ class TestJournalCell:
                 "task-42-Q",
                 "work-unit-7-h",
                 "@/workflow.donna.md:operation",
-                "first\nsecond",
+                "  first\nsecond\n  ",
             ],
             check=False,
             capture_output=True,

@@ -6,11 +6,12 @@ from llm_tool_cli.config.project import project_config
 from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.paths import (
-    FileGlobPattern,
+    ProjectGlobPattern,
     ProjectPathId,
     RelativeProjectPath,
     ResolvedProjectPath,
-    enumerate_files,
+    enumerate_project_files,
+    resolve_inside_project,
     resolve_project_path,
 )
 from llm_tool_cli.paths.errors import InvalidProjectPath
@@ -69,11 +70,11 @@ def walk_filesystem(workflow_dirs: Sequence[RelativeProjectPath]) -> Result[list
     root = project_config.get().project_dir
     artifacts: list[ArtifactId] = []
     for workflow_dir in workflow_dirs:
-        resolve_project_path("@/" + workflow_dir.as_posix(), root).unwrap()
-        pattern = FileGlobPattern("@/" + glob.escape(workflow_dir.as_posix()) + "/**/*")
-        artifacts.extend(
-            ArtifactId(path) for path in enumerate_files(root, pattern).unwrap() if validate_artifact_id(path)
-        )
+        # Check the literal path first because enumeration skips symlinks matched by glob character classes.
+        resolve_inside_project(root / workflow_dir, root).unwrap()
+        pattern = ProjectGlobPattern.parse("@/" + glob.escape(workflow_dir.as_posix()) + "/**/*").unwrap()
+        paths = enumerate_project_files(root, pattern).unwrap()
+        artifacts.extend(ArtifactId(path) for path in paths if validate_artifact_id(path))
     return Ok(artifacts)
 
 

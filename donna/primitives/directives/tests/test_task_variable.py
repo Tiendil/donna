@@ -39,6 +39,14 @@ class TestTaskVariable:
         assert result.is_ok()
         assert result.unwrap() == 42
 
+    def test_render_execute__preserves_whitespace_in_names_and_values(self) -> None:
+        context = make.template_context(task_context={"answer": "other", " answer ": "  yes\n"})
+        directive = TaskVariable(analyze_id="task_variable")
+
+        args = directive._prepare_arguments(context, " answer ").unwrap()
+
+        assert directive.render_execute(context, *args).unwrap() == "  yes\n"
+
     def test_render_execute__returns_value_from_current_task_context(self) -> None:
         current_task = type("CurrentTask", (), {"context": {"answer": "yes"}})()
 

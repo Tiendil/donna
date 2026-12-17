@@ -9,12 +9,19 @@ class JournalCell(BaseJournalCell):
     current_work_unit_id: WorkUnitId | None = None
     current_operation_id: ArtifactSectionId | None = None
 
+    def _message_suffix(self) -> str:
+        message = self.message.strip()
+        return f" {message}" if message else ""
+
     def human_line(self) -> str:
         task = self.current_task_id.short if self.current_task_id is not None else "-"
-        return f"{self.timestamp.time().isoformat('seconds')} [{task}] <{self.actor_id or '-'}> {self.message}"
+        return (
+            f"{self.timestamp.time().isoformat('seconds')} [{task}] <{self.actor_id or '-'}>"
+            f"{self._message_suffix()}"
+        )
 
     def llm_line(self) -> str:
         return (
             f"{self.timestamp.isoformat()} [{self.current_task_id or '-'}] <{self.actor_id or '-'}> "
-            f"[{self.current_work_unit_id or '-'}] [{self.current_operation_id or '-'}] {self.message}"
+            f"[{self.current_work_unit_id or '-'}] [{self.current_operation_id or '-'}]{self._message_suffix()}"
         )

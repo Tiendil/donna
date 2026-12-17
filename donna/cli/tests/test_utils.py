@@ -196,13 +196,14 @@ class TestCommandContext:
     def test_workspace_setup__keeps_runtime_and_loaded_settings_together(
         self, mocker: MockerFixture, tmp_path: pathlib.Path
     ) -> None:
-        observed: list[tuple[Protocol, pathlib.Path, pathlib.Path, pathlib.Path]] = []
+        observed: list[tuple[Protocol, pathlib.Path, pathlib.Path, pathlib.Path, pathlib.Path]] = []
 
         def observe(*args: object, **kwargs: object) -> Result[list[Artifact]]:
             project = project_config.get()
             observed.append(
                 (
                     runtime_config.get().protocol,
+                    runtime_config.get().cache_dir,
                     project.config_path,
                     project.project_dir,
                     workspace_config.config.get().session_dir,
@@ -221,10 +222,14 @@ class TestCommandContext:
                 config_path = root / "custom.toml"
                 config_path.write_text(f'session_dir = "{name}"\nworkflow_dirs = []\n', encoding="utf-8")
 
-                result = helpers.invoke(["--config", str(config_path), "-p", protocol.value, "list"])
+                cache_dir = root / "cache"
+                result = helpers.invoke(
+                    ["--config", str(config_path), "--cache-dir", str(cache_dir), "-p", protocol.value, "list"]
+                )
 
                 assert result.exit_code == 0, result.exception
-                assert observed[-1] == (protocol, config_path, root, pathlib.Path(name))
+                assert observed[-1] == (protocol, cache_dir, config_path, root, pathlib.Path(name))
+                assert not cache_dir.exists()
                 assert runtime_config.get() == outer
                 assert project_config.get() == outer_project
                 assert workspace_config.config.get() == previous
@@ -335,7 +340,7 @@ class TestCommandContext:
         [
             (b"version = ", "config_invalid_toml"),
             (b"\xff", "config_invalid_encoding"),
-            (b"version = 2", "config_validation_failed"),
+            (b"unknown = true", "config_validation_failed"),
             (None, "config_unreadable"),
         ],
     )

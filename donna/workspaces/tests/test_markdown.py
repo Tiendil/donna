@@ -1,3 +1,4 @@
+import pytest
 from markdown_it import MarkdownIt
 
 from donna.workspaces import errors as workspace_errors
@@ -120,7 +121,7 @@ class TestParseH1:
 
 class TestParseH2:
     def test_parse_h2__creates_tail_section_after_h1(self) -> None:
-        result = markdown.parse("# Workflow\n\n## Step\n", artifact_id=make.ARTIFACT_ID)
+        result = markdown.parse("# Workflow\n\n##   Step   \n", artifact_id=make.ARTIFACT_ID)
 
         assert result.is_ok()
         section = result.unwrap()[1]
@@ -137,6 +138,15 @@ class TestParseHeading:
 
 
 class TestParseFence:
+    def test_parse_fence__preserves_script_indentation_and_blank_lines(self) -> None:
+        script = "\n    echo one  \n\techo two\n\n"
+        source = f"# Workflow\n\n```bash donna script\n{script}```\n"
+
+        [section] = markdown.parse(source).unwrap()
+
+        assert section.script().unwrap() == script
+        assert section.as_original_markdown(with_title=False) == ""
+
     def test_parse_fence__keeps_non_donna_fences_in_original_tokens(self) -> None:
         result = markdown.parse("# Workflow\n\n```python\nprint(1)\n```\n", artifact_id=make.ARTIFACT_ID)
 
@@ -168,12 +178,29 @@ class TestParseNested:
         assert "> Quote" in result.unwrap()[0].as_original_markdown(with_title=False)
 
 
-class TestParseOthers:
-    def test_parse_others__keeps_paragraphs_in_section_content(self) -> None:
+class TestNextNode:
+    def test_keeps_paragraphs_in_section_content(self) -> None:
         result = markdown.parse("# Workflow\n\nBody\n", artifact_id=make.ARTIFACT_ID)
 
         assert result.is_ok()
         assert "Body" in result.unwrap()[0].as_original_markdown(with_title=False)
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "> ```text\n> x\n> ```\n",
+            "- item\n\n  ```sh\n  echo ok\n  ```\n",
+            "> ### Nested\n",
+            ">\n",
+        ],
+    )
+    def test_finishes_nested_blocks_at_the_next_section(self, body: str) -> None:
+        source = f"# Workflow\n\n## Ask\n{body}\n## Done\n```toml donna\nid = 'done'\n```\n"
+
+        _, ask, done = markdown.parse(source).unwrap()
+
+        assert ask.as_original_markdown(with_title=False) == body
+        assert done.config().unwrap() == {"id": "done"}
 
 
 class TestParse:
@@ -203,7 +230,7 @@ print("run")
         assert [section.level for section in sections] == [SectionLevel.h1, SectionLevel.h2]
         assert [section.title for section in sections] == ["Workflow", "Step"]
         assert sections[0].config().unwrap() == {"id": "primary"}
-        assert sections[1].script().unwrap() == 'print("run")'
+        assert sections[1].script().unwrap() == 'print("run")\n'
         assert "Intro" in sections[0].as_original_markdown(with_title=False)
         assert "Body" in sections[1].as_original_markdown(with_title=False)
 
@@ -212,6 +239,11 @@ print("run")
 
         assert result.is_err()
         assert isinstance(result.unwrap_err()[0], workspace_errors.MarkdownH1SectionMustBeFirst)
+
+    def test_parse__rejects_body_text_before_h1(self) -> None:
+        result = markdown.parse("    text\n\n# Workflow\n", artifact_id=make.ARTIFACT_ID)
+
+        assert result.is_err(workspace_errors.MarkdownH1SectionMustBeFirst)
 
     def test_parse__rejects_multiple_h1_sections(self) -> None:
         result = markdown.parse("# First\n\n# Second\n", artifact_id=make.ARTIFACT_ID)

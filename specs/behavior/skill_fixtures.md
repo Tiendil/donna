@@ -73,6 +73,10 @@ Initialization MUST explain:
 
 It SHOULD guide starter review/filling, first workflows only when explicitly requested, and validation using current commands.
 
+## Migrations fixture
+
+The migrations fixture MUST explain how to identify the configuration format when `version` is absent and how to handle older and newer formats.
+
 ## Workflows fixture
 
 Workflows MUST describe:

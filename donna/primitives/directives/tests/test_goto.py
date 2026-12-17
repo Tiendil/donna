@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 from llm_tool_cli.config.project import ProjectConfig, project_config
-from llm_tool_cli.config.runtime import RuntimeConfig, runtime_config
+from llm_tool_cli.config.runtime import runtime_config
 from llm_tool_cli.config.tests.fixtures import runtime_settings
 from llm_tool_cli.core.errors import ContextValueNotSet
 from llm_tool_cli.paths import ProjectConfigPath
@@ -10,6 +10,7 @@ from llm_tool_cli.protocol import Protocol
 from pytest_mock import MockerFixture
 
 from donna.domain.artifact_ids import ArtifactSectionId
+from donna.domain.errors import InvalidIdFormat
 from donna.machine.tests import make as machine_make
 from donna.primitives.directives.goto import GoTo, GoToInvalidArguments
 from donna.primitives.tests import make
@@ -42,9 +43,18 @@ class TestGoTo:
         assert result.is_ok()
         assert result.unwrap() == (ArtifactSectionId("@/workflows/test.donna.md:next"),)
 
+    def test_prepare_arguments__rejects_padded_section_id(self) -> None:
+        result = GoTo(analyze_id="goto")._prepare_arguments(
+            make.template_context(artifact_id=machine_make.ARTIFACT_ID), " next "
+        )
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, InvalidIdFormat)
+        assert error.value == " next "
+
     def test_render_view__renders_complete_action_request_command(self, mocker: MockerFixture) -> None:
         with (
-            runtime_config.scope(RuntimeConfig(protocol=Protocol.llm)),
+            runtime_config.scope(runtime_config.get().replace(protocol=Protocol.llm)),
             project_config.scope(ProjectConfig(config_path=ProjectConfigPath(Path("/project/donna.toml")))),
         ):
             result = GoTo(analyze_id="goto").render_view(

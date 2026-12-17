@@ -1,5 +1,6 @@
 import pytest
-from llm_tool_cli.config.runtime import RuntimeConfig, runtime_config
+from llm_tool_cli.config.runtime import runtime_config
+from llm_tool_cli.config.tests.fixtures import runtime_settings
 from llm_tool_cli.core.errors import EnvironmentError
 from llm_tool_cli.core.result import Err
 from llm_tool_cli.output import output
@@ -17,7 +18,10 @@ from donna.machine.tests import make
 from donna.machine.tests.helpers import FakeArtifacts, FakePrimitives
 from donna.runtime.tests.make import FakeStateStore
 
+__all__ = ["runtime_settings"]
 
+
+@pytest.mark.usefixtures("runtime_settings")
 class TestJournalCell:
     @pytest.mark.parametrize(
         ("protocol", "actor"),
@@ -33,7 +37,7 @@ class TestJournalCell:
         with (
             caches.scope(Caches(artifacts=FakeArtifacts(), primitives=FakePrimitives(), state=state)),
             execution_context.scope(context),
-            runtime_config.scope(RuntimeConfig(protocol=protocol)),
+            runtime_config.scope(runtime_config.get().replace(protocol=protocol)),
             output.scope(emitter),
         ):
             output.get().journal("event").unwrap()
@@ -114,7 +118,7 @@ class TestJournalCell:
         with (
             caches.scope(Caches(artifacts=FakeArtifacts(), primitives=FakePrimitives(), state=state)),
             execution_context.scope(context),
-            runtime_config.scope(RuntimeConfig(protocol=Protocol.llm)),
+            runtime_config.scope(runtime_config.get().replace(protocol=Protocol.llm)),
             output.scope(emitter),
         ):
             result = output.get().journal("event")

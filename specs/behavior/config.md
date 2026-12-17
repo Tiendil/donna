@@ -117,7 +117,7 @@ Absent/null `cmd` MUST disable external execution while retaining console journa
 A present command MUST be a nonempty string-argument list.
 External journal delivery MUST follow the Output delivery contract in `specs/behavior/protocol.md` in `llm-tool-cli`, processing each journal event once and executing argument lists directly without a shell.
 Execution failures MUST preserve that contract's diagnostics.
-Message arguments MUST retain normalized internal line breaks independently of compact console escaping.
+Message arguments MUST preserve the complete journal message, including surrounding whitespace and line breaks.
 
 ### Journal placeholders
 

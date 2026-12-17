@@ -38,5 +38,6 @@ class TestSessionStateCell:
         assert output.kind == "session_state_status"
         assert output.media_type == "text/markdown"
         assert output.content is not None
+        assert output.content == output.content.strip()
         assert message in output.content
         assert output.meta == {"tasks": tasks, "queued_work_units": units, "pending_action_requests": requests}

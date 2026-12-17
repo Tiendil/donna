@@ -277,7 +277,7 @@ Exit code `0` must not be placed in `goto_on_code`; use `goto_on_success`.
 
 Execution behavior:
 
-- Donna writes the script to a temporary executable file.
+- Donna ignores whitespace before the shebang and writes the rest of the script unchanged to a temporary executable file.
 - The script runs from the Donna project root.
 - The process inherits the environment.
 - Stdin is closed.

@@ -18,6 +18,7 @@ Use it as the first reference for agent-side command usage in a session. Use the
 
 - `donna -p llm skill configuration` explains `donna.toml`.
 - `donna -p llm skill initialization` explains project initialization.
+- `donna -p llm skill migrations` explains how to check the configuration version and resolve version errors.
 - `donna -p llm skill workflows` explains Donna workflow format, layout, execution and creation best practices.
 - `donna -p llm skill templates` explains Jinja includes, macros, and reusable workflow libraries.
 - `donna -p llm skill usage` prints this document.
@@ -62,6 +63,8 @@ Global options go before the subcommand:
 ```bash
 donna -p llm --config /path/to/project/donna.toml status
 ```
+
+The global `--cache-dir DIRECTORY` option selects the cache location for one invocation. It leaves the project's `session_dir` unchanged.
 
 ## Project Root
 
