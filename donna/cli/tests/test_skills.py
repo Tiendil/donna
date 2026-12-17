@@ -8,6 +8,31 @@ from donna.skills.entities import SkillDocument
 
 
 class TestSkill:
+    def test_migrations_available_when_config_version_is_unsupported(self, tmp_path: Path) -> None:
+        config_path = tmp_path / "donna.toml"
+        config_path.write_text("version = 2", encoding="utf-8")
+        options = ["--config", str(config_path), "-p", "automation"]
+
+        failure = helpers.invoke([*options, "list"])
+
+        assert failure.exit_code == 2
+        assert not failure.stderr
+        [error] = helpers.json_lines(failure.stdout)
+        assert error["type"] == "error"
+        assert error["code"] == "config_validation_failed"
+        assert error["path"] == str(config_path)
+        assert error["reason"]
+        assert "donna skill migrations" in str(error["content"])
+
+        result = helpers.invoke([*options, "skill", "migrations"])
+
+        assert result.exit_code == 0
+        [record] = helpers.json_lines(result.stdout)
+        assert record["type"] == "skill"
+        assert record["document"] == "migrations"
+        assert "version = 1" in str(record["content"])
+        assert config_path.read_text(encoding="utf-8") == "version = 2"
+
     def test_default_protocol_with_explicit_document_and_missing_config(self, tmp_path: Path) -> None:
         result = helpers.invoke(["--config", str(tmp_path / "missing.toml"), "skill", "configuration"])
 

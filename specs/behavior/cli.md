@@ -77,6 +77,8 @@ The default configuration filename MUST be `donna.toml`.
 Donna output MUST follow the cell formatting and delivery contracts in `specs/behavior/protocol.md` in `llm-tool-cli`.
 Environment errors MUST follow that specification's Environment-error cells contract.
 Render MUST deliver Markdown as ordinary output after successful completion.
+Artifact descriptions and action requests MAY use normalized Markdown formatting.
+Automation output MUST preserve rendered content without additional trimming.
 Help and argument-parsing diagnostics MAY use plain text.
 Output MUST NOT contain color or styling escapes.
 
@@ -87,12 +89,8 @@ Uncommitted state changes MUST NOT change that attribution.
 Session-load environment failure MUST preserve the event, actor, and execution context without creating a session, using no task id.
 Absent task id MUST mean no active task or unavailable session context.
 Expected output-delivery failures MUST be reported as command failures; unexpected failures MUST propagate.
-Messages MUST:
-
-- strip surrounding whitespace.
-- preserve internal whitespace/newlines.
-- escape line breaks for compact text.
-- retain normalized values in automation.
+Automation output MUST preserve the original journal message, including surrounding whitespace and line breaks.
+Compact human and LLM journals MUST trim surrounding message whitespace and escape internal line breaks for single-line display.
 
 ## Output protocols
 
@@ -183,7 +181,7 @@ Automation output SHOULD follow this shape:
 
 ## Global options
 
-Global options MUST follow the configuration-option and protocol-option contracts in `specs/behavior/cli.md` in `llm-tool-cli`.
+Global options MUST follow the configuration, cache directory and protocol option contracts in `specs/behavior/cli.md` in `llm-tool-cli`.
 Each command's output MUST honor its effective protocol and selected project without inheriting another command's pending output.
 
 ### Help and completion
@@ -269,6 +267,7 @@ The command MUST follow the Skill command contract in `specs/behavior/cli.md` in
 - `usage`: commands.
 - `configuration`: configuration.
 - `initialization`: project initialization.
+- `migrations` — Configuration version identification and migration guidance.
 - `workflows`: authoring/execution.
 - `templates` — Reusable workflow template libraries.
 

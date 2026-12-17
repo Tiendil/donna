@@ -140,15 +140,14 @@ class TestWalkFilesystem:
             ArtifactId("@/workflows/.hidden.DONNA.MD")
         ]
 
-    @pytest.mark.parametrize("name", ["link", "link/nested"])
-    def test_rejects_configured_directory_through_link(
-        self, mocker: MockerFixture, tmp_path: pathlib.Path, name: str
-    ) -> None:
-        (tmp_path / "link").symlink_to(tmp_path)
+    @pytest.mark.parametrize("name", ["link", "link/nested", "link[1]"])
+    def test_rejects_configured_directory_through_link(self, tmp_path: pathlib.Path, name: str) -> None:
+        workflow_dir = RelativeProjectPath(pathlib.Path(name))
+        (tmp_path / workflow_dir.parts[0]).symlink_to(tmp_path)
 
-        assert artifacts.walk_filesystem([RelativeProjectPath(pathlib.Path(name))]).is_err(InvalidProjectPath)
+        assert artifacts.walk_filesystem([workflow_dir]).is_err(InvalidProjectPath)
 
-    @pytest.mark.parametrize("name", [".", "[work]*?", "{*name}", "{**path}", "~", "@literal"])
+    @pytest.mark.parametrize("name", [".", "[work]*?", "{*name}", "{**path}", "~", "@literal", " workflows "])
     def test_preserves_literal_workflow_directory_names(
         self, mocker: MockerFixture, tmp_path: pathlib.Path, name: str
     ) -> None:

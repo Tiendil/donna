@@ -117,9 +117,7 @@ def clear_heading(text: str) -> str:
     return text.lstrip("#").strip()
 
 
-def _parse_h1(
-    sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: ArtifactId | None
-) -> Result[SyntaxTreeNode | None]:
+def _parse_h1(sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: ArtifactId | None) -> Result[None]:
     if sections and any(section.level == SectionLevel.h1 for section in sections):
         return Err([world_errors.MarkdownMultipleH1Sections(artifact_id=artifact_id)])
 
@@ -128,7 +126,7 @@ def _parse_h1(
 
     new_section = SectionSource(
         level=SectionLevel.h1,
-        title=clear_heading(render_back(node.to_tokens()).strip()),
+        title=clear_heading(render_back(node.to_tokens())),
         original_tokens=[],
         analysis_tokens=[],
         configs=[],
@@ -136,19 +134,17 @@ def _parse_h1(
 
     sections.append(new_section)
 
-    return Ok(node.next_sibling)
+    return Ok(None)
 
 
-def _parse_h2(
-    sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: ArtifactId | None
-) -> Result[SyntaxTreeNode | None]:
+def _parse_h2(sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: ArtifactId | None) -> Result[None]:
 
     if not sections:
         return Err([world_errors.MarkdownH1SectionMustBeFirst(artifact_id=artifact_id)])
 
     new_section = SectionSource(
         level=SectionLevel.h2,
-        title=clear_heading(render_back(node.to_tokens()).strip()),
+        title=clear_heading(render_back(node.to_tokens())),
         original_tokens=[],
         analysis_tokens=[],
         configs=[],
@@ -156,12 +152,12 @@ def _parse_h2(
 
     sections.append(new_section)
 
-    return Ok(node.next_sibling)
+    return Ok(None)
 
 
 def _parse_heading(
     sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: ArtifactId | None
-) -> Result[SyntaxTreeNode | None]:
+) -> Result[None]:
 
     if node.tag == "h1":
         return _parse_h1(sections, node, artifact_id)
@@ -174,31 +170,15 @@ def _parse_heading(
 
     sections[-1].original_tokens.extend(node.to_tokens())
 
-    return Ok(node.next_sibling)
+    return Ok(None)
 
 
-def _parse_fence(  # noqa: CCR001
-    sections: list[SectionSource],
-    node: SyntaxTreeNode,
-    artifact_id: ArtifactId | None,
-) -> Result[SyntaxTreeNode | None]:
-    if not sections:
-        return Err([world_errors.MarkdownH1SectionMustBeFirst(artifact_id=artifact_id)])
-
-    section = sections[-1]
-
+def _parse_fence(node: SyntaxTreeNode) -> CodeSource | None:
     info_parts = node.info.split()
-
-    if not info_parts:
-        section.original_tokens.extend(node.to_tokens())
-        return Ok(node.next_sibling)
-
-    format = info_parts[0]
     markers = info_parts[1:]
 
     if "donna" not in markers:
-        section.original_tokens.extend(node.to_tokens())
-        return Ok(node.next_sibling)
+        return None
 
     if markers == ["donna"]:
         markers.append("config")
@@ -213,14 +193,7 @@ def _parse_fence(  # noqa: CCR001
 
         properties[marker] = True
 
-    code_block = CodeSource(
-        format=format,
-        properties=properties,
-        content=node.content,
-    )
-
-    section.configs.append(code_block)
-    return Ok(node.next_sibling)
+    return CodeSource(format=info_parts[0], properties=properties, content=node.content)
 
 
 def _parse_nested(sections: list[SectionSource], node: SyntaxTreeNode) -> SyntaxTreeNode | None:
@@ -233,59 +206,38 @@ def _parse_nested(sections: list[SectionSource], node: SyntaxTreeNode) -> Syntax
     return node.children[0]
 
 
-def _parse_others(sections: list[SectionSource], node: SyntaxTreeNode) -> SyntaxTreeNode | None:
-    section = sections[-1]
+def _next_node(section: SectionSource, node: SyntaxTreeNode) -> SyntaxTreeNode | None:
+    while node.next_sibling is None:
+        parent = node.parent
+        if parent is None or parent.type == "root":
+            return None
+        assert parent.nester_tokens is not None
+        section.original_tokens.append(parent.nester_tokens.closing)
+        node = parent
 
-    section.original_tokens.extend(node.to_tokens())
-
-    current: SyntaxTreeNode | None = node
-
-    while current is not None and current.type != "root" and current.next_sibling is None:
-        current = current.parent
-
-        if current is None:
-            break
-
-        if current.type != "root":
-            assert current.nester_tokens is not None
-            section.original_tokens.append(current.nester_tokens.closing)
-
-    return current
+    return node.next_sibling
 
 
 @unwrap_to_error
-def parse(  # noqa: CCR001, CFQ001
-    text: str, *, artifact_id: ArtifactId | None = None
-) -> Result[list[SectionSource]]:  # pylint: disable=R0912, R0915
-    md = MarkdownIt("commonmark")  # TODO: later we may want to customize it with plugins
-
-    tokens = md.parse(text)
-
-    # we do not need root node
-    root = SyntaxTreeNode(tokens)
+def parse(text: str, *, artifact_id: ArtifactId | None = None) -> Result[list[SectionSource]]:  # noqa: CCR001
+    root = SyntaxTreeNode(MarkdownIt("commonmark").parse(text))
     node: SyntaxTreeNode | None = root.children[0] if root.children else None
-
     sections: list[SectionSource] = []
 
     while node is not None:
-
+        fence = _parse_fence(node) if node.type == "fence" else None
         if node.type == "heading":
-            node = _parse_heading(sections, node, artifact_id).unwrap()
-            continue
-
-        if node.type == "fence":
-            node = _parse_fence(sections, node, artifact_id).unwrap()
-            continue
-
-        if node.is_nested:
+            _parse_heading(sections, node, artifact_id).unwrap()
+        elif not sections:
+            return Err([world_errors.MarkdownH1SectionMustBeFirst(artifact_id=artifact_id)])
+        elif fence is not None:
+            sections[-1].configs.append(fence)
+        elif node.is_nested and node.children:
             node = _parse_nested(sections, node)
             continue
+        else:
+            sections[-1].original_tokens.extend(node.to_tokens())
 
-        node = _parse_others(sections, node)
-
-        if node is None:
-            break
-
-        node = node.next_sibling
+        node = _next_node(sections[-1], node)
 
     return Ok(sections)

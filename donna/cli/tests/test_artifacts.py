@@ -57,8 +57,33 @@ class TestList:
         assert "artifact_id=@/workflows/test.donna.md" in result.output
         assert "artifact_title=Test Workflow" in result.output
 
+    def test_automation_returns_the_rendered_description_without_config(self, tmp_path: pathlib.Path) -> None:
+        config_path = helpers.write_config(tmp_path)
+        helpers.write_workflow(tmp_path, description="First paragraph.\n\n\nSecond paragraph.")
+
+        result = helpers.invoke(["--config", str(config_path), "-p", "automation", "list"])
+
+        assert result.exit_code == 0
+        [artifact] = [record for record in helpers.json_lines(result.stdout) if "artifact_id" in record]
+        assert artifact["content"] == "First paragraph.\n\nSecond paragraph.\n"
+
 
 class TestRender:
+    def test_leading_space_selects_the_exact_filename(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config_path = helpers.write_config(tmp_path)
+        helpers.write_workflow(tmp_path, path="workflows/draft.donna.md")
+        selected = helpers.write_workflow(tmp_path, path="workflows/ draft.donna.md", title="Draft")
+        monkeypatch.chdir(selected.parent)
+
+        result = helpers.invoke(
+            ["--config", str(config_path), "-p", "automation", "render", "--mode", "view", selected.name]
+        )
+
+        assert result.exit_code == 0, result.exception
+        assert str(helpers.json_lines(result.stdout)[-1]["content"]).startswith("# Draft\n")
+
     def test_home_relative_artifact_argument(self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
         config_path = helpers.write_config(tmp_path)
         helpers.write_workflow(tmp_path)
@@ -92,7 +117,9 @@ class TestRender:
         config_path = helpers.write_config(tmp_path)
         template = "{{ 'Expanded café 日本語' }}"
         workflow_path = helpers.write_workflow(tmp_path, description=template)
-        expected = workflow_path.read_text(encoding="utf-8").replace(template, "Expanded café 日本語").strip()
+        source = "    " + workflow_path.read_text(encoding="utf-8") + "\t  "
+        workflow_path.write_text(source + "\n", encoding="utf-8")
+        expected = source.replace(template, "Expanded café 日本語")
         if with_session:
             initialized = helpers.invoke(["--config", str(config_path), "-p", "automation", "new-session"])
             assert initialized.exit_code == 0, initialized.exception
@@ -110,17 +137,33 @@ class TestRender:
             assert records[0]["message"] == f"Render artifact `@/workflows/test.donna.md` in `{mode}` mode"
             assert records[0]["current_task_id"] is None
         elif protocol == "human":
-            assert result.stdout.endswith(expected + "\n\n")
+            assert result.stdout.endswith(expected.strip() + "\n\n")
         else:
             assert "--DONNA-CELL " in result.stdout
             assert "kind=rendered_artifact\n" in result.stdout
             assert "media_type=text/markdown\n" in result.stdout
             assert "type=rendered_artifact\n" in result.stdout
-            assert expected in result.stdout
+            assert expected.strip() in result.stdout
         assert (tmp_path / ".session" / "donna" / "state.json").is_file() == with_session
 
 
 class TestValidate:
+    def test_reports_padded_section_ids_in_workflow_config(self, tmp_path: pathlib.Path) -> None:
+        config_path = helpers.write_config(tmp_path)
+        path = helpers.write_workflow(tmp_path)
+        path.write_text(
+            path.read_text(encoding="utf-8").replace('\nid = "finish"', '\nid = " finish "'), encoding="utf-8"
+        )
+
+        result = helpers.invoke(["--config", str(config_path), "-p", "automation", "validate", "--all"])
+
+        assert result.exit_code == 3, result.exception
+        [error] = [record for record in helpers.json_lines(result.stdout) if record.get("type") == "error"]
+        assert error["code"] == "donna.workspaces.markdown_invalid_section_config"
+        assert error["section_title"] == "Finish"
+        assert error["field"] == "id"
+        assert " finish " in str(error["reason"])
+
     @pytest.mark.parametrize("all_artifacts", [False, True])
     def test_collected_errors__are_reported_once_without_journaling(
         self, tmp_path: pathlib.Path, all_artifacts: bool, mocker: MockerFixture
@@ -196,7 +239,8 @@ class TestValidate:
         assert records[-1]["content"] == "All artifacts are valid"
         assert records[-1]["type"] == "operation_succeeded"
 
-    def test_explicit_artifact_argument_is_normalized(self, tmp_path: pathlib.Path) -> None:
+    @pytest.mark.parametrize("value", ["@/workflows/test.donna.md", "@/workflows//test.donna.md"])
+    def test_explicit_artifact_argument_is_normalized(self, tmp_path: pathlib.Path, value: str) -> None:
         config_path = helpers.write_config(tmp_path)
         helpers.write_workflow(tmp_path)
 
@@ -207,11 +251,12 @@ class TestValidate:
                 "-p",
                 "llm",
                 "validate",
-                "@/workflows/test.donna.md",
+                value,
             ]
         )
 
         assert result.exit_code == 0
+        assert "`@/workflows/test.donna.md`" in result.stdout
         assert "kind=operation_succeeded" in result.output
         assert "type=operation_succeeded" in result.output
 
@@ -316,7 +361,7 @@ class TestParseArtifactIdArgument:
     @pytest.mark.parametrize("protocol", ["human", "llm"])
     def test_invalid_path_uses_shared_stdout_diagnostic(self, tmp_path: pathlib.Path, protocol: str) -> None:
         config_path = helpers.write_config(tmp_path)
-        value = "@/workflows//test.donna.md"
+        value = "@/workflows/test.donna.md/"
 
         result = helpers.invoke(["--config", str(config_path), "-p", protocol, "validate", value])
 
@@ -359,7 +404,8 @@ class TestParseArtifactSectionIdArgument:
             [InvalidProjectPath(path=value)],
         )
 
-    def test_invalid_section_retains_domain_diagnostic(self, tmp_path: pathlib.Path) -> None:
+    @pytest.mark.parametrize("section", ["---", " finish", "finish "])
+    def test_invalid_section_retains_domain_diagnostic(self, tmp_path: pathlib.Path, section: str) -> None:
         config_path = helpers.write_config(tmp_path)
 
         result = helpers.invoke(
@@ -370,7 +416,7 @@ class TestParseArtifactSectionIdArgument:
                 "automation",
                 "complete-action-request",
                 str(ActionRequestId.build("AR", 1)),
-                "@/workflow.donna.md:---",
+                f"@/workflow.donna.md:{section}",
             ]
         )
 

@@ -137,6 +137,16 @@ class MarkdownArtifactWithoutSections(MarkdownError):
     message: str = "Artifact MUST have at least one section"
 
 
+class MarkdownInvalidSectionConfig(MarkdownError):
+    code: str = "donna.workspaces.markdown_invalid_section_config"
+    message: str = (
+        "Invalid `{error.field}` in section `{error.section_title}` of `{error.artifact_id}`. {error.reason}"
+    )
+    section_title: str
+    field: str
+    reason: str
+
+
 class MarkdownMultipleConfigBlocksInSection(MarkdownError):
     code: str = "donna.workspaces.markdown_multiple_config_blocks_in_section"
     message: str = "Section `{error.section_title}` has multiple `donna config` blocks."

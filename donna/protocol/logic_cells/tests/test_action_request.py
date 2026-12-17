@@ -20,7 +20,7 @@ class TestActionRequestCell:
     def test_render__preserves_request_instruction_and_id(
         self, protocol: Protocol, request_id: ActionRequestId | None
     ) -> None:
-        cell = ActionRequestCell(action_request_id=request_id, request="Do the thing")
+        cell = ActionRequestCell(action_request_id=request_id, request="  Do the thing\n")
 
         output = project(cell, protocol)
 
@@ -29,7 +29,7 @@ class TestActionRequestCell:
             "media_type": "text/markdown",
             "content": (
                 "**This is an action request for the agent. You MUST follow the instructions below.**\n\n"
-                "Do the thing"
+                "  Do the thing\n"
             ),
             "meta": {"action_request_id": str(request_id)},
         }

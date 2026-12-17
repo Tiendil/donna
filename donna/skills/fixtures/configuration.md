@@ -154,7 +154,7 @@ Placeholders use the journal record's fields. Missing or null values, including 
 
 Placeholders are recognized only when the whole argument starts with `{` and ends with `}`. For example, `{message}` is a placeholder, but `message:{message}` is a literal argument.
 
-The command runs directly without a shell. Message arguments retain internal line breaks; compact console journals escape those breaks into one physical line.
+The command runs directly without a shell. The `{message}` argument and automation output keep the original whitespace and line breaks. Compact console journals trim the message edges and escape internal line breaks to fit on one line.
 
 Only explicit journal messages are forwarded.
 

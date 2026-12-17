@@ -7,6 +7,7 @@ class TestSkillDocument:
             "usage",
             "configuration",
             "initialization",
+            "migrations",
             "workflows",
             "templates",
         ]

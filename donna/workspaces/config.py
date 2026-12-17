@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Literal
 
 import pydantic
-from llm_tool_cli.config.fields import ConfigVersion, SessionDir, validate_relative_project_path
+from llm_tool_cli.config.fields import ConfigVersion, SessionDir
 from llm_tool_cli.core.context import ContextValue
 from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.output.journal import JournalConfig
@@ -39,7 +39,7 @@ class Config(BaseEntity):
     @pydantic.field_validator("workflow_dirs", "template_dirs", mode="after")
     @classmethod
     def validate_project_dirs(cls, value: list[RelativeProjectPath]) -> list[RelativeProjectPath]:
-        return list(dict.fromkeys(validate_relative_project_path(path) for path in value))
+        return list(dict.fromkeys(value))
 
     @pydantic.field_serializer("workflow_dirs", "template_dirs")
     def serialize_project_dirs(self, value: list[RelativeProjectPath]) -> list[str]:
