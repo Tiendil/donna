@@ -1,0 +1,33 @@
+["donna:run"]
+tags = ["agent"]
+description = "Run a command in the development container"
+dir = "{{ vars.harness_project_root }}"
+raw = true
+raw_args = true
+quiet = true
+run = "./bin/dev.sh"
+
+["donna:uv"]
+tags = ["agent"]
+description = "Run uv in the development container"
+raw = true
+raw_args = true
+quiet = true
+run = "mise run donna:run -- uv"
+
+["donna:cli"]
+tags = ["agent"]
+description = "Run the working-tree Donna CLI on the host to manage workflows"
+dir = "{{ vars.harness_project_root }}"
+raw = true
+raw_args = true
+quiet = true
+run = "./bin/donna.sh"
+
+["donna:test"]
+tags = ["agent"]
+description = "Run Donna tests in the development container"
+dir = "{{ vars.harness_project_root }}"
+raw = true
+raw_args = true
+run = "mise run donna:uv -- run -- pytest -o cache_dir=/tmp/donna-pytest-cache -o testpaths=donna"

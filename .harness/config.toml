@@ -17,7 +17,7 @@ enabled_mcp_servers = []
 [agents_md]
 root = ".harness/agents.md.d"
 # The catalog's communication fragment depends on a language specification Donna lacks.
-# Donna supplies its own CLI fragment to run workflows through ./bin/donna.sh.
+# Donna's CLI fragment runs the working-tree version through mise run donna:cli.
 shared = [
   "intro.md",
   "primary.md",

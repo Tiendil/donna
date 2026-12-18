@@ -1,6 +1,6 @@
 #### Donna validation
 
-After code changes, run `./bin/donna.sh -p llm run @/workflows/polish.donna.md` whenever the project should be in working order, including between significant implementation steps and before reporting completion.
+After code changes, run `mise run donna:cli -- -p llm run @/workflows/polish.donna.md` whenever the project should be in working order, including between significant implementation steps and before reporting completion.
 Use this workflow for formatting, architecture checks, linting, type checking, and tests unless a specific check is required separately.
 
 Edit agent instructions in `.harness/agents.md.d/` and select fragments and Codex roles in `.harness/config.toml`.

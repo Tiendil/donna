@@ -1,0 +1,20 @@
+["format:donna:autoflake"]
+description = "Remove unused Python imports and variables"
+run = "mise run donna:uv -- run -- autoflake ./donna"
+
+["format:donna:isort"]
+description = "Format Python imports"
+run = "mise run donna:uv -- run -- isort ./donna"
+
+["format:donna:black"]
+description = "Format Python code"
+run = "mise run donna:uv -- run -- black ./donna"
+
+["format"]
+description = "Run the Python formatters in order"
+dir = "{{ vars.harness_project_root }}"
+run = [
+  { task = "format:donna:autoflake" },
+  { task = "format:donna:isort" },
+  { task = "format:donna:black" },
+]

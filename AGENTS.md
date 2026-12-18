@@ -80,16 +80,19 @@ When changing entities, errors, warnings, or module layout, agents MUST check th
 ## Environment
 
 Read and edit repository files on the host. Run code and file searches directly on the host with tools such as `ast-grep` and `rg`.
-Run mise on the host for shared harness tasks. Generation uses the host's `python3` and `cog`.
-On a fresh checkout, `mise bootstrap repos apply` checks out the harness in `.vendor/shared-harness` using `.harness/config.toml`.
 
-Development commands MUST run in Docker. The following project scripts are explicitly authorized for direct use under the conditions below, as exceptions to the mise restriction on invoking scripts.
+Run mise on the host. Use the project tasks below for development, workflows and journaling.
+Commands that run development tools, formatters, checks or tests MUST run in Docker through the corresponding mise tasks.
 
-- `./bin/dev.sh <command>` runs development tools in Docker, for example `./bin/dev.sh uv run pytest donna/cli/tests`.
-- `./bin/dev-tests.sh` runs all Python tests in Docker.
-- `./bin/dev-build-containers.sh` builds the development image only after approved Docker or dependency changes.
-- `./bin/donna.sh` runs the working-tree Donna CLI on the host to manage workflows.
-- `./bin/taskwarior.sh` and `./bin/journal-tail.py` write and read the project journal on the host.
+- `mise run donna:run -- <command>` runs a command in the development container.
+- `mise run donna:uv -- <arguments>` runs uv in the development container.
+- `mise run donna:test -- <pytest-arguments>` runs the full suite by default or the selected tests in Docker.
+- `mise run docker:build` builds the development image only after approved Docker or dependency changes.
+
+Use `mise run donna:cli -- <arguments>` for the working-tree workflow runner. It runs on the host so workflow steps can invoke Docker and write to the project journal.
+The journal tasks and shared harness tasks also run on the host.
+
+On a fresh checkout, `mise bootstrap repos apply` checks out the harness in `.vendor/shared-harness` using `.harness/config.toml`. Generation uses the host's `python3` and `cog`.
 
 ## Principles
 
@@ -198,7 +201,7 @@ You MUST NOT report work as complete while required validation has failed or rem
 
 #### Donna validation
 
-After code changes, run `./bin/donna.sh -p llm run @/workflows/polish.donna.md` whenever the project should be in working order, including between significant implementation steps and before reporting completion.
+After code changes, run `mise run donna:cli -- -p llm run @/workflows/polish.donna.md` whenever the project should be in working order, including between significant implementation steps and before reporting completion.
 Use this workflow for formatting, architecture checks, linting, type checking, and tests unless a specific check is required separately.
 
 Edit agent instructions in `.harness/agents.md.d/` and select fragments and Codex roles in `.harness/config.toml`.
@@ -296,9 +299,26 @@ Both lists include tasks defined in this repository and its vendored files.
 
 #### Tasks tagged `agent`
 
+- `mise run check:donna:autoflake` — Check for unused Python imports and variables
+- `mise run check:donna:black` — Check Python code formatting
+- `mise run check:donna:flake8` — Check Python code conventions
+- `mise run check:donna:isort` — Check Python import formatting
+- `mise run check:donna:mypy` — Check Python types
+- `mise run check:donna:tach` — Check module boundaries
+- `mise run check:format` — Check Python formatting
+- `mise run check:runtime` — Build package distributions and check the CLI from the built wheel
+- `mise run check:semantics` — Check Python code semantics
+- `mise run check:spelling` — Check Python code spelling
+- `mise run docker:build` — Build the development image after approved Docker or dependency changes
+- `mise run donna:cli` — Run the working-tree Donna CLI on the host to manage workflows
+- `mise run donna:run` — Run a command in the development container
+- `mise run donna:test` — Run Donna tests in the development container
+- `mise run donna:uv` — Run uv in the development container
 - `mise run harness:agents.md:generate` — Regenerate AGENTS.md
 - `mise run harness:generate` — Regenerate AGENTS.md, Codex configuration and roles from project inputs
 - `mise run harness:lock:check` — Compare installed copies with the catalog and verify the harness source lock
+- `mise run journal:tail` — Show or follow project journal records
+- `mise run journal:task` — Run Taskwarrior with the project journal configuration
 
 #### Tasks tagged `agent-ask`
 
@@ -310,15 +330,16 @@ Both lists include tasks defined in this repository and its vendored files.
 
 ### `donna`
 
-Use the development version of Donna through `./bin/donna.sh` from the project root.
+Use the development version of Donna through `mise run donna:cli -- <arguments>` from the project root.
 Run workflows only when explicitly instructed by the developer, these project instructions, or Donna itself. You MUST run them in those cases.
 Donna controls the workflow state and execution order. Follow its instructions and report each action request's result to Donna.
+When Donna prints a command starting with `donna`, replace that executable with `mise run donna:cli --` and keep its arguments unchanged.
 Donna logs significant workflow events to Taskwarrior.
 
-Read `./bin/donna.sh -p llm skill usage` before listing or running workflows for the first time in a session, creating or modifying a workflow, or performing an unfamiliar operation.
-Use `./bin/donna.sh -p llm list` to discover the workflows available in the current checkout and session.
-Check `./bin/donna.sh -p llm status` before starting a workflow.
-Run `./bin/donna.sh -p llm new-session` only when the developer explicitly requests a new Donna session.
+Read `mise run donna:cli -- -p llm skill usage` before listing or running workflows for the first time in a session, creating or modifying a workflow, or performing an unfamiliar operation.
+Use `mise run donna:cli -- -p llm list` to discover the workflows available in the current checkout and session.
+Check `mise run donna:cli -- -p llm status` before starting a workflow.
+Run `mise run donna:cli -- -p llm new-session` only when the developer explicitly requests a new Donna session.
 
 ### `depmesh`
 
@@ -391,19 +412,22 @@ Use a classic line-oriented diff, such as `git --no-pager diff --no-ext-diff` or
 
 `task` — Taskwarrior — is the project journal for significant agent-side work.
 
-You MUST use these command templates from the project root to write journal records.
+Use these command templates from the project root.
+You MUST set `agent:` to your runtime name in each record you write.
+In Codex, use `/root` for the primary agent and the full name returned by the spawn tool for a subagent, such as `/root/session__qa_automation` or `/root/subtask__reviewer_technical__subscription_cli`.
+If the spawn tool supplies only an ID for addressing, use the runtime name from your initial assignment.
 
 ```bash
-./bin/taskwarior.sh log +journal +agent kind:goal "<goal description>"
-./bin/taskwarior.sh log +journal +agent kind:step "<phase progress or completion handoff>"
-./bin/taskwarior.sh log +journal +agent kind:thought "<important thought>"
-./bin/taskwarior.sh log +journal +agent kind:assumption "<important assumption>"
-./bin/taskwarior.sh log +journal +agent kind:change "<what changed and where>"
+mise run journal:task -- log +journal +agent agent:"<agent-name>" kind:goal "<goal description>"
+mise run journal:task -- log +journal +agent agent:"<agent-name>" kind:step "<phase progress or completion handoff>"
+mise run journal:task -- log +journal +agent agent:"<agent-name>" kind:thought "<important thought>"
+mise run journal:task -- log +journal +agent agent:"<agent-name>" kind:assumption "<important assumption>"
+mise run journal:task -- log +journal +agent agent:"<agent-name>" kind:change "<what changed and where>"
 ```
 
 Journal messages MUST be single-line strings.
 
-You MUST log the following events.
+You MUST log:
 
 - Goals of long-running agent-side operations with `kind:goal`.
 - Significant steps of long-running operations with `kind:step`.
@@ -414,17 +438,17 @@ You MUST log the following events.
 You MAY add extra tags before the message.
 
 ```bash
-./bin/taskwarior.sh log +journal +agent kind:<message-kind> +<extra-tag>... "<single-line journal message>"
+mise run journal:task -- log +journal +agent agent:"<agent-name>" kind:"<message-kind>" +<extra-tag>... "<single-line journal message>"
 ```
 
-Follow these steps for each non-trivial Donna action request or long-running agent task.
+For each non-trivial Donna action request or long-running agent task:
 
 1. Write exactly one `goal` record at action-request or task start.
 2. Write `step` records at significant phase boundaries.
 3. Write `change` records after each meaningful source update batch.
 4. Write one final `step` record immediately before reporting completion or handing work back to the developer.
 
-You MUST treat each of these events as a significant phase boundary.
+You MUST consider these cases significant phase boundaries:
 
 - A work phase expected to take more than 10 seconds.
 - Transition from analysis or research to implementation.
@@ -432,13 +456,14 @@ You MUST treat each of these events as a significant phase boundary.
 - Start or completion of a multi-file or multi-artifact change batch.
 - A decision that changes implementation direction.
 
-Omit the following details from the journal.
+You MUST NOT log:
 
 - CLI commands you execute.
 - Elementary or trivial steps.
 
-Read recent records with the following command.
+Use `journal:tail` to read recent records.
+The actor column shows the runtime name in place of the `agent` tag when `agent:` is set.
 
 ```bash
-./bin/journal-tail.py --lines 20
+mise run journal:tail -- --lines 20
 ```

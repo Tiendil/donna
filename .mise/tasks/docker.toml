@@ -1,0 +1,5 @@
+["docker:build"]
+tags = ["agent"]
+description = "Build the development image after approved Docker or dependency changes"
+dir = "{{ vars.harness_project_root }}"
+run = "./bin/dev-build-containers.sh"

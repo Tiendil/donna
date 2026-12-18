@@ -1,0 +1,10 @@
+["package:build"]
+description = "Build the source distribution and wheel in dist/"
+dir = "{{ vars.harness_project_root }}"
+run = "mise run donna:uv -- build --sdist --wheel --out-dir dist"
+
+["release:prepare"]
+description = "Prepare, commit, tag and push a Donna release"
+dir = "{{ vars.harness_project_root }}"
+usage = 'arg "<bump_version>" help="Version bump passed to uv" { choices "minor" "patch" }'
+run = './bin/release-prepare.sh "${usage_bump_version?}"'

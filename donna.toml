@@ -9,4 +9,4 @@ primary_section_kind = "donna.lib.workflow"
 primary_section_id = "primary"
 
 [journal]
-cmd = ["./bin/taskwarior.sh", "log", "+journal", "+donna", "kind:event", "{message}"]
+cmd = ["mise", "--quiet", "run", "journal:task", "--", "log", "+journal", "+donna", "kind:event", "{message}"]
