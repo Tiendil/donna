@@ -22,7 +22,7 @@ dir = "{{ vars.harness_project_root }}"
 raw = true
 raw_args = true
 quiet = true
-run = "./bin/donna.sh"
+run = "uv run donna"
 
 ["donna:test"]
 tags = ["agent"]

@@ -10,7 +10,6 @@ exclude = [
   ".pytest_cache/",
   ".session/",
   ".venv/",
-  ".venv-donna/",
   "build/",
   "dist/",
   "**/__pycache__/",

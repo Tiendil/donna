@@ -397,6 +397,8 @@ mise run donna:cli -- --help
 mise run donna:cli -- list
 ```
 
+When a workflow prints a command starting with `donna`, replace that first word with `mise run donna:cli --` to keep using this checkout. If the local CLI fails, fix it before resuming the workflow.
+
 ### Shared harness
 
 The [shared harness](https://github.com/Tiendil/harness) supplies agent instructions, Codex roles, skills and Polish workflow fragments. Donna tracks the installed copies in this repository.
