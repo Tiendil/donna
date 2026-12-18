@@ -374,28 +374,40 @@ Project behavior and architecture are specified in [./specs](./specs/). Start wi
 
 ## Development
 
-Development commands are run through Docker-backed project scripts.
+Run mise on the host from the repository root. The development tasks use Docker Compose and work without a shared harness checkout.
 
-Run the full test suite:
-
-```bash
-./bin/dev-tests.sh
-```
-
-Run a specific development command inside the project container:
+Build the development image on first use and after changing Docker configuration or dependencies.
 
 ```bash
-./bin/dev.sh uv run pytest
+mise run docker:build
 ```
 
-Run Donna from the current development checkout:
+Run the full test suite, select tests by path, or run a command in the development container.
 
 ```bash
-./bin/dev.sh uv run donna --help
+mise run donna:test
+mise run donna:test -- donna/cli/tests
+mise run donna:run -- python --version
 ```
 
-The repository also uses Donna itself. Its local workflows live in [./workflows](./workflows/), and the current project configuration is [donna.toml](./donna.toml).
+The `donna:cli` task runs this checkout with uv on the host so [workflows](./workflows) can invoke Docker. Install Taskwarrior on the host for the project journal configured in [donna.toml](./donna.toml).
 
-### Agent Harness
+```bash
+mise run donna:cli -- --help
+mise run donna:cli -- list
+```
 
-Check [AGENTS.md](./AGENTS.md) for the list of additional tools that agents will expect to be installed.
+### Shared harness
+
+The [shared harness](https://github.com/Tiendil/harness) supplies agent instructions, Codex roles, skills and Polish workflow fragments. Donna tracks the installed copies in this repository.
+
+Harness setup requires GitHub SSH access and Python 3.12 or later available as `python3` on the host. These commands fetch the repository configured in [`.harness/config.toml`](./.harness/config.toml) into `.vendor/shared-harness` and verify the installed copies and source lock.
+
+```bash
+mise bootstrap repos apply
+mise run harness:lock:check
+```
+
+After editing harness inputs, run `mise run harness:generate`. Generation also requires `cog` on the host. Review [AGENTS.md](./AGENTS.md) and the generated [Codex configuration and roles](./.codex).
+
+Use `mise run harness:install` only when you want to replace the configured copies with files from the shared catalog. See the [maintenance guide](./.agents/skills/harness-maintenance/SKILL.md) for sharing changes.

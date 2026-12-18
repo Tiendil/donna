@@ -5,7 +5,7 @@ dir = "{{ vars.harness_project_root }}"
 raw = true
 raw_args = true
 quiet = true
-run = "./bin/dev.sh"
+run = "docker compose run --rm donna"
 
 ["donna:uv"]
 tags = ["agent"]

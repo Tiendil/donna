@@ -23,8 +23,9 @@ Python test organization and architectural expectations; the following are out o
 
 ## General principles
 
-Tests MUST belong to the Python project and run through development containers, preferably `./bin/dev.sh uv run pytest [<path>]`.
-They SHOULD be deterministic for the same repository/filesystem state.
+Tests MUST belong to the Python project and run in the development container.
+Developers SHOULD use `mise run donna:test` for the full suite or `mise run donna:test -- <path>` to select tests.
+Tests SHOULD be deterministic for the same repository/filesystem state.
 Required shared state MUST be prepared at test start or via class/module autouse fixtures.
 
 Tests SHOULD prefer public-boundary end-to-end coverage where practical, using:

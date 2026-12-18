@@ -72,7 +72,9 @@ The README MUST explain:
 - stdout output cells and nonzero exits for expected failures, distinguished from framework parsing diagnostics on stderr.
 - `new-session` resets existing session state and is not required before each workflow.
 - `render` emits rendered Markdown through the selected output protocol.
-- Development uses Docker-backed `./bin/dev.sh` and `./bin/dev-tests.sh`.
+- how to use mise to build the development image and run tests and commands in Docker.
+- how to run the working-tree CLI on the host.
+- how to check out the shared harness and verify its source lock.
 
 It MUST include PyPI installation examples using both `uv` and `pip`, and an `AGENTS.md` snippet directing agents to use Donna only when instructed by a developer, project instructions, or Donna itself.
 

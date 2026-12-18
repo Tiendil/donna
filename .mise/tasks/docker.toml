@@ -2,4 +2,4 @@
 tags = ["agent"]
 description = "Build the development image after approved Docker or dependency changes"
 dir = "{{ vars.harness_project_root }}"
-run = "./bin/dev-build-containers.sh"
+run = 'docker compose build --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" donna'
