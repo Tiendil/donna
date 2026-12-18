@@ -6,90 +6,58 @@ test_files = "@/donna/**/tests/**/*.py | @/donna/**/conftest.py"
 production_python = "python_files - test_files"
 cli_python = "@/donna/cli/**/*.py"
 project_python = "python_files | @/bin/**/*.py"
-project_code = '''
-  project_python
-  | @/bin/**/*.sh
-  | @/mise.toml
-  | @/.mise/tasks/*.toml
-'''
+project_code = "project_python | @/bin/**/*.sh | @/mise.toml | @/.mise/tasks/*.toml"
 
 readme = "@/README.md"
 changelog = "@/CHANGELOG.md | @/changes/*.md"
-module_layout_metadata = '''
-  @/AGENTS.md
-  | @/.harness/config.toml
-  | @/depmesh.toml
-  | @/tach.toml
-  | @/workflows/polish.donna.md
-'''
-polish_tach = "@/.harness/workflows/polish/python/tach.md"
-polish_mypy = "@/.harness/workflows/polish/python/mypy.md"
+agent_guide = "@/AGENTS.md"
 project_config = "@/donna.toml"
 starter_config = "@/donna/workspaces/fixtures/base_config.toml"
+skill_fixtures = "@/donna/skills/fixtures/*.md"
+polish_mypy = "@/.harness/workflows/polish/python/mypy.md"
 
-cli_artifacts = '''
-  cli_python
-  | @/donna/protocol/**/*.py
-  | @/donna/skills/**/*.py
-  | @/donna/skills/**/*.md
-  | @/donna/__init__.py
-  | @/donna/cli/__main__.py
+module_layout_consumers = '''
+  agent_guide | @/.harness/config.toml | @/depmesh.toml | @/tach.toml
+  | @/workflows/polish.donna.md | @/.harness/workflows/polish/python/tach.md
+  | spec.architecture.entities | spec.architecture.tests
+  | skill_fixtures | starter_config
 '''
 
-# Use glob() for source files that should only be discovered when present.
+# CLI, configuration and path behavior.
+cli_artifacts = '''
+  cli_python | @/donna/runtime/**/*.py | @/donna/protocol/**/*.py
+  | @/donna/skills/**/*.py | skill_fixtures | starter_config
+  | @/donna/__init__.py | @/donna/machine/journal.py
+'''
+workspace_artifacts = "@/donna/workspaces/**/*.py | @/donna/domain/constants.py | skill_fixtures"
 config_artifacts = '''
-  project_config
-  | starter_config
-  | glob("@/donna/workspaces/config.py")
-  | glob("@/donna/workspaces/initialization.py")
-  | glob("@/donna/workspaces/journal.py")
+  project_config | starter_config | workspace_artifacts
+  | @/donna/cli/application.py | @/donna/cli/utils.py
 '''
 path_artifacts = '''
-  @/donna/domain/*paths.py
-  | glob("@/donna/domain/artifact_ids.py")
-  | glob("@/donna/workspaces/paths.py")
-  | glob("@/donna/workspaces/files.py")
-  | glob("@/donna/workspaces/artifacts.py")
-  | cli_python
+  cli_python | workspace_artifacts | @/donna/primitives/directives/**/*.py
+  | @/donna/domain/*paths.py | @/donna/domain/artifact_ids.py | @/donna/domain/ids.py
 '''
-skill_fixtures = 'glob("@/donna/skills/fixtures.py") | @/donna/skills/fixtures/*.md'
 
+# Name required conventions explicitly so missing files remain visible to Depmesh.
 specifications = "@/specs/**/*.md"
 meta_specs = '''
-  @/specs/meta/format.md
-  | @/specs/meta/content.md
-  | @/specs/meta/directories.md
-  | @/specs/meta/dictionary.md
-  | spec.meta.language
+  @/specs/meta/format.md | @/specs/meta/content.md | @/specs/meta/directories.md
+  | @/specs/meta/dictionary.md | spec.meta.language
 '''
-shared_python_specs = '''
-  spec.python.language
-  | @/specs/python/libs/pydantic.md
-  | spec.python.dto_foundation
-'''
+shared_python_specs = "spec.python.language | @/specs/python/libs/pydantic.md | spec.python.dto_foundation"
+
+# Donna adds architecture and behavior to the shared specification areas.
+architecture_specs = "@/specs/architecture/**/*.md"
+project_area_specs = "architecture_specs | @/specs/behavior/**/*.md"
+software_specs = "project_area_specs | @/specs/programming/**/*.md | @/specs/python/**/*.md"
+
 python_error_strategies = "spec.python.exceptions | spec.python.results"
 shared_error_specs = "spec.programming.errors | python_error_strategies"
 shared_test_specs = "spec.programming.tests | spec.python.tests | spec.python.pytest"
-shared_specs = '''
-  meta_specs
-  | spec.programming.code
-  | spec.programming.content
-  | spec.programming.dto
-  | spec.programming.modules_roles
-  | shared_python_specs
-  | shared_error_specs
-  | shared_test_specs
-  | spec.documentation.changelog
-'''
-# Only top-level architecture specifications govern every Donna Python file.
-architecture_specs = "@/specs/architecture/*.md"
+application_specs = "@/specs/architecture/*.md | spec.programming.dto | shared_error_specs"
 entity_specs = "spec.architecture.entities | spec.architecture.modules_roles"
-software_specs = '''
-  @/specs/architecture/**/*.md
-  | @/specs/behavior/**/*.md
-  | @/specs/programming/**/*.md
-  | @/specs/python/**/*.md
-'''
+
 dictionary = "@/specs/dictionary.md"
 "spec.meta.language" = "@/specs/meta/language.md"
 "spec.meta.project_areas" = "@/specs/meta/project_areas.md"
@@ -117,14 +85,9 @@ dictionary = "@/specs/dictionary.md"
 "spec.documentation.readme" = "@/specs/documentation/readme.md"
 
 dictionary_users = '''
-  specifications
-  | python_files
-  | @/donna/**/*.md
-  | @/workflows/**/*.donna.md
-  | changelog
-  | readme
-  | module_layout_metadata
-  | project_config
+  project_area_specs | spec.documentation.readme
+  | python_files | skill_fixtures | @/workflows/**/*.donna.md
+  | readme | changelog | agent_guide | project_config
 '''
 
 # The coverage test scans the Python modules directly under workspaces.
@@ -174,34 +137,39 @@ reverse_id = "governed_by"
 description = "Artifacts governed by the specification."
 reverse_description = "Specifications that apply to the artifact."
 rules = [
-  # The shared conventions apply to installed and project-owned specifications.
+  # Requirements for specifications.
   "meta_specs => specifications",
-  "spec.meta.language => readme | changelog | skill_fixtures",
-  "spec.meta.project_areas => specifications - shared_specs",
+  "spec.meta.project_areas => project_area_specs",
   "spec.programming.content => software_specs",
   "spec.programming.modules_roles => architecture_specs",
+  "spec.programming.errors => python_error_strategies",
+  "spec.programming.dto => entity_specs | spec.python.dto_foundation",
+  "spec.programming.tests => spec.python.tests | spec.python.pytest",
+  "spec.python.tests => spec.python.pytest",
+
+  # Shared code, language and test conventions.
   "spec.programming.code => project_code | spec.programming.dto | entity_specs",
   "shared_python_specs => project_python | entity_specs",
   "spec.python.language => polish_mypy",
-  "spec.programming.dto => python_files | entity_specs | spec.python.dto_foundation",
-  "shared_error_specs => python_files | spec.architecture.errors",
-  "spec.programming.errors => python_error_strategies",
   "shared_test_specs => test_files | spec.architecture.tests | spec.architecture.modules_roles",
-  "spec.programming.tests => spec.python.tests | spec.python.pytest",
-  "spec.python.tests => spec.python.pytest",
-  "architecture_specs => python_files",
+
+  # Donna architecture.
+  "application_specs => python_files",
+  "shared_error_specs => spec.architecture.errors",
   "spec.architecture.errors => entity_specs",
   "spec.architecture.entities | spec.architecture.tests => spec.architecture.modules_roles",
-  "spec.architecture.modules_roles => module_layout_metadata | polish_tach | spec.architecture.entities | spec.architecture.tests | skill_fixtures | starter_config",
+  "spec.architecture.modules_roles => module_layout_consumers",
+
+  # CLI behavior and documentation.
   "spec.behavior.cli => cli_artifacts | spec.architecture.errors",
   "spec.behavior.config => config_artifacts",
   "spec.behavior.file_paths => path_artifacts",
   "spec.behavior.skill_fixtures => skill_fixtures",
+  "spec.meta.language => readme | changelog | skill_fixtures",
   "spec.documentation.changelog => changelog",
   "spec.documentation.readme => readme",
 ]
 
-# The dictionary includes itself through specifications.
 [relations.defines_terms_for]
 reverse_id = "terms_defined_by"
 description = "Artifacts that use terms from the dictionary."
