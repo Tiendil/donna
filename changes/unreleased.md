@@ -10,3 +10,5 @@
 - Fixed error reporting for malformed section configuration. Donna now identifies the workflow file, section and reason.
 - Added PyYAML as a runtime dependency so fresh installations can read YAML section configuration.
 - Changed Python string formatting of `SectionLevel.h1` and `SectionLevel.h2` to produce `h1` and `h2`.
+- Fixed `donna.lib.finish` rejecting an explicit `fsm_mode = "final"`.
+- Changed `FsmMode` members to compare equal to their string values and use those values in Python string formatting.

@@ -156,7 +156,7 @@ Common fields:
 
 - `id`: local section id. The H1 defaults to `primary`; H2 sections without `id` get generated unstable ids. Set explicit ids for all operation sections.
 - `kind`: primitive path that tells Donna how to interpret the section. The H1 defaults to `donna.lib.workflow`; H2 sections default to `donna.lib.text`.
-- `fsm_mode`: optional operation mode. Valid values are `start`, `normal`, and `final`. The default is `normal`.
+- `fsm_mode` — Optional operation mode. Possible values are `start`, `normal`, and `final`. The default is `normal`. For `kind = "donna.lib.finish"`, the default and only allowed value is `final`.
 
 Section ids may contain ASCII letters, digits, underscores, hyphens, and dots. Use lowercase snake case for readability:
 
@@ -319,7 +319,8 @@ kind = "donna.lib.finish"
 ```
 ````
 
-`finish` is always final. It adds the section body to the command output and completes the active workflow task. It must not have outgoing transitions.
+`finish` is always final. Omit `fsm_mode` or set it to `"final"`.
+It adds the section body to the command output and completes the active workflow task. It must not have outgoing transitions.
 
 There may be multiple `finish` operations.
 
