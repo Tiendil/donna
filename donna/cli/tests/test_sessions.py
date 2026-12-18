@@ -95,7 +95,7 @@ kind = "donna.lib.finish"
         for response in (result, details):
             [request] = [r for r in helpers.json_lines(response.stdout) if "action_request_id" in r]
             assert "    answer  \n\n```" in str(request["content"])
-            assert str(request["content"]).endswith(":finish'\n")
+            assert str(request["content"]).endswith(" @/workflows/script.donna.md:finish\n")
 
     @pytest.mark.parametrize("command", ["validate", "run"])
     def test_rejects_padded_exit_code_alongside_valid_key(

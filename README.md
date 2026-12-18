@@ -131,7 +131,7 @@ How to read workflow's source:
 - `Get Current Time` is a `run_script` operation. Donna runs the shell script from the project root, saves stdout as `current_time`, and moves to `ask_about_tea` on success. No agent interaction required here, because it is pure deterministic work.
 - `Ask About Tea` is a `request_action` operation. The agent will see a request for action with the rendered current time, the question, and the two allowed transitions: `turn_on_kettle` or `finish`.
 - `donna.lib.task_variable("current_time")` is rendered as the value captured from the script output.
-- `donna.lib.goto(...)` is rendered as a concrete CLI command to execute.
+- `donna.lib.goto(...)` renders a completion command. The agent replaces `<action-request-id>` with the request’s `action_request_id`.
 - `Turn On Kettle` is another `request_action` operation. The agent will see the instruction to turn on the kettle and then complete the action request with the `finish` transition.
 - `Finish` is a `finish` operation. The agent will see the final workflow message, and Donna will complete the workflow task.
 
@@ -169,8 +169,8 @@ The current time is:
 
 Is it time to drink tea?
 
-1. If yes, `donna -p llm --config '<project>/donna.toml' complete-action-request <action-request-id> '@/workflows/examples/time_to_drink_tea.donna.md:turn_on_kettle'`.
-1. If no, `donna -p llm --config '<project>/donna.toml' complete-action-request <action-request-id> '@/workflows/examples/time_to_drink_tea.donna.md:finish'`.
+1. If yes, `donna -p llm --config '<project>/donna.toml' complete-action-request '<action-request-id>' @/workflows/examples/time_to_drink_tea.donna.md:turn_on_kettle`.
+1. If no, `donna -p llm --config '<project>/donna.toml' complete-action-request '<action-request-id>' @/workflows/examples/time_to_drink_tea.donna.md:finish`.
 --DONNA-CELL fxh3PDZ1Qy-c3zvai_T5Qw END--
 
 ````
@@ -319,7 +319,7 @@ donna continue
 Complete an action request with the id and next operation printed by Donna:
 
 ```bash
-donna complete-action-request <action-request-id> @/workflows/example.donna.md:next_operation
+donna complete-action-request AR-11-l @/workflows/examples/time_to_drink_tea.donna.md:finish
 ```
 
 Read the built-in usage documentation:

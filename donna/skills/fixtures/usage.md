@@ -264,7 +264,8 @@ Complete an action request:
 donna -p llm complete-action-request AR-12-x @/.session/donna/workflow.donna.md:next_step
 ```
 
-The first argument is the action request id. The second argument is an artifact section id in `artifact:section` form. Prefer copying the exact completion command or next operation id from Donna's action request output.
+The first argument is the action request id. The second argument is an artifact section id in `artifact:section` form.
+Copy the command for your chosen transition and replace `<action-request-id>` with the `action_request_id` from the same request. Keep the shell quoting intact.
 
 ## Workflow Commands
 
