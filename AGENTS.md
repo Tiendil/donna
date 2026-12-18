@@ -269,7 +269,7 @@ This index lists the available specifications and their goals.
 - `specs/behavior/config.md` — Donna's project configuration contract.
 - `specs/behavior/file_paths.md` — Donna artifact identifiers and how project paths apply to CLI inputs, artifact-relative references, and template names.
 - `specs/behavior/skill_fixtures.md` — packaged Markdown documentation printed by `donna skill`.
-- `specs/dictionary.md` — terms that are specific to the `donna` project and are shared by multiple specifications.
+- `specs/dictionary.md` — project-specific terminology shared by multiple specifications.
 - `specs/documentation/changelog.md` — requirements for changelog documentation.
 - `specs/documentation/readme.md` — the root README's content, structure, and tone.
 - `specs/meta/content.md` — general requirements for the content and abstraction level of specification contracts.
@@ -507,7 +507,7 @@ The following specifications are included in full and apply within their stated 
 
 ## Goal of the document
 
-This document defines terms that are specific to the `donna` project and are shared by multiple specifications.
+This document describes project-specific terminology shared by multiple specifications.
 
 ## Scope
 
@@ -520,8 +520,6 @@ The following topics are out of scope:
 - configuration schemas.
 
 ## Terms
-
-Donna-specific terms used by multiple project-maintained specifications SHOULD be defined in this dictionary.
 
 - `artifact` — a Markdown document interpreted by `donna`; currently expected to be a local file with the `.donna.md` extension.
 - `workflow` — a state-machine-like graph of operations that guides an agent's work.

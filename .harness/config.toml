@@ -86,7 +86,6 @@ embedded_specs = [
 
 index_goal_prefixes_to_remove = [
   "This document describes ",
-  "This document defines ",
 ]
 
 fragments = [

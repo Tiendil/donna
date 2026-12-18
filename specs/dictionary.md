@@ -2,7 +2,7 @@
 
 ## Goal of the document
 
-This document defines terms that are specific to the `donna` project and are shared by multiple specifications.
+This document describes project-specific terminology shared by multiple specifications.
 
 ## Scope
 
@@ -15,8 +15,6 @@ The following topics are out of scope:
 - configuration schemas.
 
 ## Terms
-
-Donna-specific terms used by multiple project-maintained specifications SHOULD be defined in this dictionary.
 
 - `artifact` — a Markdown document interpreted by `donna`; currently expected to be a local file with the `.donna.md` extension.
 - `workflow` — a state-machine-like graph of operations that guides an agent's work.
