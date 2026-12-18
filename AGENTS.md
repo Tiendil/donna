@@ -370,6 +370,8 @@ Use `mise run donna:cli -- -p llm list` to discover the workflows available in t
 Check `mise run donna:cli -- -p llm status` before starting a workflow.
 Run `mise run donna:cli -- -p llm new-session` only when the developer explicitly requests a new Donna session.
 
+After adding, editing, moving, or deleting a Donna workflow, run `mise run harness:agents.md:generate` and review the regenerated `AGENTS.md`.
+
 ### `depmesh`
 
 `depmesh` — a tool for discovering dependencies between project artifacts.

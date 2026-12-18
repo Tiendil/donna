@@ -19,7 +19,7 @@
     ".harness/agents.md.d/cli_tools/ast-grep.md": "df693782c83742a257d62ed379a314d1973a2aa4ebcb1fffd350584b48789f96",
     ".harness/agents.md.d/cli_tools/depmesh.md": "820be3851eab293b7e0dcd20e6f8fc7e06a91032bd5e3e7f5f6411c6fabd515b",
     ".harness/agents.md.d/cli_tools/difftastic.md": "43f16b566dbf02f5e61fec660834e901aea12e0ab498a9f4993b7d447b4f3734",
-    ".harness/agents.md.d/cli_tools/donna.md": "8411e2a3bc1a1a7f7398af5ea7e3f0c842205925f9f411479720cb54073d52d4",
+    ".harness/agents.md.d/cli_tools/donna.md": "8df2ab8ade299e6b732ca94aac6e1df9ac2018d63b28280bda4d1640ba83e61c",
     ".harness/agents.md.d/cli_tools/intro.md": "414c1b814911a4dbe0b7541778e735f74a2f19701a8673133a29acc304a4dc59",
     ".harness/agents.md.d/cli_tools/mise.md": "71e589c0ee24b1d36f1ca349c138f2b6a75bf296a814ae1f8eed394532d7bacc",
     ".harness/agents.md.d/cli_tools/rg.md": "9d80d4420623af5bebff6fa2e574a9f350222e405f5052c042ecd719938c4a57",

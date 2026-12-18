@@ -13,3 +13,5 @@ Read `mise run donna:cli -- -p llm skill usage` before listing or running workfl
 Use `mise run donna:cli -- -p llm list` to discover the workflows available in the current checkout and session.
 Check `mise run donna:cli -- -p llm status` before starting a workflow.
 Run `mise run donna:cli -- -p llm new-session` only when the developer explicitly requests a new Donna session.
+
+After adding, editing, moving, or deleting a Donna workflow, run `mise run harness:agents.md:generate` and review the regenerated `AGENTS.md`.
