@@ -261,7 +261,7 @@ You MUST NOT perform the following operations without explicit instructions to d
 
 This index lists the available specifications and their goals.
 
-- `specs/architecture/entities.md` — project entities and cross-module data.
+- `specs/architecture/entities.md` — Donna’s entity responsibilities and how modules exchange typed data.
 - `specs/architecture/errors.md` — the architecture of failure handling.
 - `specs/architecture/modules_layout.md` — module ownership and public boundaries.
 - `specs/architecture/tests.md` — test organization, ownership, and coverage.
@@ -280,6 +280,10 @@ This index lists the available specifications and their goals.
 - `specs/meta/project_areas.md` — Donna’s specification areas and how they separate project requirements from implementation details.
 - `specs/programming/code.md` — conventions for program implementations.
 - `specs/programming/content.md` — content requirements for programming specifications.
+- `specs/programming/dto.md` — the responsibilities and ownership of data transfer objects in a DTO-centric architecture.
+- `specs/python/language.md` — language-level implementation conventions for Python source code.
+- `specs/python/libs/pydantic.dto_foundation.md` — how projects use a shared Pydantic base class for their DTOs.
+- `specs/python/libs/pydantic.md` — conventions for defining and using Pydantic models.
 
 ## CLI Tools
 

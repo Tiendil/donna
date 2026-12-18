@@ -284,7 +284,7 @@ kind = "donna.lib.request_action"
 
 {{ donna.lib.include("@/.harness/workflows/polish/python/mypy.md") }}
 
-Donna’s stricter repair limits apply. Follow the suppression rules in `specs/architecture/entities.md`.
+Donna’s stricter repair limits apply.
 Use `assert variable is not None` only when the control flow guarantees that invariant.
 Do not introduce new types or protocols, add or remove class attributes, or add `type: ignore[import-untyped]`.
 

@@ -5,9 +5,9 @@ python_files = "@/donna/**/*.py"
 test_files = "@/donna/**/tests/**/*.py"
 production_python = "python_files - test_files"
 cli_python = "@/donna/cli/**/*.py"
+project_python = "python_files | @/bin/**/*.py"
 project_code = '''
-  python_files
-  | @/bin/**/*.py
+  project_python
   | @/bin/**/*.sh
   | @/mise.toml
   | @/.mise/tasks/*.toml
@@ -53,24 +53,36 @@ meta_specs = '''
   | @/specs/meta/dictionary.md
   | spec.meta.language
 '''
+shared_python_specs = '''
+  @/specs/python/language.md
+  | @/specs/python/libs/pydantic.md
+  | spec.python.dto_foundation
+'''
 shared_specs = '''
   meta_specs
   | spec.programming.code
   | spec.programming.content
+  | spec.programming.dto
+  | shared_python_specs
   | spec.documentation.changelog
 '''
 # Only top-level architecture specifications govern every Donna Python file.
 architecture_specs = "@/specs/architecture/*.md"
+entity_specs = "spec.architecture.entities | spec.architecture.modules_layout"
 software_specs = '''
   @/specs/architecture/**/*.md
   | @/specs/behavior/**/*.md
   | @/specs/programming/**/*.md
+  | @/specs/python/**/*.md
 '''
 dictionary = "@/specs/dictionary.md"
 "spec.meta.language" = "@/specs/meta/language.md"
 "spec.meta.project_areas" = "@/specs/meta/project_areas.md"
 "spec.programming.code" = "@/specs/programming/code.md"
 "spec.programming.content" = "@/specs/programming/content.md"
+"spec.programming.dto" = "@/specs/programming/dto.md"
+"spec.python.dto_foundation" = "@/specs/python/libs/pydantic.dto_foundation.md"
+"spec.architecture.entities" = "@/specs/architecture/entities.md"
 "spec.architecture.modules_layout" = "@/specs/architecture/modules_layout.md"
 "spec.behavior.cli" = "@/specs/behavior/cli.md"
 "spec.behavior.config" = "@/specs/behavior/config.md"
@@ -142,7 +154,9 @@ rules = [
   "spec.meta.language => readme | changelog | skill_fixtures",
   "spec.meta.project_areas => specifications - shared_specs",
   "spec.programming.content => software_specs",
-  "spec.programming.code => project_code",
+  "spec.programming.code => project_code | spec.programming.dto | spec.architecture.entities",
+  "shared_python_specs => project_python | entity_specs",
+  "spec.programming.dto => python_files | entity_specs | spec.python.dto_foundation",
   "architecture_specs => python_files",
   "spec.architecture.modules_layout => module_layout_metadata",
   "spec.behavior.cli => cli_artifacts",

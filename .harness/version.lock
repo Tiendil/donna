@@ -35,7 +35,7 @@
     ".harness/agents.md.d/specifications.md": "3df7fe518e096cbdb4868e0def8ec45c15a95f8992bb2283af877006aa7d986e",
     ".harness/agents.md.d/subagents.md": "9a5b1d3f35f11ab1da0dbeedf60b7dbd197da9901a901a8f39d184b5239a2877",
     ".harness/codex/config.toml": "84c248a0d6dc92b9a179f7f448bfc7c938b6ac2ee09a7c16fe74925d502ab084",
-    ".harness/config.toml": "1c809bcba2de70ac947989912a1a41459e4b6bdfe2938fda43d02ce19095bc95",
+    ".harness/config.toml": "fa8c81e9354b9aeb7cc3fecbb0e262d1af151927dd8fb5c342847b1e26e663e2",
     ".harness/workers/behaviors/communication.md": "48c706834a9f743c4d2e86a1c754be73a6f212509fbcbbd7299afc4de2b8189c",
     ".harness/workers/behaviors/complex_research.md": "3dc27dd5ccc89ded7e891e2be362a46802dc62e71654fa841d9f16f1ed4b7814",
     ".harness/workers/behaviors/complex_research_prohibited.md": "340347474dd90dc3041cabbee8101a2a1e5fef25e208df440d438287581917f7",
@@ -123,6 +123,10 @@
     ".vendor/shared-harness/catalog/specs/meta/language.md": "421260cafd63041c24ed43f850e5ba627b7222365188fa40f488bca23422cb95",
     ".vendor/shared-harness/catalog/specs/programming/code.md": "e4655b30c04dd65e101ec6b9e5c1e793c24d520344cf744868fd536a22936818",
     ".vendor/shared-harness/catalog/specs/programming/content.md": "5d8c29e014cc62d3345c2937083e4f6dec1062e38df18ba0b56542ad1fb5549b",
+    ".vendor/shared-harness/catalog/specs/programming/dto.md": "668cc5fc5ec567db4a5f728000cbfb119b42a3525b713d85477535ea9036c53d",
+    ".vendor/shared-harness/catalog/specs/python/language.md": "2aef5b558d49a5df920efa774573e3d1f691ef56ac7efda1ffc1e6bdb7121086",
+    ".vendor/shared-harness/catalog/specs/python/libs/pydantic.dto_foundation.md": "b709f0f79172591c02d50a5161beac642c7de88d7c739eddc05b7838a9e0208a",
+    ".vendor/shared-harness/catalog/specs/python/libs/pydantic.md": "dadecea21dffb70136db0a3347a0010408786e453974cd241174fe71f275cb82",
     ".vendor/shared-harness/catalog/workers/behaviors/communication.md": "48c706834a9f743c4d2e86a1c754be73a6f212509fbcbbd7299afc4de2b8189c",
     ".vendor/shared-harness/catalog/workers/behaviors/complex_research.md": "3dc27dd5ccc89ded7e891e2be362a46802dc62e71654fa841d9f16f1ed4b7814",
     ".vendor/shared-harness/catalog/workers/behaviors/complex_research_prohibited.md": "340347474dd90dc3041cabbee8101a2a1e5fef25e208df440d438287581917f7",
@@ -212,7 +216,7 @@
     ".vendor/shared-harness/harness_tools/specifications/entities.py": "c480d5b67d1d58f10c6ca52915210987506eee34fb7956f0582e2b28ff5f02d4",
     ".vendor/shared-harness/harness_tools/specifications/operations.py": "28dc178b34e51f210f69915b96745ce0c1fe3665e6b7a36a742a3f7bd32a533e",
     "mise.toml": "dea51ff38acf82cd14abdf84e49d4f981ef30d5611c51d5a8149ce56ea50d203",
-    "specs/architecture/entities.md": "f35f0d5312abffde15b70a2f156ba9d1bc290cbb7424dd755200941d59b1c4ac",
+    "specs/architecture/entities.md": "52d9d2383085e1bacb9e52e24430696df5a5be5538029161ebd229926821e91d",
     "specs/architecture/errors.md": "3cf1d3552e9f129c8b06859572b36f657630317e523f160076292a819e2b2093",
     "specs/architecture/modules_layout.md": "78208a1710c17e02f25d08b323876e5687137480073f8ec645c7377246a5d676",
     "specs/architecture/tests.md": "774eb7d46e2ea82eb51560fce76f0e67861b66095328f40641b0a4fabea8b65c",
@@ -230,7 +234,11 @@
     "specs/meta/language.md": "421260cafd63041c24ed43f850e5ba627b7222365188fa40f488bca23422cb95",
     "specs/meta/project_areas.md": "ea42c25f1aeb3ff4cf242b89141e66a8e88221834b2a30c84863e4513cacd996",
     "specs/programming/code.md": "e4655b30c04dd65e101ec6b9e5c1e793c24d520344cf744868fd536a22936818",
-    "specs/programming/content.md": "5d8c29e014cc62d3345c2937083e4f6dec1062e38df18ba0b56542ad1fb5549b"
+    "specs/programming/content.md": "5d8c29e014cc62d3345c2937083e4f6dec1062e38df18ba0b56542ad1fb5549b",
+    "specs/programming/dto.md": "668cc5fc5ec567db4a5f728000cbfb119b42a3525b713d85477535ea9036c53d",
+    "specs/python/language.md": "2aef5b558d49a5df920efa774573e3d1f691ef56ac7efda1ffc1e6bdb7121086",
+    "specs/python/libs/pydantic.dto_foundation.md": "b709f0f79172591c02d50a5161beac642c7de88d7c739eddc05b7838a9e0208a",
+    "specs/python/libs/pydantic.md": "dadecea21dffb70136db0a3347a0010408786e453974cd241174fe71f275cb82"
   },
   "format_version": 1
 }
