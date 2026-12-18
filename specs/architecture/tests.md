@@ -26,8 +26,7 @@ Only architecture tests that enforce a project-wide convention MAY inspect type 
 
 Test files MUST use `test_<module>.py`.
 CLI tests SHOULD live in `donna/cli/tests/`.
-Tests MAY reuse another module’s test utilities for integration tests or for setup that the other module owns.
-Production code MUST NOT depend on test code.
+The [role dependency rules](modules_and_roles.md#role-dependencies) govern access to other modules’ test helpers.
 
 ## Entity tests
 

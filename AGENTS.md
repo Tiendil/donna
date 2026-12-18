@@ -941,12 +941,12 @@ Agents MUST NOT relax the dependency rules to silence a finding.
 ### Role dependencies
 
 Within a module, production roles MAY import one another subject to their responsibilities.
-Production code MUST NOT import test code.
 Across modules, all production roles MUST follow the module dependency rules and use public interfaces.
 
 Test imports are outside the production dependency graph.
 Tests MAY use internal definitions of their own module.
-Tests MAY use other modules’ public interfaces and reuse their test utilities for setup and integration.
+Tests MAY use other modules’ public interfaces.
+Each module exposes its test helpers for integration tests and for setup that the module owns.
 
 ### Public interfaces
 
