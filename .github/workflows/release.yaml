@@ -40,16 +40,24 @@ jobs:
           # Use personal access token to trigger other workflows on tag push
           # token: ${{ secrets.TIENDIL_RELEASE_TOKEN }}
 
+      - name: Set up mise
+        uses: jdx/mise-action@v5
+        with:
+          version: '2026.11.8'
+          install: false
+
       - name: Setup git user
         run: |
           git config --global user.name "$(git --no-pager log --format=format:'%an' -n 1)"
           git config --global user.email "$(git --no-pager log --format=format:'%ae' -n 1)"
 
       - name: Build containers
-        run: ./bin/dev-build-containers.sh
+        run: mise run docker:build
 
       - name: Prepare release
-        run: ./bin/release-prepare.sh ${{ github.event.inputs.bump_version }}
+        env:
+          BUMP_VERSION: ${{ inputs.bump_version }}
+        run: mise run release:prepare -- "$BUMP_VERSION"
 
       - name: Publish package distributions to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
