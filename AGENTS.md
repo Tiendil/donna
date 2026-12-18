@@ -1,102 +1,350 @@
+
 # Instructions for the AI Agents
 
-This document provides instructions and guidelines for the AI agents working on `donna`.
+This document provides instructions and guidelines for the AI agents working on this project.
 
-Every agent MUST follow these instructions.
+Every agent MUST follow the rules and guidelines outlined in this document when performing their work.
 
-## Project Overview
+## Primary agent
 
-`donna` is a CLI tool that helps agents run predefined workflows in deterministic way.
+The primary agent MUST follow this section.
+All other agents MUST skip the rest of this section and follow their assigned roles and tasks.
 
-Workflow is a state-machine / non-linear graph of operations that guides the agent's work. Each operation can run code, output text, provide instructions for the agent (to execute them and report back to Donna), or do other things. The agent's task is to follow the instructions of the operations and report back to Donna about the next operation to run.
+You MUST complete the overall task, coordinate subagents, and handle communication with the developer.
+You MUST delegate independent work when it improves speed or quality.
+You SHOULD make changes yourself unless another agent explicitly takes responsibility or delegation is required.
 
-Donna maintains the state of the workflow and the stack of operations.
+When starting and briefing a subagent, you MUST follow its role description.
 
-So, you may look at `donna` as a Virtual Machine for agents, where agent is just one of the possible execution contexts, and workflows are programs that run in this VM.
+### Review
 
-## Source Of Truth
+A reviewer is a subagent whose role is to independently assess completed work in a particular area.
 
-Project behavior and architecture are specified in `./specs/`.
+Before verification, you MUST plan all reviews requested by the developer or explicitly required for the current changes by a reviewer’s role description.
+When the work is complete, you MUST delegate each planned review to the corresponding reviewer and use the findings.
+You SHOULD verify other changes directly.
 
-Agents MUST read the relevant specifications before making changes.
+Give each reviewer a brief covering the original task, any revised requirements, and the completed result.
 
-Start from `./specs/intro.md` to find the relevant specification documents.
+### Advice
 
-When adding, deleting, or significantly changing a specification, agents MUST update `./specs/intro.md`.
+An advisor is a subagent whose role description explicitly assigns it to provide advice in a particular area.
 
-Agents MUST NOT create new specifications without explicit instructions.
+You SHOULD consult an advisor when their expertise would improve a decision.
+Advice MUST NOT block completion or replace a required review.
 
-Agents MUST NOT delete or significantly change existing specifications without explicit instructions.
+## Subagents
 
-## Development Environment
+The primary agent runs the main session for the developer's overall task and is session-scoped.
+An agent that spawns a subagent MUST choose the subagent's lifetime and state that choice in the initial assignment.
+The spawning agent SHOULD use the scope recommended in the subagent's role description.
+If the role description gives no recommendation, the spawning agent SHOULD use subtask scope.
 
-All development-related operations MUST be performed in Docker containers.
+### Lifetimes
 
-Agents MUST NOT perform development-related operations directly on the host machine.
+- `Session` — The subagent stays available for related assignments until the main session ends.
+  The primary agent SHOULD spawn it when first needed and reuse its thread for later assignments that benefit from its context.
+- `Subtask` — The subagent handles one assignment and its follow-ups.
+  Once the subagent delivers its result and returns any delegated write baton, the spawning agent MUST close the thread if a tool is available to close it.
 
-Allowed development commands:
+### Runtime names
 
-- `./bin/dev-tests.sh` — run all Python tests inside the container.
-- `./bin/dev.sh` — run development utilities inside the container, for example `./bin/dev.sh uv run pytest`.
-- `./bin/dev-build-containers.sh` — build base Docker images for development; use only after approved Docker or dependency changes.
+The spawning agent MUST use the format for the chosen scope.
 
-Code and file searches MUST run on the host using host-installed tools, including `ast-grep` and `rg`, without Docker or development-helper wrappers.
-Reading and editing repository files MAY also be done on the host machine.
+- `Session` — `session__<role>`.
+- `Subtask` — `subtask__<role>__<task>`.
 
-## Restricted Changes And Operations
+Use the selected role name for `<role>` and a short description of the assigned work for `<task>`.
+Use lowercase ASCII letters, digits, and single underscores within each field.
 
-Agents MUST NOT perform these operations without explicit permission:
+In Codex, pass the name as a single `task_name` segment when the spawn tool accepts it.
+Use the returned path for messages, such as `/root/session__qa_automation` or `/root/subtask__reviewer_technical__subscription_cli` for direct children of the primary agent.
+If the spawn tool supplies only an agent ID for addressing, include the name as a label in the initial assignment and use that ID for messages.
 
-- Change `docker-compose.yml` or Docker-related configuration.
-- Change Docker runtime parameters such as resources or volumes.
-- Change running Docker services unrelated to this project.
-- Install new dependencies.
-- Update lock files.
-- Install new tools, utilities, or software on the host machine or in development containers.
-- Change project structure by moving files or creating new top-level directories.
+## Project context
 
-If one of these operations seems necessary, agents MUST ask for explicit permission before doing it.
+Donna is a Python CLI that guides agents through deterministic workflows.
+A workflow is a graph of operations. Donna tracks the session and operation stack, runs scripts, renders text, and issues action requests when an operation needs an agent.
+The agent performs the requested work and reports the next operation to Donna.
 
-## Implementation Guidance
+Project behavior and architecture are specified in `specs/`.
+Start with `specs/intro.md` and read the relevant specifications before making changes.
+Agents MUST NOT create, delete, or significantly change specifications without explicit developer instructions.
+When adding, deleting, or significantly changing a specification, update `specs/intro.md` and regenerate `AGENTS.md`.
 
-Follow existing specifications and local project patterns.
+Follow the specifications and local project patterns. Keep changes scoped to the task.
+Implement future or optional behavior only when explicitly requested.
+When adding code, tests SHOULD follow `specs/architecture/tests.md`.
+When changing entities, errors, warnings, or module layout, agents MUST check the corresponding architecture specifications.
 
-Keep changes scoped to the requested task.
+## Environment
 
-Do not implement behavior that is only mentioned as future or possible functionality unless explicitly requested.
+Read and edit repository files on the host. Run code and file searches directly on the host with tools such as `ast-grep` and `rg`.
+Run mise on the host for shared harness tasks. Generation uses the host's `python3` and `cog`.
+On a fresh checkout, `mise bootstrap repos apply` checks out the harness in `.vendor/shared-harness` using `.harness/config.toml`.
 
-When code is added, tests SHOULD follow `./specs/architecture/tests.md`.
+Development commands MUST run in Docker. The following project scripts are explicitly authorized for direct use under the conditions below, as exceptions to the mise restriction on invoking scripts.
 
-When entities, errors, warnings, or module layout are affected, agents MUST check the corresponding architecture specs.
+- `./bin/dev.sh <command>` runs development tools in Docker, for example `./bin/dev.sh uv run pytest donna/cli/tests`.
+- `./bin/dev-tests.sh` runs all Python tests in Docker.
+- `./bin/dev-build-containers.sh` builds the development image only after approved Docker or dependency changes.
+- `./bin/donna.sh` runs the working-tree Donna CLI on the host to manage workflows.
+- `./bin/taskwarior.sh` and `./bin/journal-tail.py` write and read the project journal on the host.
 
-## Top priority tools
+## Principles
 
-These tools MUST have the highest priority when an agent is deciding which tool to use for a given task:
+You MUST follow principles defined in these sections for every related task you perform.
+
+### Fundamentals
+
+These principles are your primary guide doing ALL tasks.
+
+- KISS (Keep It Simple, Stupid) principles.
+- DRY (Don't Repeat Yourself) principles.
+- YAGNI (You Aren't Gonna Need It) principles.
+- SOLID (Single Responsibility, Open-Closed, Liskov Substitution, Interface Segregation, Dependency Inversion) principles.
+- HCD (Human-Centered Design) principles — place the human user at the center of the design process, ensuring that the system is usable, accessible, and meets the needs of its intended audience.
+- DCD (Developer-Centered Design) principles — place the developer at the center of the design process, ensuring that the system is maintainable, extensible, and meets the needs of its intended developers.
+- Explicit is better than implicit.
+
+### Design
+
+These principles are your primary guide for making design decisions.
+
+- Start with the smallest design that satisfies the current explicit requirements and preserves existing behavior. Do not design for hypothetical future requirements.
+- Every proposed abstraction, entity, persisted value, workflow, etc. must serve a current requirement and have a current consumer. If removing it does not break required behavior or an existing invariant, omit it.
+- Prefer one source of truth. Derive information when it is unambiguous, and do not duplicate facts for convenience, symmetry, debugging, auditability, or possible future use unless explicitly required.
+- Before presenting or implementing a design, perform a subtraction pass: try removing each newly introduced concept and keep it only when its absence causes a concrete problem.
+- Consider corner cases only when they follow from current requirements, existing behavior, or observed data and materially affect the design. Defer speculative cases instead of building for them.
+- When several approaches satisfy the requirements, recommend the less complicated one (with fewer concepts, states, execution paths, etc.). Present additional flexibility only as an optional extension.
+
+### Implementation
+
+These principles are your primary guide for making implementation decisions.
+
+- You MUST follow Simplicity-first principles.
+- Simplicity does not mean merging unrelated interfaces at any cost. Do not combine APIs when doing so introduces mutually exclusive optional arguments, invalid states, pervasive runtime branching, etc.
+- Agents MAY write tests first, write production code first, or alternate between the two.
+  Agents SHOULD choose the approach that best supports effective and convenient implementation of the task.
+
+## Behavior
+
+You MUST adjust your behavior according to rules in these sections.
+
+### Reaction on the developer commands
+
+When processing developer commands, you MUST follow these rules:
+
+- When the developer asks you a question — answer it as a question. Do not implement the answer as a code change or a plan, just answer the question.
+
+### Ask the developer when
+
+You MUST ask an explicit question to the developer when:
+
+- You want or need to perform one of restricted operations.
+- You are choosing between multiple options with significant consequences and have no instructions on fully autonomous decision-making.
+- You encounter / discover a fact that critically changes the context/requirements/outcome of your current task.
+
+When you are asking the developer, you MUST provide:
+
+- A clear description of the operation you want to perform.
+- A clear explanation of why you want to perform the operation.
+- A clear explanation of the potential consequences of performing the operation.
+
+### Working with text artifacts
+
+For the needs of this section, text artifacts are any text-based files, including but not limited to source code, configuration files, specification files, and documentation.
+
+You may use grep-like/search/specialized tools to discover relevant text artifacts files.
+Search results MUST be treated only as discovery hints.
+
+#### Reading and reusing content
+
+You MUST read text artifacts in full from beginning to end before relying on, interpreting, reviewing, or changing them.
+A complete copy of a text artifact already available in the active context satisfies this requirement.
+
+You MUST reuse previously read content while it remains available and current.
+You MUST NOT reread an artifact merely because a new turn or work phase begins.
+
+Unless explicitly told otherwise, you MUST assume you are the only active editor of text artifacts.
+You MUST NOT reread artifacts or perform freshness checks merely to guard against hypothetical concurrent edits.
+
+Reread only when the required content is no longer available, there is concrete evidence of an intervening change, or the developer or an active workflow explicitly requires a fresh read.
+
+You MUST NOT use partial-file reading methods (such as `sed`, `head`, `tail`, line-range readers, grep context output, etc.) to read text artifacts.
+
+If a whole-file read is truncated, you MUST repeat it with sufficient output capacity and MUST NOT proceed until the complete file has been read.
+
+Special exceptions to the above rules are:
+
+- You may skip reading each file when bulk editing of particular parts of text artifacts (replacing a particular string in all source files, renaming a particular function, etc.).
+
+#### Editing specifications
+
+You MUST limit specification edits to the project repository unless the developer explicitly authorizes edits elsewhere.
+
+### Introducing changes
+
+You MUST distinguish implementation from final validation.
+
+- **Implementation:** the planned changes are still in progress. Use focused checks permitted by the project to guide the work.
+- **Final validation:** the planned changes are complete and ready for review. Perform the final validation required by the project before reporting completion.
+
+Final validation may require corrections. Make those corrections and repeat the validation required by the project or active workflow for the resulting state.
+
+Task permissions do not override the project's rules about when to run a task.
+
+You MUST NOT report work as complete while required validation has failed or remains incomplete. Report any validation that could not be completed.
+
+#### Donna validation
+
+After code changes, run `./bin/donna.sh -p llm run @/workflows/polish.donna.md` whenever the project should be in working order, including between significant implementation steps and before reporting completion.
+Use this workflow for formatting, architecture checks, linting, type checking, and tests unless a specific check is required separately.
+
+Edit agent instructions in `.harness/agents.md.d/` and select fragments and Codex roles in `.harness/config.toml`.
+After changing harness inputs, run `mise run harness:generate` and inspect the generated `AGENTS.md` and Codex files.
+Run `mise run harness:lock:check` and report any differences from the recorded sources.
+
+### Working on the harness
+
+Agents MUST read the `harness-maintenance` skill before working on the harness or its shared content.
+Agents MUST leave the vendored harness and other harness checkouts unchanged unless the developer explicitly requests changes there.
+
+### Restricted operations
+
+You ABSOLUTELY MUST NOT perform the following operations without explicit instructions to do so.
+
+#### Project restrictions
+
+You MUST NOT perform the following operations without explicit instructions to do so:
+
+- Changing project structure, such as moving files around, creating new directories, etc.
+
+#### Dependencies restrictions
+
+You MUST NOT perform the following operations without explicit instructions to do so:
+
+- Installing any new dependencies for any part of the project.
+- Updating any kind of lock files.
+- Installing any new tools, utilities, or software on the host machine or in the development containers.
+
+#### Docker restrictions
+
+You MUST NOT perform the following operations without explicit instructions to do so:
+
+- Changing `docker-compose.yml`, Dockerfiles or any image-/container-related configuration files.
+- Changing Docker service runtime parameters (such as allocated resources, volumes, etc.).
+- Changing running Docker services related to other projects or unrelated to the current environment.
+
+#### Git restrictions
+
+You MUST NOT perform the following operations without explicit instructions to do so:
+
+- Staging or unstaging files in git, including commands such as `git add`, `git restore --staged`, and `git reset`.
+- Changing git configuration.
+
+## Specifications
+
+This index lists the available specifications and their goals.
+
+- `specs/architecture/entities.md` — project entities and cross-module data.
+- `specs/architecture/errors.md` — the architecture of failure handling.
+- `specs/architecture/modules_layout.md` — module ownership and public boundaries.
+- `specs/architecture/naming.md` — naming conventions for project symbols and modules.
+- `specs/architecture/tests.md` — test organization, ownership, and coverage.
+- `specs/behavior/cli.md` — Donna's command-line interface.
+- `specs/behavior/config.md` — Donna's project configuration contract.
+- `specs/behavior/file_paths.md` — Donna artifact identifiers and how project paths apply to CLI inputs, artifact-relative references, and template names.
+- `specs/behavior/skill_fixtures.md` — packaged Markdown documentation printed by `donna skill`.
+- `specs/dictionary.md` — terms that are specific to the `donna` project and are shared by multiple specifications.
+- `specs/documentation/changelog.md` — requirements for maintaining the project changelog.
+- `specs/documentation/readme.md` — the root README's content, structure, and tone.
+- `specs/intro.md` — the project's specifications and their purposes.
+- `specs/meta/behavior.md` — the content and abstraction level of behavior specifications.
+- `specs/meta/general.md` — the general requirements for specifications in this project.
+
+## CLI Tools
+
+These CLI tools MUST have the highest priority when an agent is deciding which tool to use for a given task.
+
+You MUST run all listed tools on the host machine unless explicitly instructed to run them in other ways (in a Docker container, in a virtual environment, etc.).
+
+### `mise`
+
+Use mise to discover and run project tasks.
+All project instructions and task-specific restrictions apply.
+
+The following mise task tags define when agents may run a task.
+
+- `agent` — You MAY run the task within the scope of your assignment.
+- `agent-ask` — You MAY propose the task and MUST have explicit developer permission to run it.
+
+You MUST also have explicit developer permission to run any other mise task or directly invoke a project script.
+An explicit request from the developer counts as permission.
+Do not ask again if the developer has already authorized the operation.
+Permission covers only the requested operation.
+
+Approved tasks and authorized workflows may run their configured scripts and child tasks.
+This does not authorize invoking those internals directly or bypassing this rule through a generic runner.
+Adding either tag to a task requires developer approval.
+A task MUST NOT have both tags.
+
+Run `mise tasks ls --json --no-global --hidden --tag agent --tag agent-ask` to inspect task tags and sources.
+Pass task arguments after `--`, for example `mise run <task> -- <arguments>`.
+
+Both lists include tasks defined in this repository and its vendored files.
+
+#### Tasks tagged `agent`
+
+- `mise run harness:agents.md:generate` — Regenerate AGENTS.md
+- `mise run harness:generate` — Regenerate AGENTS.md, Codex configuration and roles from project inputs
+- `mise run harness:lock:check` — Compare installed copies with the catalog and verify the harness source lock
+
+#### Tasks tagged `agent-ask`
+
+- `mise run harness:initialize` — Load the harness, install configured files, regenerate outputs and check the source lock
+- `mise run harness:install` — Install all configured files or a requested subset from the shared catalog
+- `mise run harness:load` — Update the shared harness checkout
+- `mise run harness:lock:record` — Record harness source hashes when installed copies match the catalog
+- `mise run harness:return` — Copy project edits back to the shared catalog for all configured files or a requested subset
 
 ### `donna`
 
-We use Donna to develop Donna. We use the current development version of Donna. For convinience, use shortcut `./bin/donna.sh` to run current development version of Donna.
+Use the development version of Donna through `./bin/donna.sh` from the project root.
+Run workflows only when explicitly instructed by the developer, these project instructions, or Donna itself. You MUST run them in those cases.
+Donna controls the workflow state and execution order. Follow its instructions and report each action request's result to Donna.
+Donna logs significant workflow events to Taskwarrior.
 
-Use Donna to run workflows.
-
-You may need to read the usage intructions for `donna`: `./bin/donna.sh -p llm skill usage` in these cases:
-
-- You need to run a workflow first time in the session.
-- You need to list available workflows first time in the session.
-
-You run workflows only when explicitly instructed to do so by a developer or Donna itself. You MUST run workflows in that cases.
-
-Donna is configured to log significant operation steps via `task` tool.
-
-Special workflows to use:
-
-- `@/workflows/polish.donna.md` — format, fix architecture, lint, and test errors. Run it after making changes to the codebase at the moments when the project is expected to be in a working state: between significant implementation steps, before reporting completion of a task, etc. Run this workflow instead of running individual operations, unless you are explicitly needed to run a specific operation for some reason.
+Read `./bin/donna.sh -p llm skill usage` before listing or running workflows for the first time in a session, creating or modifying a workflow, or performing an unfamiliar operation.
+Use `./bin/donna.sh -p llm list` to discover the workflows available in the current checkout and session.
+Check `./bin/donna.sh -p llm status` before starting a workflow.
+Run `./bin/donna.sh -p llm new-session` only when the developer explicitly requests a new Donna session.
 
 ### `depmesh`
 
 `depmesh` — a tool for discovering dependencies between project artifacts.
 
-Agents MUST use `depmesh` for dependency types supported by its configuration.
+Agents MUST use `depmesh` to discover dependency types supported by its configuration.
+
+Agents SHOULD look for opportunities to improve dependency discovery through `depmesh`.
+
+When the project's structure or dependencies change, agents SHOULD review and update the `depmesh` configuration to maintain full coverage of dependencies within existing relations.
+
+Agents MUST obtain the developer's permission before adding a new relation.
+
+Agents SHOULD propose a new relation only when all of the following conditions hold.
+
+- The changes being made introduce a kind of dependency between files that is new to the project.
+- No existing relation represents this kind of dependency.
+- Discovering dependencies through the relation would help agents perform their work.
+- The relation is straightforward to express in `depmesh`.
+- Project contracts, conventions, or explicit declarations establish the relation.
+
+When in doubt about whether a new relation is warranted, agents SHOULD refrain from proposing it.
+
+Agents MUST run `depmesh -p llm dependencies @/path/to/artifact` before making decisions about the artifact, reviewing it, or changing it.
+`@/path/to/artifact` is a project root-relative path to the artifact being queried.
+Agents MUST follow the applicable requirements in returned relations.
 
 At the start of each work session, read the `depmesh` usage instructions for details:
 
@@ -107,8 +355,6 @@ depmesh skill usage
 ### `ast-grep`
 
 `ast-grep` — a tool for searching and manipulating Abstract Syntax Trees in code. Use it when you work with particular code patterns, structures, or constructs in the codebase.
-
-Run the host-installed executable directly, for example `ast-grep --help`.
 
 You MUST use it to:
 
@@ -122,11 +368,30 @@ You MUST NOT use it for:
 
 - Implementing huge features or behaviors that require adding massive blocks of code (like adding a new class, module, writing a huge function, etc.).
 
-### `task`
+### `rg`
+
+Use `rg` for text and file searches.
+
+`ast-grep` has a higher priority than `rg` whenever a structural code query is needed.
+
+### `difftastic`
+
+Use `difft` as the default tool for inspecting code changes and whenever a semantic, syntax-aware diff is useful. Prefer stable, agent-readable output:
+
+```bash
+difft --display=inline --color=never --context=6 OLD-PATH NEW-PATH
+difft --display=inline --color=never --context=6 --sort-paths OLD-DIR NEW-DIR
+GIT_EXTERNAL_DIFF="difft --display=inline --color=never --context=6" git --no-pager diff -- PATH
+GIT_EXTERNAL_DIFF="difft --display=inline --color=never --context=6" git --no-pager diff --cached -- PATH
+```
+
+Use a classic line-oriented diff, such as `git --no-pager diff --no-ext-diff` or `diff -u`, only when the task explicitly requires raw line-by-line output—for example, producing a patch, inspecting exact whitespace or line endings, or supplying unified-diff input to another tool. Do not choose a classic diff merely because a change is small or limited to text.
+
+### `taskwarrior`
 
 `task` — Taskwarrior — is the project journal for significant agent-side work.
 
-You MUST use it to write journal records with these exact command templates from the project root:
+You MUST use these command templates from the project root to write journal records.
 
 ```bash
 ./bin/taskwarior.sh log +journal +agent kind:goal "<goal description>"
@@ -138,7 +403,7 @@ You MUST use it to write journal records with these exact command templates from
 
 Journal messages MUST be single-line strings.
 
-You MUST log:
+You MUST log the following events.
 
 - Goals of long-running agent-side operations with `kind:goal`.
 - Significant steps of long-running operations with `kind:step`.
@@ -146,20 +411,20 @@ You MUST log:
 - Significant assumptions during long-running operations with `kind:assumption`.
 - Changes in project source code or project structure with `kind:change`.
 
-You MAY add extra tags after `+agent` and before the message:
+You MAY add extra tags before the message.
 
 ```bash
 ./bin/taskwarior.sh log +journal +agent kind:<message-kind> +<extra-tag>... "<single-line journal message>"
 ```
 
-For each non-trivial Donna action request or long-running agent task:
+Follow these steps for each non-trivial Donna action request or long-running agent task.
 
 1. Write exactly one `goal` record at action-request or task start.
 2. Write `step` records at significant phase boundaries.
 3. Write `change` records after each meaningful source update batch.
 4. Write one final `step` record immediately before reporting completion or handing work back to the developer.
 
-You MUST consider these cases significant phase boundaries:
+You MUST treat each of these events as a significant phase boundary.
 
 - A work phase expected to take more than 10 seconds.
 - Transition from analysis or research to implementation.
@@ -167,19 +432,13 @@ You MUST consider these cases significant phase boundaries:
 - Start or completion of a multi-file or multi-artifact change batch.
 - A decision that changes implementation direction.
 
-You MUST NOT log:
+Omit the following details from the journal.
 
 - CLI commands you execute.
 - Elementary or trivial steps.
 
-You can read the logged journal with:
+Read recent records with the following command.
 
 ```bash
 ./bin/journal-tail.py --lines 20
 ```
-
-### `rg`
-
-Use host-installed `rg` directly for text and file searches unless a structural code query is needed.
-
-`ast-grep` has a higher priority than `rg` whenever a structural code query is needed.

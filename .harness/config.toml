@@ -1,0 +1,173 @@
+[skills]
+root = ".agents/skills"
+shared = ["session", "harness-maintenance"]
+
+[specifications]
+# Index Donna's existing specifications without installing any from the catalog.
+root = "specs"
+specs = []
+
+[repository]
+url = "https://github.com/Tiendil/harness.git"
+ref = "main"
+
+[codex]
+enabled_mcp_servers = []
+
+[agents_md]
+root = ".harness/agents.md.d"
+# The catalog's communication fragment depends on a language specification Donna lacks.
+# Donna supplies its own CLI fragment to run workflows through ./bin/donna.sh.
+shared = [
+  "intro.md",
+  "primary.md",
+  "subagents.md",
+  "principles/intro.md",
+  "principles/fundamentals.md",
+  "principles/design.md",
+  "principles/implementation.md",
+  "behavior/intro.md",
+  "behavior/reaction_on_developer_commands.md",
+  "behavior/ask_developer_when.md",
+  "behavior/working_with_text_artifacts.md",
+  "behavior/editing_specifications.md",
+  "behavior/introducing_changes.md",
+  "behavior/introducing_harness_changes.md",
+  "behavior/restrictions/intro.md",
+  "behavior/restrictions/project.md",
+  "behavior/restrictions/dependencies.md",
+  "behavior/restrictions/docker.md",
+  "behavior/restrictions/git.md",
+  "specifications.md",
+  "cli_tools/intro.md",
+  "cli_tools/mise.md",
+  "cli_tools/depmesh.md",
+  "cli_tools/ast-grep.md",
+  "cli_tools/rg.md",
+  "cli_tools/difftastic.md",
+]
+
+embedded_specs = []
+
+index_goal_prefixes_to_remove = [
+  "This document describes ",
+  "This document defines ",
+  "This document indexes ",
+]
+
+fragments = [
+  ".harness/agents.md.d/intro.md",
+  ".harness/agents.md.d/primary.md",
+  ".harness/agents.md.d/subagents.md",
+  ".harness/agents.md.d/project.md",
+  ".harness/agents.md.d/environment.md",
+  ".harness/agents.md.d/principles/intro.md",
+  ".harness/agents.md.d/principles/fundamentals.md",
+  ".harness/agents.md.d/principles/design.md",
+  ".harness/agents.md.d/principles/implementation.md",
+  ".harness/agents.md.d/behavior/intro.md",
+  ".harness/agents.md.d/behavior/reaction_on_developer_commands.md",
+  ".harness/agents.md.d/behavior/ask_developer_when.md",
+  ".harness/agents.md.d/behavior/working_with_text_artifacts.md",
+  ".harness/agents.md.d/behavior/editing_specifications.md",
+  ".harness/agents.md.d/behavior/introducing_changes.md",
+  ".harness/agents.md.d/behavior/donna_validation.md",
+  ".harness/agents.md.d/behavior/introducing_harness_changes.md",
+  ".harness/agents.md.d/behavior/restrictions/intro.md",
+  ".harness/agents.md.d/behavior/restrictions/project.md",
+  ".harness/agents.md.d/behavior/restrictions/dependencies.md",
+  ".harness/agents.md.d/behavior/restrictions/docker.md",
+  ".harness/agents.md.d/behavior/restrictions/git.md",
+  ".harness/agents.md.d/specifications.md",
+  ".harness/agents.md.d/cli_tools/intro.md",
+  ".harness/agents.md.d/cli_tools/mise.md",
+  ".harness/agents.md.d/cli_tools/donna.md",
+  ".harness/agents.md.d/cli_tools/depmesh.md",
+  ".harness/agents.md.d/cli_tools/ast-grep.md",
+  ".harness/agents.md.d/cli_tools/rg.md",
+  ".harness/agents.md.d/cli_tools/difftastic.md",
+  ".harness/agents.md.d/cli_tools/taskwarrior.md",
+]
+
+[workers]
+root = ".harness/workers"
+shared = [
+  "roles/default.md",
+  "roles/qa_automation.md",
+  "roles/research_analysis.md",
+  "roles/research_document_extractor.md",
+  "roles/reviewer_business.md",
+  "roles/reviewer_technical.md",
+  "roles/reviewer_user_experience.md",
+  "roles/reviewer_developer_experience.md",
+  "roles/architecture_advisor.md",
+  "behaviors/communication.md",
+  "behaviors/complex_research.md",
+  "behaviors/complex_research_prohibited.md",
+  "behaviors/consent.md",
+  "behaviors/final_review.md",
+  "behaviors/final_review_prohibited.md",
+  "behaviors/write_ownership.md",
+  "behaviors/writing_tests.md",
+  "behaviors/writing_tests_prohibited.md",
+  "descriptions/default.md",
+  "descriptions/disabled.md",
+  "descriptions/qa_automation.md",
+  "descriptions/research_analysis.md",
+  "descriptions/research_document_extractor.md",
+  "descriptions/reviewer_business.md",
+  "descriptions/reviewer_technical.md",
+  "descriptions/reviewer_user_experience.md",
+  "descriptions/reviewer_developer_experience.md",
+  "descriptions/architecture_advisor.md",
+  "presets/default.toml",
+  "presets/qa_automation.toml",
+  "presets/research_analysis.toml",
+  "presets/research_document_extractor.toml",
+  "presets/reviewer_business.toml",
+  "presets/reviewer_technical.toml",
+  "presets/reviewer_user_experience.toml",
+  "presets/reviewer_developer_experience.toml",
+  "presets/architecture_advisor.toml",
+]
+
+# Codex worker roles. Import paths and inline file references are relative to the repository root.
+# An entry can override whole preset fields. File references in a preset are relative to its directory.
+# Generate .codex/agents/ with mise run harness:generate.
+[[workers.role]]
+import = ".harness/workers/presets/default.toml"
+
+[[workers.role]]
+import = ".harness/workers/presets/qa_automation.toml"
+
+[[workers.role]]
+import = ".harness/workers/presets/research_document_extractor.toml"
+
+[[workers.role]]
+import = ".harness/workers/presets/research_analysis.toml"
+
+[[workers.role]]
+import = ".harness/workers/presets/reviewer_business.toml"
+
+[[workers.role]]
+import = ".harness/workers/presets/reviewer_technical.toml"
+
+[[workers.role]]
+import = ".harness/workers/presets/reviewer_user_experience.toml"
+
+[[workers.role]]
+import = ".harness/workers/presets/reviewer_developer_experience.toml"
+
+[[workers.role]]
+import = ".harness/workers/presets/architecture_advisor.toml"
+
+# Reserve the built-in roles for explicit requests.
+[[workers.role]]
+name = "worker"
+description = { file = ".harness/workers/descriptions/disabled.md" }
+fragments = [".harness/workers/descriptions/disabled.md"]
+
+[[workers.role]]
+name = "explorer"
+description = { file = ".harness/workers/descriptions/disabled.md" }
+fragments = [".harness/workers/descriptions/disabled.md"]
