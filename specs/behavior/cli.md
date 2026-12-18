@@ -207,7 +207,7 @@ Status MUST report concise session state, including idle versus pending action r
 
 ## `donna details` command
 
-Details MUST report detailed session state, including action requests when present.
+Details MUST emit the session summary followed by one action request cell for each pending action request.
 
 ## `donna continue` command
 

@@ -226,7 +226,7 @@
     "specs/architecture/errors.md": "af9a953e925f850beca06e911ea46eb84ec395f34316ddd3159381bf3f138aa5",
     "specs/architecture/modules_and_roles.md": "803bb5caaa97dc5234729aef5c5121444ec574020cd4041dbdd7332baa6ba956",
     "specs/architecture/tests.md": "39be4bba34ea0210c1a2c79e78921089f50babb2f113fee25bf049e6a1551a04",
-    "specs/behavior/cli.md": "04d19880df0e9cc4baa9f63344afd44bbb74db3076e6e284a6c83994ecfcae28",
+    "specs/behavior/cli.md": "6a40d612a256566fc768463df5c77320a29cd6e16a30b99b28ebc025cad8e921",
     "specs/behavior/config.md": "8e796fc2566a47d21eb7c474ee4031859dbf8b5f18955e2aac2e7fd4d52e93a6",
     "specs/behavior/file_paths.md": "a57f00ae1876f7c8be25dd35b69cf65bdc669e4fa2dbb20e998206f732fc559b",
     "specs/behavior/skill_fixtures.md": "07f54c370c2823f2b4c16c8fefcf54ba66bdff0a3b33c39940fd6e0bbd680ca2",
