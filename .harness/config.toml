@@ -3,9 +3,14 @@ root = ".agents/skills"
 shared = ["session", "harness-maintenance"]
 
 [specifications]
-# Index Donna's existing specifications without installing any from the catalog.
 root = "specs"
-specs = []
+specs = [
+  "meta/format.md",
+  "meta/content.md",
+  "meta/directories.md",
+  "meta/dictionary.md",
+  "meta/language.md",
+]
 
 [workflows]
 root = ".harness/workflows"
@@ -26,7 +31,6 @@ enabled_mcp_servers = []
 
 [agents_md]
 root = ".harness/agents.md.d"
-# The catalog's communication fragment depends on a language specification Donna lacks.
 # Donna's CLI fragment runs the working-tree version through mise run donna:cli.
 shared = [
   "intro.md",
@@ -38,6 +42,7 @@ shared = [
   "principles/implementation.md",
   "behavior/intro.md",
   "behavior/reaction_on_developer_commands.md",
+  "behavior/communication.md",
   "behavior/ask_developer_when.md",
   "behavior/working_with_text_artifacts.md",
   "behavior/editing_specifications.md",
@@ -57,12 +62,15 @@ shared = [
   "cli_tools/difftastic.md",
 ]
 
-embedded_specs = []
+embedded_specs = [
+  "specs/dictionary.md",
+  "specs/meta/project_areas.md",
+  "specs/meta/language.md",
+]
 
 index_goal_prefixes_to_remove = [
   "This document describes ",
   "This document defines ",
-  "This document indexes ",
 ]
 
 fragments = [
@@ -77,6 +85,7 @@ fragments = [
   ".harness/agents.md.d/principles/implementation.md",
   ".harness/agents.md.d/behavior/intro.md",
   ".harness/agents.md.d/behavior/reaction_on_developer_commands.md",
+  ".harness/agents.md.d/behavior/communication.md",
   ".harness/agents.md.d/behavior/ask_developer_when.md",
   ".harness/agents.md.d/behavior/working_with_text_artifacts.md",
   ".harness/agents.md.d/behavior/editing_specifications.md",

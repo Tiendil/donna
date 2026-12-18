@@ -16,6 +16,8 @@ The following topics are out of scope:
 
 ## Terms
 
+Donna-specific terms used by multiple project-maintained specifications SHOULD be defined in this dictionary.
+
 - `artifact` — a Markdown document interpreted by `donna`; currently expected to be a local file with the `.donna.md` extension.
 - `workflow` — a state-machine-like graph of operations that guides an agent's work.
 - `operation` — a workflow step that Donna can execute, render, or present as an action request.

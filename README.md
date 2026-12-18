@@ -370,7 +370,8 @@ Workflow text can use directives such as `donna.lib.goto(...)` for transitions, 
 
 ## Specifications
 
-Project behavior and architecture are specified in [./specs](./specs/). Start with [./specs/intro.md](./specs/intro.md) for the index.
+The documents in [`specs/`](./specs/) define Donna’s behavior and architecture.
+See the [specification index in `AGENTS.md`](./AGENTS.md#specifications) for a brief description of each document.
 
 ## Development
 

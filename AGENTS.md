@@ -64,13 +64,20 @@ If the spawn tool supplies only an agent ID for addressing, include the name as 
 ## Project context
 
 Donna is a Python CLI that guides agents through deterministic workflows.
-A workflow is a graph of operations. Donna tracks the session and operation stack, runs scripts, renders text, and issues action requests when an operation needs an agent.
-The agent performs the requested work and reports the next operation to Donna.
 
-Project behavior and architecture are specified in `specs/`.
-Start with `specs/intro.md` and read the relevant specifications before making changes.
+The Specifications section below lists the documents in `specs/` that define Donna’s behavior and architecture.
+Agents MUST read the relevant specifications before making changes.
 Agents MUST NOT create, delete, or significantly change specifications without explicit developer instructions.
-When adding, deleting, or significantly changing a specification, update `specs/intro.md` and regenerate `AGENTS.md`.
+After adding, deleting, or significantly changing a specification, run `mise run harness:generate` to refresh the index in `AGENTS.md`.
+
+The specifications in `llm-tool-cli` own the generic contracts for the following areas.
+
+- Configuration.
+- Paths.
+- Globs.
+- Output.
+
+Donna’s specifications define how those contracts apply to Donna and describe its tool-specific behavior.
 
 Follow the specifications and local project patterns. Keep changes scoped to the task.
 Implement future or optional behavior only when explicitly requested.
@@ -139,6 +146,10 @@ You MUST adjust your behavior according to rules in these sections.
 When processing developer commands, you MUST follow these rules:
 
 - When the developer asks you a question — answer it as a question. Do not implement the answer as a code change or a plan, just answer the question.
+
+### Communication
+
+Agents MUST follow the applicable language rules in `specs/meta/language.md`.
 
 ### Ask the developer when
 
@@ -262,9 +273,12 @@ This index lists the available specifications and their goals.
 - `specs/dictionary.md` — terms that are specific to the `donna` project and are shared by multiple specifications.
 - `specs/documentation/changelog.md` — requirements for maintaining the project changelog.
 - `specs/documentation/readme.md` — the root README's content, structure, and tone.
-- `specs/intro.md` — the project's specifications and their purposes.
-- `specs/meta/behavior.md` — the content and abstraction level of behavior specifications.
-- `specs/meta/general.md` — the general requirements for specifications in this project.
+- `specs/meta/content.md` — general requirements for the content and abstraction level of specification contracts.
+- `specs/meta/dictionary.md` — conventions for project-level dictionaries and shared project terminology.
+- `specs/meta/directories.md` — conventions for organizing specification files into subject areas.
+- `specs/meta/format.md` — the structure and style conventions for specifications in this project.
+- `specs/meta/language.md` — language conventions for project documentation, specifications, and written communication among agents and with the developer.
+- `specs/meta/project_areas.md` — Donna’s specification areas and how they separate project requirements from implementation details.
 
 ## CLI Tools
 
@@ -470,3 +484,135 @@ The actor column shows the runtime name in place of the `agent` tag when `agent:
 ```bash
 mise run journal:tail -- --lines 20
 ```
+
+<!--
+The following specifications are included in full and apply within their stated scopes.
+-->
+
+<!-- BEGIN SPECIFICATION: specs/dictionary.md -->
+
+# Dictionary
+
+## Goal of the document
+
+This document defines terms that are specific to the `donna` project and are shared by multiple specifications.
+
+## Scope
+
+The scope of this specification is limited to project-specific terminology.
+
+The following topics are out of scope:
+
+- detailed behavior.
+- implementation requirements.
+- configuration schemas.
+
+## Terms
+
+Donna-specific terms used by multiple project-maintained specifications SHOULD be defined in this dictionary.
+
+- `artifact` — a Markdown document interpreted by `donna`; currently expected to be a local file with the `.donna.md` extension.
+- `workflow` — a state-machine-like graph of operations that guides an agent's work.
+- `operation` — a workflow step that Donna can execute, render, or present as an action request.
+- `action request` — a request emitted by Donna when workflow execution needs the agent to perform work or choose the next operation.
+- `session` — project-local runtime state that Donna uses to continue workflow execution across CLI invocations.
+- `protocol` — a CLI output contract selected by `--protocol`.
+- `human protocol` — output protocol optimized for terminal users.
+- `llm protocol` — output protocol optimized for coding agents that invoke `donna` as a tool.
+- `automation protocol` — output protocol optimized for programs; output is serialized as JSON Lines.
+- `warning` — a non-fatal problem discovered while processing a request.
+
+<!-- END SPECIFICATION: specs/dictionary.md -->
+
+<!-- BEGIN SPECIFICATION: specs/meta/project_areas.md -->
+
+# Donna specification areas
+
+## Goal of the document
+
+This document describes Donna’s specification areas and how they separate project requirements from implementation details.
+
+## Scope
+
+This specification applies to project-maintained specifications in all of Donna’s subject areas.
+
+## Additional areas
+
+Donna extends the area catalog in `specs/meta/directories.md` with two areas.
+
+- `architecture` — Donna’s internal structure, module responsibilities and implementation constraints.
+- `behavior` — Donna’s observable contracts with tool users and library callers.
+
+## Implementation details
+
+Specifications MUST NOT duplicate implementation facts or maintain catalogs that merely mirror code declarations.
+
+**Example:** A CLI specification can list the commands that every implementation must support.
+Listing all current command handler classes would repeat information that belongs in the code.
+
+## Behavior and architecture
+
+Behavior specifications MUST describe the guarantees that users and callers can observe.
+Dependency choices, module ownership and the allocation of responsibilities between components MUST belong to architecture specifications.
+An architecture specification MAY require a concrete interface only when an independently established architectural constraint requires it.
+
+When a requirement combines an observable guarantee with an implementation constraint, the behavior specification MUST retain the guarantee.
+The architecture specification MUST state only the independently required constraint without repeating the guarantee.
+
+<!-- END SPECIFICATION: specs/meta/project_areas.md -->
+
+<!-- BEGIN SPECIFICATION: specs/meta/language.md -->
+
+# Language conventions
+
+## Goal of the document
+
+This document describes language conventions for project documentation, specifications, and written communication among agents and with the developer.
+
+## Scope
+
+This specification applies to prose in project documentation and specifications.
+It also applies to messages agents write to one another or to the developer.
+
+## Prose
+
+Prose SHOULD give its primary readers the context they need.
+Prose SHOULD explain or reference project knowledge that readers need to understand or act on the text.
+Prose SHOULD use a limited vocabulary of familiar words and keep sentence structures simple.
+Prose SHOULD NOT use rare, ornate, invented, or needlessly formal wording when familiar wording conveys the intended meaning.
+Simplification SHOULD preserve the technical distinctions that readers need to interpret and use the text.
+
+Established technical terms MAY be used when they communicate the intended meaning more clearly than an everyday substitute.
+Prose SHOULD explain terms and abbreviations unfamiliar to its intended readers at first use.
+The same concept SHOULD have the same name throughout a document or message, without synonyms introduced solely for stylistic variety.
+
+Each sentence SHOULD have one main point.
+Conditions and exceptions SHOULD stay close to the statements they qualify.
+Prose SHOULD prefer active voice and direct verbs such as “check.”
+A sentence SHOULD name the actor when responsibility matters.
+Long noun phrases SHOULD be rewritten when they obscure relationships between components, actions, or properties.
+A sentence SHOULD repeat a name when a pronoun or other reference could identify more than one thing.
+
+Prose SHOULD use direct, affirmative phrasing by default.
+Agent instructions SHOULD state actions and their conditions directly.
+When humans are the primary readers, prose SHOULD use a direct contrast if both sides are accurate and the comparison helps readers recognize a problem, understand a tradeoff, or see why an action matters.
+
+Revisions SHOULD preserve the author's intended meaning and emphasis.
+
+Prose SHOULD state conditions, alternatives, and the order of actions explicitly where they affect interpretation.
+Prose SHOULD state quantities, units, and bounds precisely where they affect behavior.
+Distinctions such as “all” versus “some” or “either” versus “both” SHOULD be explicit where they affect behavior.
+Vague qualifiers such as “fast,” “adequate,” or “normally” SHOULD be replaced with concrete criteria when readers need those criteria to act on or verify a statement.
+
+Prose SHOULD NOT use idioms, decorative metaphors, or promotional claims.
+Prose SHOULD NOT use rhetorical questions or filler.
+Prose SHOULD state uncertainty and missing information plainly where they affect interpretation.
+A document whose primary readers are humans MAY depart from these prose recommendations when doing so improves readability or when strict adherence offers those readers little practical value.
+
+## Normative requirements
+
+Specifications MUST follow [RFC 2119](https://datatracker.ietf.org/doc/html/rfc2119).
+Each requirement in a specification SHOULD express one main obligation.
+Requirements in specifications SHOULD remain distinguishable from surrounding explanations and examples.
+
+<!-- END SPECIFICATION: specs/meta/language.md -->

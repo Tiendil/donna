@@ -39,12 +39,17 @@ path_artifacts = '''
 skill_fixtures = 'glob("@/donna/skills/fixtures.py") | @/donna/skills/fixtures/*.md'
 
 specifications = "@/specs/**/*.md"
+meta_specs = '''
+  @/specs/meta/format.md
+  | @/specs/meta/content.md
+  | @/specs/meta/directories.md
+  | @/specs/meta/dictionary.md
+  | spec.meta.language
+'''
 architecture_specs = "@/specs/architecture/*.md"
-behavior_specs = "@/specs/behavior/**/*.md"
-spec_index = "@/specs/intro.md"
 dictionary = "@/specs/dictionary.md"
-"spec.meta.general" = "@/specs/meta/general.md"
-"spec.meta.behavior" = "@/specs/meta/behavior.md"
+"spec.meta.language" = "@/specs/meta/language.md"
+"spec.meta.project_areas" = "@/specs/meta/project_areas.md"
 "spec.architecture.modules_layout" = "@/specs/architecture/modules_layout.md"
 "spec.behavior.cli" = "@/specs/behavior/cli.md"
 "spec.behavior.config" = "@/specs/behavior/config.md"
@@ -111,9 +116,11 @@ reverse_id = "governed_by"
 description = "Artifacts governed by the specification."
 reverse_description = "Specifications that apply to the artifact."
 rules = [
-  # The general rules also govern their own specification.
-  "spec.meta.general => specifications",
-  "spec.meta.behavior => behavior_specs",
+  # The shared conventions apply to installed and project-owned specifications.
+  "meta_specs => specifications",
+  "spec.meta.language => readme | changelog | skill_fixtures",
+  # Donna's additional area rules apply to project-maintained specifications.
+  "spec.meta.project_areas => specifications - meta_specs",
   "architecture_specs => python_files",
   "spec.architecture.modules_layout => module_layout_metadata",
   "spec.behavior.cli => cli_artifacts",
@@ -124,15 +131,9 @@ rules = [
   "spec.documentation.readme => readme",
 ]
 
-# The dictionary and index include themselves through specifications.
+# The dictionary includes itself through specifications.
 [relations.defines_terms_for]
 reverse_id = "terms_defined_by"
 description = "Artifacts that use terms from the dictionary."
 reverse_description = "Dictionaries that define terms used by the artifact."
 rules = ["dictionary => dictionary_users"]
-
-[relations.indexes]
-reverse_id = "indexed_by"
-description = "Specifications listed by the index."
-reverse_description = "Indexes that list the specification."
-rules = ["spec_index => specifications"]
