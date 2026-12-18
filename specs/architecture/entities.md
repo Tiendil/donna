@@ -49,25 +49,6 @@ Examples include the following operations.
 
 Typed collaborators or contexts MAY perform these operations when behavior and dependency are public module contracts.
 
-## Pydantic baseline
-
-Structured entities SHOULD use Pydantic v2 under the [Pydantic conventions](../python/libs/pydantic.md).
-Donna MUST use `llm_tool_cli.core.entities.BaseEntity` as the shared base class under the [Pydantic DTO foundation](../python/libs/pydantic.dto_foundation.md).
-
-Entities SHOULD use Pydantic fields and validators for the following concerns.
-
-- local constraints.
-- defaults.
-- discriminators.
-- invariants.
-
-## Enumeration conventions
-
-Donna’s string-valued enums MUST use `enum.StrEnum`.
-Externally contracted or persisted integer-valued enums MUST use `enum.IntEnum`.
-Enums MUST NOT combine `str` or `int` with `enum.Enum` as separate bases.
-External and persisted values MUST remain exact.
-
 ## Semantic primitive types
 
 Examples of Donna concepts with distinct semantic types include the following.

@@ -145,6 +145,8 @@ Donna MUST import shared result and error types, propagation proxies and `BaseEn
 The same rule applies to `OutputCell`, cell errors and helpers for cell construction and metadata.
 Donna MUST NOT duplicate shared facilities or add wrappers that only forward calls.
 
+Donna MUST use `llm_tool_cli.core.entities.BaseEntity` as the shared base class under the Pydantic DTO foundation in `specs/python/libs/pydantic.dto_foundation.md`.
+
 The CLI MUST register the library’s project loading scope without a wrapper and construct Donna’s caches directly.
 `llm_tool_cli` owns configuration discovery and loading, project preparation and shared path operations.
 Donna owns its application settings, artifact semantics and runtime bindings.
