@@ -9,3 +9,4 @@
 - Fixed a bug in `complete-action-request` that allowed transitions to another workflow with a matching section ID.
 - Fixed error reporting for malformed section configuration. Donna now identifies the workflow file, section and reason.
 - Added PyYAML as a runtime dependency so fresh installations can read YAML section configuration.
+- Changed Python string formatting of `SectionLevel.h1` and `SectionLevel.h2` to produce `h1` and `h2`.

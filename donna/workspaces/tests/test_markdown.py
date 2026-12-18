@@ -12,6 +12,10 @@ class TestSectionLevel:
         assert SectionLevel.h1 == "h1"
         assert SectionLevel.h2 == "h2"
 
+    @pytest.mark.parametrize("level", list(SectionLevel))
+    def test_str__returns_heading_level_value(self, level: SectionLevel) -> None:
+        assert str(level) == level.value
+
 
 class TestCodeSource:
     def test_structured_data__parses_supported_formats(self) -> None:

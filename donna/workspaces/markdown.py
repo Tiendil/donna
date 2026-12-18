@@ -11,7 +11,7 @@ from donna.domain.artifact_ids import ArtifactId
 from donna.workspaces import errors as world_errors
 
 
-class SectionLevel(str, enum.Enum):
+class SectionLevel(enum.StrEnum):
     h1 = "h1"
     h2 = "h2"
 
