@@ -216,6 +216,7 @@ dependencies = [
     { name = "llm-tool-cli" },
     { name = "markdown-it-py" },
     { name = "mdformat" },
+    { name = "pyyaml" },
 ]
 
 [package.dev-dependencies]
@@ -249,6 +250,7 @@ requires-dist = [
     { name = "llm-tool-cli", specifier = "==0.3.11" },
     { name = "markdown-it-py", specifier = ">=4.2,<4.3" },
     { name = "mdformat", specifier = ">=1.0.0,<1.1.0" },
+    { name = "pyyaml", specifier = ">=6.0,<6.1" },
 ]
 
 [package.metadata.requires-dev]

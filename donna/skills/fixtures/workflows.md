@@ -148,7 +148,9 @@ A `donna.lib.run_script` operation must have exactly one script block.
 
 ## Section Config
 
-All section config is strict. Unknown fields are invalid.
+Each config block must contain a mapping with string keys. Unknown fields are invalid.
+For example, write `{"id": "review"}` in JSON. A list of pairs such as `[["id", "review"]]` is invalid.
+Parser line numbers start at the first line inside the config block.
 
 Common fields:
 
