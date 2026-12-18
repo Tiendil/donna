@@ -16,9 +16,9 @@ donna -p llm skill usage
 
 Use it as the first reference for agent-side command usage in a session. Use the other built-in skill documents for narrower tasks:
 
-- `donna -p llm skill configuration` explains `donna.toml`.
+- `donna -p llm skill configuration` explains `donna.toml` and identifies the supported configuration format version.
 - `donna -p llm skill initialization` explains project initialization.
-- `donna -p llm skill migrations` explains how to check the configuration version and resolve version errors.
+- Run `donna -p llm skill migrations` before upgrading an existing configuration.
 - `donna -p llm skill workflows` explains Donna workflow format, layout, execution and creation best practices.
 - `donna -p llm skill templates` explains Jinja includes, macros, and reusable workflow libraries.
 - `donna -p llm skill usage` prints this document.
@@ -39,10 +39,11 @@ Human output shows readable metadata and content without cell borders or generat
 Without `--protocol`, `skill` uses `llm` and other commands use `human`. An explicit protocol overrides these defaults.
 
 Alongside command results, Donna prints journal records: short progress messages that let you follow ongoing operations, such as when a script starts and finishes. Each record includes a timestamp and execution identifiers when available.
+If the project forwards records to an external command, Donna prints each record after the command succeeds. See `donna -p llm skill configuration` for journal forwarding settings.
 
 Use `automation` when an agent or another program needs automatic processing of Donna output. Automation output is JSON Lines: each stdout line is one JSON object representing one Donna output cell or journal record.
 
-Ordinary result cells appear when the command completes successfully. Journal records appear as work happens; warnings appear last. A failed command drops pending result cells and reports errors before any warnings. All these records go to stdout.
+Journal records appear as work happens. Ordinary result cells appear when the command completes successfully.
 
 Example automation command:
 
@@ -64,7 +65,7 @@ Global options go before the subcommand:
 donna -p llm --config /path/to/project/donna.toml status
 ```
 
-The global `--cache-dir DIRECTORY` option selects the cache location for one invocation. It leaves the project's `session_dir` unchanged.
+The global `--cache-dir DIRECTORY` option selects the cache location for one invocation. It leaves the project's session directory unchanged.
 
 ## Project Root
 
@@ -264,11 +265,12 @@ Complete an action request:
 donna -p llm complete-action-request AR-12-x @/.session/donna/workflow.donna.md:next_step
 ```
 
-The first argument is the action request id. The second argument is an artifact section id in `artifact:section` form. Prefer copying the exact completion command or next operation id from Donna's action request output.
+The first argument is the action request id. The second argument is an artifact section id in `artifact:section` form.
+Copy the command for your chosen transition and replace `<action-request-id>` with the `action_request_id` from the same request. Keep the shell quoting intact.
 
 ## Workflow Commands
 
-Donna workflows are `*.donna.md` files discovered under the configured `workflow_dirs`. Workflow ids are project-root anchored paths such as `@/workflows/polish.donna.md`. Section ids append `:section_id`, for example `@/workflows/polish.donna.md:finish`.
+Donna discovers `*.donna.md` files under the configured workflow directories. Workflow ids are project-root anchored paths such as `@/workflows/polish.donna.md`. Section ids append `:section_id`, for example `@/workflows/polish.donna.md:finish`.
 
 List available workflows and their summaries:
 
@@ -320,7 +322,7 @@ donna -p llm --config /path/to/project/donna.toml init
 
 `init` creates Donna project configuration. If the target file already exists, the command reports an error and leaves the file unchanged. Read `donna -p llm skill initialization` and project instructions before using it in an existing repository.
 
-Print the installed Donna package version:
+The following command reports the installed Donna release. The configuration format has a separate version.
 
 ```bash
 donna -p llm version
@@ -328,21 +330,8 @@ donna -p llm version
 
 ## Warnings And Errors
 
+Donna writes results, journal records, errors and warnings to stdout. Warnings appear last and leave results and exit status unchanged. A failed command drops pending results and reports errors before any warnings.
+
 In LLM and automation output, error cells contain `type = error`, a diagnostic `code`, context fields, and the formatted message in `content`. Human output shows the message and corrective guidance first, followed by diagnostic fields. Read the message and any corrective guidance before continuing.
 
 Success exits with `0`. Explicit invalid arguments use `1`, configuration errors use `2`, and other environment errors, including workflow validation failures, use `3`. When several errors occur, the highest status wins. Framework argument-parsing errors retain status `2` and may use plain-text stderr diagnostics.
-
-## Journal Forwarding
-
-Projects can also send Donna's journal records to another tool by configuring `journal.cmd` in `donna.toml`.
-
-Example:
-
-```toml
-[journal]
-cmd = ["./bin/taskwarior.sh", "log", "+journal", "+donna", "{message}"]
-```
-
-Supported placeholders are `timestamp`, `actor_id`, `message`, `current_task_id`, `current_work_unit_id`, and `current_operation_id`.
-
-When no journal command is configured, Donna prints journal records through the selected output protocol. When a command is configured, Donna prints each record only after that command succeeds.

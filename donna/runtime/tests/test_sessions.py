@@ -1,3 +1,4 @@
+import pytest
 from llm_tool_cli.core.result import Ok, Result
 from llm_tool_cli.protocol import Protocol
 from pytest_mock import MockerFixture
@@ -24,6 +25,7 @@ OTHER_SECTION_ID = SectionId("other")
 START_OPERATION_ID = ArtifactSectionId("@/workflows/runtime.donna.md:start")
 NEXT_OPERATION_ID = ArtifactSectionId("@/workflows/runtime.donna.md:next")
 OTHER_OPERATION_ID = ArtifactSectionId("@/workflows/runtime.donna.md:other")
+DISALLOWED_DESTINATIONS = [OTHER_OPERATION_ID, ArtifactSectionId("@/workflows/other.donna.md:next")]
 OPERATION_KIND = PythonPath(NormalizedRawIdPath("donna.runtime.tests.test_sessions.operation"))
 TASK_ID = TaskId("T-1-b")
 WORK_UNIT_ID = WorkUnitId("WU-2-c")
@@ -283,7 +285,8 @@ class TestValidateOperationTransition:
 
         assert result.is_ok()
 
-    def test_rejects_disallowed_transition(self) -> None:
+    @pytest.mark.parametrize("destination", DISALLOWED_DESTINATIONS)
+    def test_rejects_disallowed_transition(self, destination: ArtifactSectionId) -> None:
         state = MutableState(
             tasks=[_task()],
             work_units=[],
@@ -294,13 +297,13 @@ class TestValidateOperationTransition:
         runtime_context = _context()
 
         with make.services_scope(runtime_context):
-            result = sessions._validate_operation_transition(state, ACTION_REQUEST_ID, OTHER_OPERATION_ID)
+            result = sessions._validate_operation_transition(state, ACTION_REQUEST_ID, destination)
 
         assert result.is_err()
         error = result.unwrap_err()[0]
         assert isinstance(error, machine_errors.InvalidOperationTransition)
         assert error.operation_id == START_OPERATION_ID
-        assert error.next_operation_id == OTHER_OPERATION_ID
+        assert error.next_operation_id == destination
 
 
 class TestCompleteActionRequest:
@@ -328,7 +331,8 @@ class TestCompleteActionRequest:
             "session_state_status"
         ]
 
-    def test_returns_error_for_disallowed_transition_without_saving(self) -> None:
+    @pytest.mark.parametrize("destination", DISALLOWED_DESTINATIONS)
+    def test_returns_error_for_disallowed_transition_without_saving(self, destination: ArtifactSectionId) -> None:
         state = MutableState(
             tasks=[_task()],
             work_units=[],
@@ -339,7 +343,7 @@ class TestCompleteActionRequest:
         runtime_context = _context(state=state.freeze())
 
         with make.services_scope(runtime_context):
-            result = sessions.complete_action_request(ACTION_REQUEST_ID, OTHER_OPERATION_ID)
+            result = sessions.complete_action_request(ACTION_REQUEST_ID, destination)
 
         assert result.is_err()
         assert isinstance(result.unwrap_err()[0], machine_errors.InvalidOperationTransition)

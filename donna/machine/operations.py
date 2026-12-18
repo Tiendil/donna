@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     pass
 
 
-class FsmMode(enum.Enum):
+class FsmMode(enum.StrEnum):
     start = "start"
     normal = "normal"
     final = "final"

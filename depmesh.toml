@@ -2,66 +2,90 @@ version = 2
 
 [filesets]
 python_files = "@/donna/**/*.py"
-test_files = "@/donna/**/tests/**/*.py"
+test_files = "@/donna/**/tests/**/*.py | @/donna/**/conftest.py"
 production_python = "python_files - test_files"
 cli_python = "@/donna/cli/**/*.py"
+project_python = "python_files | @/bin/**/*.py"
+project_code = "project_python | @/bin/**/*.sh | @/mise.toml | @/.mise/tasks/*.toml"
 
 readme = "@/README.md"
 changelog = "@/CHANGELOG.md | @/changes/*.md"
-module_layout_metadata = "@/AGENTS.md | @/depmesh.toml | @/tach.toml"
+agent_guide = "@/AGENTS.md"
 project_config = "@/donna.toml"
+starter_config = "@/donna/workspaces/fixtures/base_config.toml"
+skill_fixtures = "@/donna/skills/fixtures/*.md"
+polish_mypy = "@/.harness/workflows/polish/python/mypy.md"
 
-cli_artifacts = '''
-  cli_python
-  | @/donna/protocol/**/*.py
-  | @/donna/skills/**/*.py
-  | @/donna/skills/**/*.md
-  | @/donna/__init__.py
-  | @/donna/cli/__main__.py
+module_layout_consumers = '''
+  agent_guide | @/.harness/config.toml | @/depmesh.toml | @/tach.toml
+  | @/workflows/polish.donna.md | @/.harness/workflows/polish/python/tach.md
+  | spec.architecture.tests | skill_fixtures | starter_config
 '''
 
-# Use glob() for source files that should only be discovered when present.
+# CLI, configuration and path behavior.
+cli_artifacts = '''
+  cli_python | @/donna/runtime/**/*.py | @/donna/protocol/**/*.py
+  | @/donna/skills/**/*.py | skill_fixtures | starter_config
+  | @/donna/__init__.py | @/donna/machine/journal.py
+'''
+workspace_artifacts = "@/donna/workspaces/**/*.py | @/donna/domain/constants.py | skill_fixtures"
 config_artifacts = '''
-  project_config
-  | @/donna/workspaces/fixtures/base_config.toml
-  | glob("@/donna/workspaces/config.py")
-  | glob("@/donna/workspaces/initialization.py")
-  | glob("@/donna/workspaces/journal.py")
+  project_config | starter_config | workspace_artifacts
+  | @/donna/cli/application.py | @/donna/cli/utils.py
 '''
 path_artifacts = '''
-  @/donna/domain/*paths.py
-  | glob("@/donna/domain/artifact_ids.py")
-  | glob("@/donna/workspaces/paths.py")
-  | glob("@/donna/workspaces/files.py")
-  | glob("@/donna/workspaces/artifacts.py")
-  | cli_python
+  cli_python | workspace_artifacts | @/donna/primitives/directives/**/*.py
+  | @/donna/domain/*paths.py | @/donna/domain/artifact_ids.py | @/donna/domain/ids.py
 '''
-skill_fixtures = 'glob("@/donna/skills/fixtures.py") | @/donna/skills/fixtures/*.md'
 
+# Name required conventions explicitly so missing files remain visible to Depmesh.
 specifications = "@/specs/**/*.md"
-architecture_specs = "@/specs/architecture/*.md"
-behavior_specs = "@/specs/behavior/**/*.md"
-spec_index = "@/specs/intro.md"
+meta_specs = '''
+  @/specs/meta/format.md | @/specs/meta/content.md | @/specs/meta/directories.md
+  | @/specs/meta/dictionary.md | spec.meta.language
+'''
+shared_python_specs = "spec.python.language | @/specs/python/libs/pydantic.md | spec.python.dto_foundation"
+
+# Donna adds architecture and behavior to the shared specification areas.
+architecture_specs = "@/specs/architecture/**/*.md"
+project_area_specs = "architecture_specs | @/specs/behavior/**/*.md"
+software_specs = "project_area_specs | @/specs/programming/**/*.md | @/specs/python/**/*.md"
+
+python_error_strategies = "spec.python.exceptions | spec.python.results"
+shared_error_specs = "spec.programming.errors | python_error_strategies"
+shared_test_specs = "spec.programming.tests | spec.python.tests | spec.python.pytest"
+application_specs = "@/specs/architecture/*.md | spec.programming.dto | shared_error_specs"
+
 dictionary = "@/specs/dictionary.md"
-"spec.meta.general" = "@/specs/meta/general.md"
-"spec.meta.behavior" = "@/specs/meta/behavior.md"
-"spec.architecture.modules_layout" = "@/specs/architecture/modules_layout.md"
+"spec.meta.language" = "@/specs/meta/language.md"
+"spec.meta.project_areas" = "@/specs/meta/project_areas.md"
+"spec.programming.code" = "@/specs/programming/code.md"
+"spec.programming.content" = "@/specs/programming/content.md"
+"spec.programming.dto" = "@/specs/programming/dto.md"
+"spec.programming.errors" = "@/specs/programming/errors.md"
+"spec.programming.modules_roles" = "@/specs/programming/modules_and_roles.md"
+"spec.programming.tests" = "@/specs/programming/tests.md"
+"spec.python.language" = "@/specs/python/language.md"
+"spec.python.dto_foundation" = "@/specs/python/libs/pydantic.dto_foundation.md"
+"spec.python.exceptions" = "@/specs/python/errors.exceptions.md"
+"spec.python.results" = "@/specs/python/errors.results.md"
+"spec.python.tests" = "@/specs/python/tests.md"
+"spec.python.pytest" = "@/specs/python/libs/pytest.md"
+"spec.architecture.errors" = "@/specs/architecture/errors.md"
+"spec.architecture.modules_roles" = "@/specs/architecture/modules_and_roles.md"
+"spec.architecture.tests" = "@/specs/architecture/tests.md"
 "spec.behavior.cli" = "@/specs/behavior/cli.md"
 "spec.behavior.config" = "@/specs/behavior/config.md"
 "spec.behavior.file_paths" = "@/specs/behavior/file_paths.md"
 "spec.behavior.skill_fixtures" = "@/specs/behavior/skill_fixtures.md"
 "spec.documentation.changelog" = "@/specs/documentation/changelog.md"
 "spec.documentation.readme" = "@/specs/documentation/readme.md"
+"spec.documentation.skill_fixtures" = "@/specs/documentation/skill_fixtures.md"
 
 dictionary_users = '''
-  specifications
-  | python_files
-  | @/donna/**/*.md
-  | @/workflows/**/*.donna.md
-  | changelog
-  | readme
-  | module_layout_metadata
-  | project_config
+  project_area_specs | spec.documentation.readme
+  | python_files | skill_fixtures | @/workflows/**/*.donna.md
+  | readme | changelog | agent_guide | project_config
 '''
 
 # The coverage test scans the Python modules directly under workspaces.
@@ -111,28 +135,40 @@ reverse_id = "governed_by"
 description = "Artifacts governed by the specification."
 reverse_description = "Specifications that apply to the artifact."
 rules = [
-  # The general rules also govern their own specification.
-  "spec.meta.general => specifications",
-  "spec.meta.behavior => behavior_specs",
-  "architecture_specs => python_files",
-  "spec.architecture.modules_layout => module_layout_metadata",
-  "spec.behavior.cli => cli_artifacts",
+  # Requirements for specifications.
+  "meta_specs => specifications",
+  "spec.meta.project_areas => project_area_specs",
+  "spec.programming.content => software_specs",
+  "spec.programming.modules_roles => architecture_specs",
+  "spec.programming.errors => python_error_strategies",
+  "spec.programming.dto => spec.architecture.modules_roles | spec.python.dto_foundation",
+  "spec.programming.tests => spec.python.tests | spec.python.pytest",
+  "spec.python.tests => spec.python.pytest",
+
+  # Shared code, language and test conventions.
+  "spec.programming.code => project_code | spec.programming.dto | spec.architecture.modules_roles",
+  "shared_python_specs => project_python | spec.architecture.modules_roles",
+  "spec.python.language => polish_mypy",
+  "shared_test_specs => test_files | spec.architecture.tests | spec.architecture.modules_roles",
+
+  # Donna architecture.
+  "application_specs => python_files",
+  "shared_error_specs => spec.architecture.errors",
+  "spec.architecture.errors | spec.architecture.tests => spec.architecture.modules_roles",
+  "spec.architecture.modules_roles => module_layout_consumers",
+
+  # CLI behavior and documentation.
+  "spec.behavior.cli => cli_artifacts | spec.architecture.errors",
   "spec.behavior.config => config_artifacts",
   "spec.behavior.file_paths => path_artifacts",
-  "spec.behavior.skill_fixtures => skill_fixtures",
+  "spec.behavior.skill_fixtures | spec.documentation.skill_fixtures => skill_fixtures",
+  "spec.meta.language => readme | changelog | skill_fixtures",
   "spec.documentation.changelog => changelog",
   "spec.documentation.readme => readme",
 ]
 
-# The dictionary and index include themselves through specifications.
 [relations.defines_terms_for]
 reverse_id = "terms_defined_by"
 description = "Artifacts that use terms from the dictionary."
 reverse_description = "Dictionaries that define terms used by the artifact."
 rules = ["dictionary => dictionary_users"]
-
-[relations.indexes]
-reverse_id = "indexed_by"
-description = "Specifications listed by the index."
-reverse_description = "Indexes that list the specification."
-rules = ["spec_index => specifications"]

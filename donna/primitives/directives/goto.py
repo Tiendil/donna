@@ -1,3 +1,4 @@
+import shlex
 from typing import cast
 
 from llm_tool_cli.config.project import project_config
@@ -44,10 +45,17 @@ class GoTo(Directive):
         next_operation_id = cast(ArtifactSectionId, argv[0])
         protocol = runtime_config.get().protocol.value
         config_path = project_config.get().config_path
-        return Ok(
-            f"donna -p {protocol} --config '{config_path}' "
-            f"complete-action-request <action-request-id> '{next_operation_id}'"
-        )
+        arguments = [
+            "donna",
+            "-p",
+            protocol,
+            "--config",
+            str(config_path),
+            "complete-action-request",
+            "<action-request-id>",
+            next_operation_id,
+        ]
+        return Ok(shlex.join(arguments))
 
     def render_analyze(self, context: DirectiveContext, *argv: object) -> Result[object]:
         next_operation_id = cast(ArtifactSectionId, argv[0])

@@ -5,19 +5,19 @@ set -euo pipefail
 BUMP_VERSION=${1:-}
 
 if [[ "$BUMP_VERSION" != "minor" && "$BUMP_VERSION" != "patch" ]]; then
-    echo "usage: ./bin/release-prepare.sh minor|patch"
+    echo "usage: mise run release:prepare -- minor|patch"
     exit 1
 fi
 
 echo "Bumping version as $BUMP_VERSION"
 
-NEXT_VERSION=$(./bin/dev.sh uv version --bump "$BUMP_VERSION" --short)
+NEXT_VERSION=$(mise run donna:uv -- version --bump "$BUMP_VERSION" --short)
 NEXT_VERSION_TAG="release-$NEXT_VERSION"
 
 echo "Update change log"
 
 run_changy() {
-    ./bin/dev.sh env UV_NO_SYNC=0 uv run --dev changy "$@"
+    mise run donna:run -- env UV_NO_SYNC=0 uv run --dev changy "$@"
 }
 
 run_changy version create "$NEXT_VERSION"
@@ -33,7 +33,7 @@ echo "New version tag $NEXT_VERSION_TAG"
 
 echo "Building Python package"
 
-./bin/dev.sh uv build
+mise run package:build
 
 echo "Commit changes"
 

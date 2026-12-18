@@ -11,12 +11,9 @@ from llm_tool_cli.protocol.cell_shortcuts import operation_succeeded
 from donna.cli.application import app
 from donna.cli.types import ArtifactIdArgument, ArtifactIdsArgument, RenderModeOption, parse_artifact_id_argument
 from donna.cli.utils import command_context
-from donna.machine import ArtifactRenderContext
 from donna.machine.caches import caches
 from donna.machine.templates import RENDER_CONTEXT_VIEW
-from donna.protocol import RenderedArtifactCell
-from donna.workspaces.artifacts import fetch_artifact_bytes
-from donna.workspaces.templates import render as render_template
+from donna.runtime import artifacts as runtime_artifacts
 
 
 @app.command(name="list", help="List available workflow artifacts and show their status summaries.")
@@ -39,13 +36,7 @@ def render(
 ) -> None:
     with command_context(typer_context):
         artifact_id = parse_artifact_id_argument(artifact_path, PathInput(project_config.get().project_dir)).unwrap()
-        output.get().journal(f"Render artifact `{artifact_id}` in `{mode.value}` mode").unwrap()
-
-        content = fetch_artifact_bytes(artifact_id).unwrap().decode("utf-8")
-        render_context = ArtifactRenderContext(primary_mode=mode)
-        rendered = render_template(artifact_id, content, render_context).unwrap()
-
-        output.get().emit([RenderedArtifactCell(artifact_id=artifact_id, content=rendered)]).unwrap()
+        runtime_artifacts.render(artifact_id, mode).unwrap()
 
 
 @app.command(help="Validate the given artifact ids, or validate every discovered artifact with --all.")

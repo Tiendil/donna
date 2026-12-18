@@ -8,7 +8,7 @@ class TestInternalError:
 
 
 class _EnvironmentErrorCase:
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         raise NotImplementedError
 
     def test_model_dump__includes_structured_context(self) -> None:
@@ -26,72 +26,72 @@ class _InternalErrorCase:
 
 
 class TestArtifactNotFound(_EnvironmentErrorCase):
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         return workspace_errors.ArtifactNotFound(artifact_id=make.ARTIFACT_ID)
 
 
 class TestArtifactMultipleFiles(_EnvironmentErrorCase):
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         return workspace_errors.ArtifactMultipleFiles(artifact_id=make.ARTIFACT_ID)
 
 
 class TestMarkdownUnsupportedCodeFormat(_EnvironmentErrorCase):
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         return workspace_errors.MarkdownUnsupportedCodeFormat(format="ini")
 
 
 class TestMarkdownMultipleH1Sections(_EnvironmentErrorCase):
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         return workspace_errors.MarkdownMultipleH1Sections(artifact_id=make.ARTIFACT_ID)
 
 
 class TestMarkdownH1SectionMustBeFirst(_EnvironmentErrorCase):
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         return workspace_errors.MarkdownH1SectionMustBeFirst(artifact_id=make.ARTIFACT_ID)
 
 
 class TestMarkdownArtifactWithoutSections(_EnvironmentErrorCase):
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         return workspace_errors.MarkdownArtifactWithoutSections(artifact_id=make.ARTIFACT_ID)
 
 
 class TestMarkdownMultipleConfigBlocksInSection(_EnvironmentErrorCase):
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         return workspace_errors.MarkdownMultipleConfigBlocksInSection(section_title="Section")
 
 
 class TestMarkdownMultipleScriptBlocksInSection(_EnvironmentErrorCase):
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         return workspace_errors.MarkdownMultipleScriptBlocksInSection(section_title="Section")
 
 
 class TestPrimitiveDoesNotSupportMarkdown(_EnvironmentErrorCase):
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         return workspace_errors.PrimitiveDoesNotSupportMarkdown(primitive_id="kind")
 
 
 class TestDirectivePathIncomplete(_EnvironmentErrorCase):
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         return workspace_errors.DirectivePathIncomplete(path="directive")
 
 
 class TestDirectiveModuleNotImportable(_EnvironmentErrorCase):
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         return workspace_errors.DirectiveModuleNotImportable(module_path="missing")
 
 
 class TestDirectiveNotAvailable(_EnvironmentErrorCase):
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         return workspace_errors.DirectiveNotAvailable(module_path="module", directive_name="missing")
 
 
 class TestDirectiveNotDirective(_EnvironmentErrorCase):
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         return workspace_errors.DirectiveNotDirective(module_path="module", directive_name="name")
 
 
 class TestDirectiveUnexpectedError(_EnvironmentErrorCase):
-    def error(self) -> workspace_errors.WorkspaceError:
+    def error(self) -> workspace_errors.EnvironmentError:
         return workspace_errors.DirectiveUnexpectedError(directive_path="module.name", details="bad")
 
 

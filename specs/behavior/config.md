@@ -29,20 +29,9 @@ Requirements govern semantics without prescribing implementation strategy.
 
 ## Configuration file discovery
 
-Donna MUST follow the contract in `specs/behavior/config.md` in `llm-tool-cli`, with default filename `donna.toml`, for:
-
-- discovery.
-- resolution.
-- loading.
-- initialization.
-
-Workspace commands MUST select and validate Donna configuration using invocation cwd and optional `--config` under that contract.
-The selected file's parent MUST be project root; configuration failures MUST preserve the contract's diagnostic information.
-
-## Active configuration
-
-Workspace commands MUST validate the selected configuration before performing their requested work.
-The selected configuration file and project root MUST remain consistent through execution and output.
+Donna MUST use the file selection, resolution, loading and initialization contracts in `specs/behavior/config.md` of the `llm-tool-cli` version pinned in `pyproject.toml`.
+The default filename MUST be `donna.toml`.
+Workspace commands MUST follow the library’s *Project scopes* contract using the invocation working directory and optional `--config` path.
 Project-independent commands MUST NOT require or load workspace configuration.
 
 ## TOML structure
@@ -56,15 +45,10 @@ Only these top-level fields MAY appear; unknown fields MUST fail:
 - `defaults` — Artifact-section fallbacks.
 - `journal` — External forwarding.
 
-The supported schema version and omitted-value default MUST be `1`.
-Version values and diagnostics MUST follow the Version contract in `specs/behavior/config.md` in `llm-tool-cli`; non-integer or unsupported versions MUST fail.
-A minimal file is `version = 1`; a starter includes:
+Donna MUST support only version `1` and use it when `version` is omitted.
+Supplied values and their diagnostics MUST follow the library’s *Version* contract.
 
-```toml
-version = 1
-session_dir = ".session/donna"
-workflow_dirs = ["./workflows", "./.session/donna"]
-```
+**Example:** A minimal configuration is `version = 1`.
 
 ## Session directory
 
@@ -72,26 +56,23 @@ Optional `session_dir` MUST default to `.session/donna` and follow the Session d
 Its path MUST resolve from project root; session commands MUST store runtime state there.
 Runtime MAY create the directory lazily.
 
-## Workflow directories
+## Directory lists
+
+Both `workflow_dirs` and `template_dirs` MUST be lists of literal directory paths.
+Each path MUST follow the *Relative project paths* contract in `specs/behavior/paths.md` in `llm-tool-cli`.
+Donna MUST resolve these paths from the project root under the [project path rules](file_paths.md#shared-project-paths).
+Donna MUST remove duplicate paths within each list, keeping the first occurrence.
+Examples SHOULD use readable `./` prefixes.
+
+### Workflow directories
 
 Optional `workflow_dirs` MUST default to `["./workflows", "./.session/donna"]`.
-Provided values MUST be project-relative path lists without absolute paths or parent references.
-Duplicates MUST be removed preserving first occurrence.
-Paths MUST resolve from project root under the project-path contract applied in `specs/behavior/file_paths.md`.
-Examples SHOULD use readable `./` prefixes.
+Discovery MUST recursively enumerate files in configured directory order under the library’s *File enumeration* contract and select only `.donna.md` files.
+Donna MUST propagate enumeration failures.
 
-Discovery MUST ignore missing directories, recursively enumerate files in configured directory order under the File enumeration contract in `specs/behavior/paths.md` in `llm-tool-cli`, and select only `.donna.md` files.
-Directory names MUST remain literal, not globs.
-Enumeration failures MUST propagate, not become empty success.
-
-## Template directories
+### Template directories
 
 Optional `template_dirs` MUST default to `[]`.
-Provided values MUST be literal project-relative directory paths without absolute paths or parent references.
-Duplicates MUST be removed preserving first occurrence.
-Directory paths MUST be interpreted relative to the project root.
-Examples SHOULD use readable `./` prefixes.
-
 Donna MUST search `template_dirs` in order for ordinary template names and select the first matching file.
 
 ## Defaults
@@ -115,14 +96,13 @@ Projects SHOULD change them only for intentional custom primitives/artifact conv
 Optional `journal` MUST be a table with only optional `cmd`; unknown fields MUST fail.
 Absent/null `cmd` MUST disable external execution while retaining console journals.
 A present command MUST be a nonempty string-argument list.
-External journal delivery MUST follow the Output delivery contract in `specs/behavior/protocol.md` in `llm-tool-cli`, processing each journal event once and executing argument lists directly without a shell.
-Execution failures MUST preserve that contract's diagnostics.
+External journal delivery MUST process each event once under the *Output delivery* contract in `specs/behavior/protocol.md` in `llm-tool-cli`.
+That contract governs argument substitution, command execution and diagnostics.
 Message arguments MUST preserve the complete journal message, including surrounding whitespace and line breaks.
 
 ### Journal placeholders
 
-Whole arguments enclosed in braces MUST substitute the corresponding journal-event value.
-Donna workflow journal events MUST provide:
+Donna workflow journal events MUST provide the following fields for substitution.
 
 - `{timestamp}` — ISO-8601 creation time.
 - `{actor_id}` — Actor or empty string.
@@ -131,9 +111,7 @@ Donna workflow journal events MUST provide:
 - `{current_work_unit_id}` — Work unit or empty string.
 - `{current_operation_id}` — Operation artifact-section id or empty string.
 
-Missing/null fields MUST become position-preserving empty arguments, including absent error-record execution ids or entirely unknown names.
-Unknown placeholders MUST NOT fail configuration or argument construction.
-Embedded text MUST remain literal: `{message}` substitutes, `message:{message}` does not.
+Unknown placeholders MUST NOT cause configuration validation to fail.
 
 ```toml
 [journal]
@@ -142,11 +120,7 @@ cmd = ["./bin/journal-tool.sh", "record", "{timestamp}", "{actor_id}", "{current
 
 ## Starter configuration
 
-Init MUST select its target using invocation cwd, optional `--config`, and default filename `donna.toml` under the initialization contract in `specs/behavior/config.md` in `llm-tool-cli`.
-The created file MUST pass Donna configuration validation before success is reported.
-A file created before subsequent validation failure MUST remain on disk.
-
-The starter MUST be valid TOML after ignoring comments and contain:
+The [init command](cli.md#donna-init-command) MUST create a valid TOML file containing the following settings and examples.
 
 - version `1`.
 - `session_dir = ".session/donna"`.
@@ -154,16 +128,6 @@ The starter MUST be valid TOML after ignoring comments and contain:
 - a commented `template_dirs` example.
 - commented `defaults` examples.
 - commented `journal.cmd` examples.
-
-## Invalid configuration
-
-Loading MUST reject:
-
-- unsupported versions.
-- unknown top-level/nested fields.
-- invalid session, workflow, or template directories.
-- invalid default primitive paths or primary id.
-- empty journal commands.
 
 ## Compatibility rules
 

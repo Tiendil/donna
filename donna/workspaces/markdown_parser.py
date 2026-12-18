@@ -178,7 +178,7 @@ def construct_artifact_from_markdown_source(  # noqa: CCR001
     default_primary_section_id: SectionId,
 ) -> Result[Artifact]:
     original_sections = parse_artifact_content(artifact_id, content, render_context).unwrap()
-    head_config = dict(original_sections[0].config().unwrap())
+    head_config = original_sections[0].config(artifact_id=artifact_id).unwrap()
 
     if "kind" not in head_config or head_config["kind"] is None:
         head_config["kind"] = default_primary_section_kind
@@ -222,7 +222,7 @@ def construct_sections_from_markdown(  # noqa: CCR001
     errors: EnvironmentErrors = []
 
     for section in sections:
-        data = dict(section.config().unwrap())
+        data = section.config(artifact_id=artifact_id).unwrap()
 
         if "id" not in data or data["id"] is None:
             data["id"] = SectionId("markdown" + uuid.uuid4().hex.replace("-", ""))

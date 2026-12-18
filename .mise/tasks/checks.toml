@@ -1,0 +1,66 @@
+["check:donna:isort"]
+tags = ["agent"]
+description = "Check Python import formatting"
+run = "mise run donna:uv -- run -- isort --check-only ./donna"
+
+["check:donna:black"]
+tags = ["agent"]
+description = "Check Python code formatting"
+run = "mise run donna:uv -- run -- black --check ./donna"
+
+["check:format"]
+tags = ["agent"]
+description = "Check Python formatting"
+run = [
+  { task = "check:donna:isort" },
+  { task = "check:donna:black" },
+]
+
+["check:donna:tach"]
+tags = ["agent"]
+description = "Check module boundaries"
+run = "mise run donna:uv -- run -- tach check"
+
+["check:donna:autoflake"]
+tags = ["agent"]
+description = "Check for unused Python imports and variables"
+run = "mise run donna:uv -- run -- autoflake --check --quiet ./donna"
+
+["check:donna:flake8"]
+tags = ["agent"]
+description = "Check Python code conventions"
+run = "mise run donna:uv -- run -- flake8 ./donna"
+
+["check:donna:mypy"]
+tags = ["agent"]
+description = "Check Python types"
+run = "mise run donna:uv -- run -- mypy --show-traceback ./donna"
+
+["check:semantics"]
+tags = ["agent"]
+description = "Check Python code semantics"
+run = [
+  { task = "check:donna:tach" },
+  { task = "check:donna:autoflake" },
+  { task = "check:donna:flake8" },
+  { task = "check:donna:mypy" },
+]
+
+["check:spelling"]
+tags = ["agent"]
+description = "Check Python code spelling"
+run = "mise run donna:uv -- run -- codespell ./donna"
+
+["check:runtime"]
+tags = ["agent"]
+description = "Build package distributions and check the CLI from the built wheel"
+dir = "{{ vars.harness_project_root }}"
+run = '''
+set -eu
+
+mise run package:build
+package="./dist/donna-$(mise run donna:uv -- version --short)-py3-none-any.whl"
+
+mise run donna:run -- uvx --from "$package" donna --help
+mise run donna:run -- uvx --from "$package" donna version
+'''

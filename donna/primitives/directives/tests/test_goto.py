@@ -1,3 +1,4 @@
+import shlex
 from pathlib import Path
 
 import pytest
@@ -7,7 +8,6 @@ from llm_tool_cli.config.tests.fixtures import runtime_settings
 from llm_tool_cli.core.errors import ContextValueNotSet
 from llm_tool_cli.paths import ProjectConfigPath
 from llm_tool_cli.protocol import Protocol
-from pytest_mock import MockerFixture
 
 from donna.domain.artifact_ids import ArtifactSectionId
 from donna.domain.errors import InvalidIdFormat
@@ -52,21 +52,42 @@ class TestGoTo:
         assert isinstance(error, InvalidIdFormat)
         assert error.value == " next "
 
-    def test_render_view__renders_complete_action_request_command(self, mocker: MockerFixture) -> None:
+    @pytest.mark.parametrize(
+        "config_path",
+        ["/project/donna.toml", "/my project/donna.toml", "/Sam's project/donna.toml"],
+    )
+    @pytest.mark.parametrize(
+        "destination",
+        [
+            "@/workflows/test.donna.md:next",
+            "@/workflows/my test.donna.md:next",
+            "@/workflows/Sam's test.donna.md:next",
+        ],
+    )
+    def test_render_view__renders_complete_action_request_command(self, config_path: str, destination: str) -> None:
         with (
             runtime_config.scope(runtime_config.get().replace(protocol=Protocol.llm)),
-            project_config.scope(ProjectConfig(config_path=ProjectConfigPath(Path("/project/donna.toml")))),
+            project_config.scope(ProjectConfig(config_path=ProjectConfigPath(Path(config_path)))),
         ):
             result = GoTo(analyze_id="goto").render_view(
                 make.template_context(),
-                ArtifactSectionId("@/workflows/test.donna.md:next"),
+                ArtifactSectionId(destination),
             )
 
         assert result.is_ok()
-        assert (
-            result.unwrap() == "donna -p llm --config '/project/donna.toml' "
-            "complete-action-request <action-request-id> '@/workflows/test.donna.md:next'"
-        )
+        command = result.unwrap()
+        assert isinstance(command, str)
+        assert shlex.split(command) == [
+            "donna",
+            "-p",
+            "llm",
+            "--config",
+            config_path,
+            "complete-action-request",
+            "<action-request-id>",
+            destination,
+        ]
+        assert "'<action-request-id>'" in command
 
     def test_render_analyze__renders_section_local_marker(self) -> None:
         result = GoTo(analyze_id="goto").render_analyze(

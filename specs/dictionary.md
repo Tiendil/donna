@@ -2,7 +2,7 @@
 
 ## Goal of the document
 
-This document defines terms that are specific to the `donna` project and are shared by multiple specifications.
+This document describes project-specific terminology shared by multiple specifications.
 
 ## Scope
 

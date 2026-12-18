@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.."; pwd)"
 
 if [[ $# -eq 0 ]]; then
-    echo "Usage: $0 <taskwarrior-arguments...>" >&2
+    echo "Usage: mise run journal:task -- <taskwarrior-arguments...>" >&2
     exit 2
 fi
 
@@ -62,7 +62,7 @@ while [[ ${#ARGS[@]} -gt 0 && "${ARGS[0]}" == rc.* ]]; do
 done
 
 if [[ ${#ARGS[@]} -eq 0 ]]; then
-    echo "Usage: $0 <taskwarrior-arguments...>" >&2
+    echo "Usage: mise run journal:task -- <taskwarrior-arguments...>" >&2
     exit 2
 fi
 

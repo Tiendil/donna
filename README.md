@@ -131,7 +131,7 @@ How to read workflow's source:
 - `Get Current Time` is a `run_script` operation. Donna runs the shell script from the project root, saves stdout as `current_time`, and moves to `ask_about_tea` on success. No agent interaction required here, because it is pure deterministic work.
 - `Ask About Tea` is a `request_action` operation. The agent will see a request for action with the rendered current time, the question, and the two allowed transitions: `turn_on_kettle` or `finish`.
 - `donna.lib.task_variable("current_time")` is rendered as the value captured from the script output.
-- `donna.lib.goto(...)` is rendered as a concrete CLI command to execute.
+- `donna.lib.goto(...)` renders a completion command. The agent replaces `<action-request-id>` with the request’s `action_request_id`.
 - `Turn On Kettle` is another `request_action` operation. The agent will see the instruction to turn on the kettle and then complete the action request with the `finish` transition.
 - `Finish` is a `finish` operation. The agent will see the final workflow message, and Donna will complete the workflow task.
 
@@ -169,8 +169,8 @@ The current time is:
 
 Is it time to drink tea?
 
-1. If yes, `donna -p llm --config '<project>/donna.toml' complete-action-request <action-request-id> '@/workflows/examples/time_to_drink_tea.donna.md:turn_on_kettle'`.
-1. If no, `donna -p llm --config '<project>/donna.toml' complete-action-request <action-request-id> '@/workflows/examples/time_to_drink_tea.donna.md:finish'`.
+1. If yes, `donna -p llm --config '<project>/donna.toml' complete-action-request '<action-request-id>' @/workflows/examples/time_to_drink_tea.donna.md:turn_on_kettle`.
+1. If no, `donna -p llm --config '<project>/donna.toml' complete-action-request '<action-request-id>' @/workflows/examples/time_to_drink_tea.donna.md:finish`.
 --DONNA-CELL fxh3PDZ1Qy-c3zvai_T5Qw END--
 
 ````
@@ -319,7 +319,7 @@ donna continue
 Complete an action request with the id and next operation printed by Donna:
 
 ```bash
-donna complete-action-request <action-request-id> @/workflows/example.donna.md:next_operation
+donna complete-action-request AR-11-l @/workflows/examples/time_to_drink_tea.donna.md:finish
 ```
 
 Read the built-in usage documentation:
@@ -370,32 +370,51 @@ Workflow text can use directives such as `donna.lib.goto(...)` for transitions, 
 
 ## Specifications
 
-Project behavior and architecture are specified in [./specs](./specs/). Start with [./specs/intro.md](./specs/intro.md) for the index.
+The documents in [`specs/`](./specs/) define Donna’s behavior and architecture.
+See the [specification index in `AGENTS.md`](./AGENTS.md#specifications) for a brief description of each document.
 
 ## Development
 
-Development commands are run through Docker-backed project scripts.
+Run mise on the host from the repository root. The development tasks use Docker Compose.
 
-Run the full test suite:
-
-```bash
-./bin/dev-tests.sh
-```
-
-Run a specific development command inside the project container:
+Build the development image on first use and after changing Docker configuration or dependencies.
 
 ```bash
-./bin/dev.sh uv run pytest
+mise run docker:build
 ```
 
-Run Donna from the current development checkout:
+Run the full test suite, select tests by path, or run a command in the development container.
 
 ```bash
-./bin/dev.sh uv run donna --help
+mise run donna:test
+mise run donna:test -- donna/cli/tests
+mise run donna:run -- python --version
 ```
 
-The repository also uses Donna itself. Its local workflows live in [./workflows](./workflows/), and the current project configuration is [donna.toml](./donna.toml).
+The `donna:cli` task runs this checkout with uv on the host so [workflows](./workflows) can invoke Docker. Install Taskwarrior on the host for the project journal configured in [donna.toml](./donna.toml).
 
-### Agent Harness
+```bash
+mise run donna:cli -- --help
+mise run donna:cli -- list
+```
 
-Check [AGENTS.md](./AGENTS.md) for the list of additional tools that agents will expect to be installed.
+When a workflow prints a command starting with `donna`, replace that first word with `mise run donna:cli --` to keep using this checkout. If the local CLI fails, fix it before resuming the workflow.
+
+### Shared harness
+
+The [shared harness](https://github.com/Tiendil/harness) provides reusable agent instructions, specifications, skills, and Polish workflow fragments.
+Ordinary development tasks do not require its checkout.
+
+All `harness:*` tasks require the checkout. Prepare it from the repository root.
+
+```bash
+mise bootstrap repos apply
+mise run harness:lock:check
+```
+
+The checkout lives in `.vendor/shared-harness` and uses the repository and reference configured in [`.harness/config.toml`](./.harness/config.toml).
+
+For an approved update, run `mise run harness:load`, then `mise run harness:install`.
+
+Run `mise run harness:generate` to regenerate [AGENTS.md](./AGENTS.md), [Codex configuration and roles](./.codex) from local copies.
+After reviewing the update, run `mise run harness:lock:record` and then `mise run harness:lock:check`.

@@ -9,14 +9,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-
 ROOT_DIR = Path(__file__).resolve().parent.parent
-TASKWARIOR = ROOT_DIR / "bin" / "taskwarior.sh"
 COLUMN_PADDING = 2
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Output project journal records.")
+    parser = argparse.ArgumentParser(prog="mise run journal:tail --", description="Output project journal records.")
     parser.add_argument("-n", "--lines", type=int, default=20, help="number of existing records to show")
     parser.add_argument("-f", "--follow", action="store_true", help="follow new records after output")
     parser.add_argument("-i", "--interval", type=float, default=1.0, help="poll interval in seconds when following")
@@ -25,7 +23,7 @@ def parse_args() -> argparse.Namespace:
 
 def load_records() -> list[dict[str, Any]]:
     result = subprocess.run(
-        [str(TASKWARIOR), "rc.verbose:nothing", "+journal", "export"],
+        ["mise", "--quiet", "run", "journal:task", "--", "rc.verbose:nothing", "+journal", "export"],
         cwd=ROOT_DIR,
         check=True,
         stdout=subprocess.PIPE,
@@ -70,7 +68,9 @@ def record_time(record: dict[str, Any]) -> str:
 
 
 def record_actor(record: dict[str, Any]) -> str:
-    return " ".join(str(tag) for tag in record.get("tags", []) if tag != "journal")
+    tags = record.get("tags", [])
+    agent_name = record.get("agent") or "agent"
+    return " ".join(str(agent_name if tag == "agent" else tag) for tag in tags if tag != "journal")
 
 
 def record_kind(record: dict[str, Any]) -> str:

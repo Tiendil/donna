@@ -1,14 +1,24 @@
 # `donna` Migrations
 
-Donna supports one configuration format, version `1`. There are no earlier Donna configuration versions to migrate. This command prints instructions and leaves your files unchanged.
+This command prints guidance and leaves your files unchanged.
 
-## Check the configuration
+## Check the configuration version
 
-Open the project's `donna.toml` or the file selected by `--config`. Check the top-level `version` before the first table header.
+1. Open the project's `donna.toml` or the file selected by `--config`. Read the top-level `version` before the first table. An omitted field means `version = 1`.
+2. Run `donna -p llm skill configuration` to find the configuration version this release supports. The `donna -p llm version` command reports the package release.
+3. Compare the file's configuration version with the supported version.
 
-- If `version = 1` or the field is absent, Donna reads the file as version 1. No migration is needed.
-- If the value is a string such as `"1"`, confirm that the file follows `donna -p llm skill configuration`, then write the unquoted integer `version = 1`.
-- If the version is higher than 1, use a Donna release that supports that format. Keep the file's version intact.
-- For any other value, check the file's history to identify its format before editing it. Save a copy before making changes.
+## Available migration steps
 
-After any correction, run `donna -p llm list` to check that Donna can load the project.
+This release has no configuration migration steps.
+
+- **Same version** — No migration is needed.
+- **Older version** — Stop if a required migration step is unavailable. Changing the version number alone does not convert the file.
+- **Newer version** — Stop and use a Donna release that supports the file. Keep its version intact.
+- **Invalid value** — Check the file's history to confirm the intended format before editing. If you cannot establish it, ask the developer.
+
+## Verify a correction
+
+Before editing, save a recoverable copy that includes any uncommitted changes. Note which workflows the project should discover and which directories it uses for sessions and templates.
+
+After editing, check that the project still uses those directories. Run `donna -p llm list` and compare the results with the expected workflows. Run `donna -p llm validate --all` to validate the discovered workflows. If you selected a file with `--config PATH`, keep that option before each subcommand.

@@ -163,6 +163,43 @@ class TestConstructArtifactFromMarkdownSource:
         assert [section.title for section in artifact.sections] == ["Workflow", "Step"]
         assert artifact.sections[0].primary
 
+    @pytest.mark.parametrize(("headings", "title"), [("# Workflow", "Workflow"), ("# Workflow\n\n## Step", "Step")])
+    @pytest.mark.parametrize(
+        ("language", "config"),
+        [
+            ("json", '{"id":'),
+            ("yaml", "id: ["),
+            ("yml", "id: ["),
+            ("yaml", "id: 2026-02-31"),
+            ("yaml", "id: !!bool oops"),
+            ("yaml", 'id: !!int ""'),
+            ("yaml", 'id: !!float ""'),
+            ("yaml", "id: !!timestamp nope"),
+            ("toml", "id = ["),
+            ("json", "[1]"),
+            ("json", '[["id", "step"]]'),
+            ("json", "null"),
+            ("yaml", "step"),
+            ("yaml", "1: step"),
+        ],
+    )
+    def test_reports_invalid_section_config(self, headings: str, title: str, language: str, config: str) -> None:
+        result = markdown_parser.construct_artifact_from_markdown_source(
+            make.ARTIFACT_ID,
+            f"{headings}\n\n```{language} donna\n{config}\n```\n",
+            RENDER_CONTEXT_VIEW,
+            default_section_kind=LIB_TEXT_KIND,
+            default_primary_section_kind=LIB_TEXT_KIND,
+            default_primary_section_id=SectionId("primary"),
+        )
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, workspace_errors.MarkdownInvalidSectionConfig)
+        assert error.artifact_id == make.ARTIFACT_ID
+        assert error.section_title == title
+        assert error.field == "config"
+        assert error.reason.strip()
+
 
 class TestConstructSectionsFromMarkdown:
     def test_parses_raw_string_kind_at_workspace_boundary(self) -> None:

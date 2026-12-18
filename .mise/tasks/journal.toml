@@ -1,0 +1,17 @@
+["journal:task"]
+tags = ["agent"]
+description = "Run Taskwarrior with the project journal configuration"
+dir = "{{ vars.harness_project_root }}"
+raw = true
+raw_args = true
+quiet = true
+run = "./bin/taskwarior.sh"
+
+["journal:tail"]
+tags = ["agent"]
+description = "Show or follow project journal records"
+dir = "{{ vars.harness_project_root }}"
+raw = true
+raw_args = true
+quiet = true
+run = "python3 ./bin/journal-tail.py"

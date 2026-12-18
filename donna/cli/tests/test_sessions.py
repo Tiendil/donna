@@ -1,6 +1,7 @@
 import pathlib
 
 import pytest
+from llm_tool_cli.protocol.tests.helpers import cell_payloads
 
 from donna.cli.tests import helpers
 
@@ -95,7 +96,7 @@ kind = "donna.lib.finish"
         for response in (result, details):
             [request] = [r for r in helpers.json_lines(response.stdout) if "action_request_id" in r]
             assert "    answer  \n\n```" in str(request["content"])
-            assert str(request["content"]).endswith(":finish'\n")
+            assert str(request["content"]).endswith(" @/workflows/script.donna.md:finish\n")
 
     @pytest.mark.parametrize("command", ["validate", "run"])
     def test_rejects_padded_exit_code_alongside_valid_key(
@@ -126,3 +127,102 @@ kind = "donna.lib.finish"
         [error] = [record for record in helpers.json_lines(result.stdout) if record.get("type") == "error"]
         assert error["code"] == "donna.workflows.run_script_execution_failed"
         assert error["section_id"] == "capture"
+
+
+class TestCompleteActionRequest:
+    @pytest.fixture
+    def options(self, tmp_path: pathlib.Path) -> list[str]:
+        return ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+
+    @pytest.fixture
+    def pending_request(self, tmp_path: pathlib.Path, options: list[str]) -> dict[str, object]:
+        path = tmp_path / "workflows/retry.donna.md"
+        path.parent.mkdir()
+        path.write_text(
+            """# Workflow
+
+## Ask
+```toml donna
+id = "ask"
+kind = "donna.lib.request_action"
+```
+{{ donna.lib.goto("script") }}
+
+## Script
+```toml donna
+id = "script"
+kind = "donna.lib.run_script"
+goto_on_success = "finish"
+goto_on_failure = "ask"
+save_stdout_to = "result"
+```
+```sh donna script
+#!./missing-interpreter
+printf 'Script retried'
+```
+
+## Finish
+```toml donna
+id = "finish"
+kind = "donna.lib.finish"
+```
+{{ donna.lib.task_variable("result") }}
+""",
+            encoding="utf-8",
+        )
+        result = helpers.invoke([*options, "run", str(path)])
+        assert result.exit_code == 0, result.exception
+        [request] = [r for r in helpers.json_lines(result.stdout) if "action_request_id" in r]
+        return request
+
+    @pytest.mark.parametrize("destination", ["@/workflows/retry.donna.md:finish", "@/workflows/other.donna.md:script"])
+    def test_rejected_transition_preserves_pending_request(
+        self, options: list[str], pending_request: dict[str, object], destination: str
+    ) -> None:
+        request_id = str(pending_request["action_request_id"])
+        result = helpers.invoke([*options, "complete-action-request", request_id, destination])
+
+        assert result.exit_code == 3, result.exception
+        [error] = [r for r in helpers.json_lines(result.stdout) if r.get("type") == "error"]
+        assert error["code"] == "donna.machine.invalid_operation_transition"
+        assert error["operation_id"] == "@/workflows/retry.donna.md:ask"
+        assert error["next_operation_id"] == destination
+
+        details = helpers.invoke([*options, "details"])
+        assert details.exit_code == 0, details.exception
+        [status, request] = helpers.json_lines(details.stdout)
+        assert status["pending_action_requests"] == 1
+        assert status["queued_work_units"] == 0
+        assert cell_payloads([request]) == cell_payloads([pending_request])
+
+    def test_continue_retries_failed_script_without_repeating_request(
+        self, tmp_path: pathlib.Path, options: list[str], pending_request: dict[str, object]
+    ) -> None:
+        request_id = str(pending_request["action_request_id"])
+        result = helpers.invoke(
+            [*options, "complete-action-request", request_id, "@/workflows//retry.donna.md:script"]
+        )
+
+        assert result.exit_code == 3, result.exception
+        [error] = [r for r in helpers.json_lines(result.stdout) if r.get("type") == "error"]
+        assert error["code"] == "donna.workflows.run_script_execution_failed"
+        assert error["section_id"] == "script"
+
+        details = helpers.invoke([*options, "details"])
+        assert details.exit_code == 0, details.exception
+        [status] = helpers.json_lines(details.stdout)
+        assert status["pending_action_requests"] == 0
+        assert status["queued_work_units"] == 1
+
+        path = tmp_path / "workflows/retry.donna.md"
+        source = path.read_text(encoding="utf-8")
+        path.write_text(source.replace("#!./missing-interpreter", "#!/bin/sh"), encoding="utf-8")
+        continued = helpers.invoke([*options, "continue"])
+
+        assert continued.exit_code == 0, continued.exception
+        records = helpers.json_lines(continued.stdout)
+        assert any("Script retried" in str(r.get("content")) for r in records)
+        assert not any("action_request_id" in r for r in records)
+        assert records[-1]["tasks"] == 0
+        assert records[-1]["queued_work_units"] == 0
+        assert records[-1]["pending_action_requests"] == 0

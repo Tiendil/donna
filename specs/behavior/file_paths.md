@@ -57,7 +57,14 @@ Artifact section ids are used by `complete-action-request` to identify the next 
 
 ## CLI path inputs
 
-CLI artifact inputs MUST follow the Mixed path normalization contract in `specs/behavior/paths.md` in `llm-tool-cli`, with the command's current working directory as the relative filesystem base.
+The CLI MUST accept root-anchored project paths and relative or absolute filesystem paths within the project as artifact inputs.
+It MUST normalize each path to a valid [artifact id](#artifact-ids) under the Mixed path normalization contract in `specs/behavior/paths.md` in `llm-tool-cli`, using the command's current working directory as the base for relative paths.
+
+CLI artifact section arguments MUST use the form `<artifact-path>:<section-id>`.
+The last `:` separates the artifact path from the local section id.
+The artifact path MUST follow the same normalization rules as other CLI artifact inputs.
+The local section id MUST satisfy the [section id requirements](#artifact-section-ids).
+
 Normalization MUST precede:
 
 - artifact loading.
