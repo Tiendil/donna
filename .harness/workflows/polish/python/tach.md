@@ -1,3 +1,4 @@
+Follow the dependency and public interface rules in the project's `modules_and_roles.md` specification that governs the affected source files.
 Fix imports using permitted dependencies and existing public interfaces.
 
 Test packages belong to a separate `meta-tests` layer above all production layers.

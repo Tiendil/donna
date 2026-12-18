@@ -18,8 +18,6 @@ next_operation_id = "run_autoflake_script"
 
 {{ donna.lib.include("@/.harness/workflows/polish/conventions.md") }}
 
-Do not introduce new logic or refactor Donna during Polish.
-
 ## Run Autoflake
 
 ```toml donna
@@ -47,8 +45,6 @@ kind = "donna.lib.request_action"
 {{ donna.lib.task_variable("autoflake_output") }}
 ```
 
-Before removing code or accepting an automated removal, follow the safeguards for side effects and public re-exports in `.harness/workflows/polish/conventions.md`.
-Fix the reported Autoflake issues and save your changes.
 {{ donna.lib.goto("run_autoflake_script") }}
 
 ## Run isort
@@ -78,7 +74,6 @@ kind = "donna.lib.request_action"
 {{ donna.lib.task_variable("isort_output") }}
 ```
 
-Fix the reported import formatting issues and save your changes.
 {{ donna.lib.goto("run_autoflake_script") }}
 
 ## Run Black
@@ -108,7 +103,6 @@ kind = "donna.lib.request_action"
 {{ donna.lib.task_variable("black_output") }}
 ```
 
-Fix the reported Black issues and save your changes.
 {{ donna.lib.goto("run_autoflake_script") }}
 
 ## Check formatting
@@ -138,7 +132,6 @@ kind = "donna.lib.request_action"
 {{ donna.lib.task_variable("format_output") }}
 ```
 
-Fix the remaining formatting issues and save your changes.
 {{ donna.lib.goto("run_autoflake_script") }}
 
 ## Run Tach
@@ -170,8 +163,6 @@ kind = "donna.lib.request_action"
 
 {{ donna.lib.include("@/.harness/workflows/polish/python/tach.md") }}
 
-Follow Donna’s module boundaries in `specs/architecture/modules_and_roles.md`.
-Save your changes. Once all findings are resolved, restart from the first formatter.
 {{ donna.lib.goto("run_autoflake_script") }}
 
 ## Check unused imports and variables with Autoflake
@@ -219,7 +210,6 @@ kind = "donna.lib.request_action"
 
 {{ donna.lib.include("@/.harness/workflows/polish/codespell.md") }}
 
-Save your changes. Once all findings are resolved, restart from the first formatter.
 {{ donna.lib.goto("run_autoflake_script") }}
 
 ## Run Flake8
@@ -251,8 +241,6 @@ kind = "donna.lib.request_action"
 
 {{ donna.lib.include("@/.harness/workflows/polish/python/flake8.md") }}
 
-When fixing `F821` with a missing import, add it at the top of the file.
-Fix the reported Flake8 issues and save your changes.
 {{ donna.lib.goto("run_autoflake_script") }}
 
 ## Run Mypy
@@ -284,13 +272,6 @@ kind = "donna.lib.request_action"
 
 {{ donna.lib.include("@/.harness/workflows/polish/python/mypy.md") }}
 
-Donna’s stricter repair limits apply.
-Use `assert variable is not None` only when the control flow guarantees that invariant.
-Do not introduce new types or protocols, add or remove class attributes, or add `type: ignore[import-untyped]`.
-
-Fix the authorized Mypy issues and save your changes.
-Ask the developer to install missing type information or resolve any remaining issues manually.
-Once all findings are resolved, restart from the first formatter.
 {{ donna.lib.goto("run_autoflake_script") }}
 
 ## Run Tests
@@ -320,8 +301,6 @@ kind = "donna.lib.request_action"
 {{ donna.lib.task_variable("tests_output") }}
 ```
 
-Fix the test failures within the authorized repair scope and save your changes.
-If any failures remain, ask the developer for help and wait for resolution before retrying.
 {{ donna.lib.goto("run_autoflake_script") }}
 
 ## Finish
