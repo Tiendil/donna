@@ -7,6 +7,16 @@ shared = ["session", "harness-maintenance"]
 root = "specs"
 specs = []
 
+[workflows]
+root = ".harness/workflows"
+fragments = [
+  "polish/conventions.md",
+  "polish/codespell.md",
+  "polish/python/flake8.md",
+  "polish/python/mypy.md",
+  "polish/python/tach.md",
+]
+
 [repository]
 url = "https://github.com/Tiendil/harness.git"
 ref = "main"
