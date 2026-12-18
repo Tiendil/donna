@@ -33,6 +33,9 @@ Shared error foundations MUST remain independent of individual capabilities and 
 Production errors MUST be defined in production code.
 Tests MAY define test-only errors to verify failure handling.
 
+Error definitions SHOULD own message templates and corrective guidance that apply to every occurrence of the error.
+Code that creates an error SHOULD supply the context specific to that occurrence and SHOULD NOT repeat wording already provided by the error definition.
+
 Project-controlled interfaces MUST NOT require callers to parse a human-readable message to identify a failure category.
 Expected failures exposed as distinct categories at external interfaces SHOULD have stable machine-readable codes and relevant structured context.
 Where an external contract defines codes and diagnostic field meanings, changes MUST follow that contract's compatibility rules.

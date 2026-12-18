@@ -49,7 +49,6 @@ Donna error codes MUST contain only lowercase ASCII letters, ASCII digits and `_
 Environment errors MUST declare a `code` and a `message` independently of presentation.
 Leaf classes SHOULD declare their messages in `message` and corrective guidance in `ways_to_fix`.
 They MAY use `{error.<field>}` placeholders to refer to structured context.
-Call sites SHOULD supply only the varying context.
 
 ## Results
 
