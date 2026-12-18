@@ -172,9 +172,8 @@ Donna MUST follow these contracts in `specs/behavior/cli.md` in `llm-tool-cli`.
 
 ## Artifact id arguments
 
-Artifact arguments MUST follow the [artifact id and CLI path input rules](file_paths.md).
+Artifact and artifact section arguments MUST follow the [CLI path input rules](file_paths.md#cli-path-inputs).
 Loading existing artifacts MUST require visibility through configured workflow directories.
-Section arguments MUST use `@/path/workflow.donna.md:section_id`, normalizing the artifact part and validating the local section id.
 
 ## `donna init` command
 
