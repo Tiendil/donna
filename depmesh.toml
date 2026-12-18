@@ -19,8 +19,7 @@ polish_mypy = "@/.harness/workflows/polish/python/mypy.md"
 module_layout_consumers = '''
   agent_guide | @/.harness/config.toml | @/depmesh.toml | @/tach.toml
   | @/workflows/polish.donna.md | @/.harness/workflows/polish/python/tach.md
-  | spec.architecture.entities | spec.architecture.tests
-  | skill_fixtures | starter_config
+  | spec.architecture.tests | skill_fixtures | starter_config
 '''
 
 # CLI, configuration and path behavior.
@@ -56,7 +55,6 @@ python_error_strategies = "spec.python.exceptions | spec.python.results"
 shared_error_specs = "spec.programming.errors | python_error_strategies"
 shared_test_specs = "spec.programming.tests | spec.python.tests | spec.python.pytest"
 application_specs = "@/specs/architecture/*.md | spec.programming.dto | shared_error_specs"
-entity_specs = "spec.architecture.entities | spec.architecture.modules_roles"
 
 dictionary = "@/specs/dictionary.md"
 "spec.meta.language" = "@/specs/meta/language.md"
@@ -73,7 +71,6 @@ dictionary = "@/specs/dictionary.md"
 "spec.python.results" = "@/specs/python/errors.results.md"
 "spec.python.tests" = "@/specs/python/tests.md"
 "spec.python.pytest" = "@/specs/python/libs/pytest.md"
-"spec.architecture.entities" = "@/specs/architecture/entities.md"
 "spec.architecture.errors" = "@/specs/architecture/errors.md"
 "spec.architecture.modules_roles" = "@/specs/architecture/modules_and_roles.md"
 "spec.architecture.tests" = "@/specs/architecture/tests.md"
@@ -143,21 +140,20 @@ rules = [
   "spec.programming.content => software_specs",
   "spec.programming.modules_roles => architecture_specs",
   "spec.programming.errors => python_error_strategies",
-  "spec.programming.dto => entity_specs | spec.python.dto_foundation",
+  "spec.programming.dto => spec.architecture.modules_roles | spec.python.dto_foundation",
   "spec.programming.tests => spec.python.tests | spec.python.pytest",
   "spec.python.tests => spec.python.pytest",
 
   # Shared code, language and test conventions.
-  "spec.programming.code => project_code | spec.programming.dto | entity_specs",
-  "shared_python_specs => project_python | entity_specs",
+  "spec.programming.code => project_code | spec.programming.dto | spec.architecture.modules_roles",
+  "shared_python_specs => project_python | spec.architecture.modules_roles",
   "spec.python.language => polish_mypy",
   "shared_test_specs => test_files | spec.architecture.tests | spec.architecture.modules_roles",
 
   # Donna architecture.
   "application_specs => python_files",
   "shared_error_specs => spec.architecture.errors",
-  "spec.architecture.errors => entity_specs",
-  "spec.architecture.entities | spec.architecture.tests => spec.architecture.modules_roles",
+  "spec.architecture.errors | spec.architecture.tests => spec.architecture.modules_roles",
   "spec.architecture.modules_roles => module_layout_consumers",
 
   # CLI behavior and documentation.

@@ -58,7 +58,6 @@ Introducing a rich domain entity or converting a DTO into one MUST have explicit
 
 The following specifications govern these concerns wherever they occur.
 
-- `specs/architecture/entities.md` governs entity representation and ownership.
 - `specs/architecture/errors.md` governs error definitions, including errors local to self-contained primitives.
 - `specs/architecture/tests.md` and the shared Python test conventions it adopts govern tests and their support modules.
 
@@ -159,8 +158,10 @@ Donna owns its application settings, artifact semantics and runtime bindings.
 
 Machine and runtime operations own the construction of domain payloads.
 The CLI MUST NOT assemble them from internal objects.
+The CLI MUST NOT inspect cell payloads.
 `donna.protocol` owns Donna’s projections and formatting.
 Its public domain result cells MUST live in `donna.protocol.logic_cells` and be exported from `donna.protocol`.
+Logic cells MUST NOT read runtime state.
 The machine owns journal attribution and the journal cell factory.
 `donna.protocol.journal` owns Donna’s extension of the shared journal cell.
 
