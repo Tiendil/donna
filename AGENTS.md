@@ -271,7 +271,7 @@ This index lists the available specifications and their goals.
 - `specs/behavior/file_paths.md` — Donna artifact identifiers and how project paths apply to CLI inputs, artifact-relative references, and template names.
 - `specs/behavior/skill_fixtures.md` — packaged Markdown documentation printed by `donna skill`.
 - `specs/dictionary.md` — terms that are specific to the `donna` project and are shared by multiple specifications.
-- `specs/documentation/changelog.md` — requirements for maintaining the project changelog.
+- `specs/documentation/changelog.md` — requirements for changelog documentation.
 - `specs/documentation/readme.md` — the root README's content, structure, and tone.
 - `specs/meta/content.md` — general requirements for the content and abstraction level of specification contracts.
 - `specs/meta/dictionary.md` — conventions for project-level dictionaries and shared project terminology.

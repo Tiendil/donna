@@ -10,6 +10,7 @@ specs = [
   "meta/directories.md",
   "meta/dictionary.md",
   "meta/language.md",
+  "documentation/changelog.md",
 ]
 
 [workflows]
