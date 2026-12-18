@@ -262,7 +262,7 @@ You MUST NOT perform the following operations without explicit instructions to d
 This index lists the available specifications and their goals.
 
 - `specs/architecture/entities.md` — Donna’s entity responsibilities and how modules exchange typed data.
-- `specs/architecture/errors.md` — the architecture of failure handling.
+- `specs/architecture/errors.md` — how Donna handles expected failures, internal errors and warnings.
 - `specs/architecture/modules_layout.md` — module ownership and public boundaries.
 - `specs/architecture/tests.md` — Donna’s test environment, test ownership and coverage requirements.
 - `specs/behavior/cli.md` — Donna's command-line interface.
@@ -281,7 +281,10 @@ This index lists the available specifications and their goals.
 - `specs/programming/code.md` — conventions for program implementations.
 - `specs/programming/content.md` — content requirements for programming specifications.
 - `specs/programming/dto.md` — the responsibilities and ownership of data transfer objects in a DTO-centric architecture.
+- `specs/programming/errors.md` — language-independent conventions for classifying, representing, propagating, and reporting failures and non-fatal problems.
 - `specs/programming/tests.md` — conventions for organizing automated software tests and verifying program behavior.
+- `specs/python/errors.exceptions.md` — the representation and propagation of failures through typed Python exceptions.
+- `specs/python/errors.results.md` — the representation and propagation of expected failures through typed results, separately from raised internal exceptions.
 - `specs/python/language.md` — language-level implementation conventions for Python source code.
 - `specs/python/libs/pydantic.dto_foundation.md` — how projects use a shared Pydantic base class for their DTOs.
 - `specs/python/libs/pydantic.md` — conventions for defining and using Pydantic models.

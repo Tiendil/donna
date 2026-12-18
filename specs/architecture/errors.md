@@ -2,194 +2,113 @@
 
 ## Goal of the document
 
-This document describes the architecture of failure handling.
+This document describes how Donna handles expected failures, internal errors and warnings.
 
 ## Scope
 
-This specification covers Python error/warning architecture.
-The following are out of scope:
-
-- exact messages.
-- code inventories.
-- terminal formatting.
-- workflow behavior.
-- coverage requirements.
-
-## Dictionary
-
-- `internal error` — one of the following:
-
-  - a bug.
-  - an impossible state.
-  - an unsupported internal operation.
-  - an invariant violation.
-
-- `environment error` — an expected project/environment problem potentially fixable by a user or agent.
-- `warning` — a non-fatal problem during a request.
-- `error code` — a machine-readable environment-error identifier.
-- `module root error` — a module's internal/environment-error base.
-- `exception boundary` — converts expected low-level exceptions to environment-error values.
+This specification applies to Python code under `donna/`.
+It excludes the exact wording of diagnostic messages and the presentation of individual commands.
 
 ## General principles
 
-Expected failures MUST cross boundaries as shared `Result[T]` environment-error values, except temporary external-callback bridges.
-Internal errors MUST be raised.
-Donna MUST use `llm_tool_cli` results/error foundations and preserve shared errors unless translation adds domain meaning or recovery.
-Package ownership alone MUST NOT trigger translation; raised shared exceptions MUST NOT become expected failures.
+Donna MUST follow the [error handling conventions](../programming/errors.md).
+The [Python result conventions](../python/errors.results.md) govern expected failures.
+The [Python exception conventions](../python/errors.exceptions.md) govern raised exceptions, including those in operations that return results.
 
-Lower layers MUST NOT print errors, write protocol records, or terminate.
-The CLI MUST delegate reporting/termination to `llm_tool_cli`.
-Codes MUST identify failure kinds without message parsing.
-Project codes MUST use lowercase ASCII letters, ASCII digits, and `_`; adopted shared codes MUST retain native spelling.
-Messages SHOULD diagnose failures without stack details.
-
-## Error kinds
-
-`InternalError` is a raised bug/invariant exception, not user-handled.
-`EnvironmentError` is a structured Pydantic entity describing an expected failure and, when practical, its correction.
+Donna MUST use the error models, diagnostic records and result propagation mechanisms defined in `specs/architecture/errors.md` of the `llm-tool-cli` version pinned in `pyproject.toml`.
 
 ## Error ownership
 
-Donna bases MUST belong to `donna.core.errors`.
-Shared errors MUST retain their:
+`donna.core.errors` MUST define Donna’s `InternalError` and `EnvironmentError` roots as subclasses of the corresponding types in `llm_tool_cli.core.errors`.
+Donna’s error types MUST derive from the corresponding Donna root.
+The core error classes MUST remain independent of cells, formatters and CLI output.
 
-- hierarchy.
-- codes.
-- messages.
-- records.
-
-Top-level error owners SHOULD define `errors` hierarchies with an `InternalError` root inheriting Donna's core internal base and an `EnvironmentError` root inheriting Donna's core environment base.
-Category roots MUST explicitly use `EnvironmentError`/`InternalError`, not an ambiguous `Error` or boundary-only name.
-Unique cases SHOULD have subclasses.
-Owners MUST export `errors` from their package initializer.
-Production errors MUST NOT live in tests; test-only errors MAY verify handling.
-Self-contained primitive submodules MAY colocate errors with implementations.
-`donna.lib` MUST NOT define `errors`: it contains constructed primitive instances.
+Top-level modules that own errors SHOULD define their own category roots in `errors`.
+Each root MUST use the name `InternalError` or `EnvironmentError` according to its category.
+Distinct failure cases SHOULD have concrete subclasses.
+The owning package MUST export `errors` from its initializer.
+Self-contained primitive submodules MAY define errors alongside their implementations.
+`donna.lib` MUST NOT define errors because it contains constructed primitive instances.
 
 ## Internal errors
 
-Donna's internal base MUST inherit `llm_tool_cli.core.errors.InternalError` and use shared `message`/`details`.
-Subclasses MAY declare templates/defaults; shared code MUST own formatting.
-Internal errors SHOULD use `raise` and SHOULD NOT become cells in normal CLI handling.
-They SHOULD represent:
+Donna MUST raise an `InternalError` when an impossible state requires explicit handling.
+Examples include a missing required execution context and an unsupported internal operation.
+Internal errors SHOULD NOT become output cells during normal CLI handling.
 
-- impossible states.
-- unsupported internal methods.
-- missing process context.
-- result-unwrapping misuse.
-- violated previously validated assumptions.
+Internal errors MUST use the shared `message` and `details` interface.
+Subclasses MAY declare message templates or defaults.
+The shared base class MUST handle formatting.
 
 ## Environment errors
 
-Donna's shared-model extension MUST identify Donna-owned failures for policy and inherit the shared default exit status without overriding it.
-Errors MUST remain presentation-independent, define `code`/`message`, and MUST NOT inherit `Exception`.
-They MAY add `ways_to_fix`, structured context, and `{error.<field>}` message/guidance formatting.
-Leaf classes SHOULD declare messages/guidance; call sites SHOULD supply only varying context.
-Diagnostic data MUST follow the shared contract in `specs/architecture/errors.md` in `llm-tool-cli`.
+Donna MUST represent expected operational failures with instances of the shared Pydantic model `llm_tool_cli.core.errors.EnvironmentError` or its subclasses.
+Donna’s environment-error root MUST inherit the shared default exit status without overriding it.
+Donna error codes MUST contain only lowercase ASCII letters, ASCII digits and `_`.
 
-All errors, including artifact-view errors, MUST use directly constructed typed error cells from `llm_tool_cli` without node wrappers.
-For these cells, the library MUST own:
-
-- content.
-- guidance.
-- codes.
-- context.
-- rendering.
-
-Core error bases MUST NOT depend on cells, formatters, or CLI output.
+Environment errors MUST declare a `code` and a `message` independently of presentation.
+Leaf classes SHOULD declare their messages in `message` and corrective guidance in `ways_to_fix`.
+They MAY use `{error.<field>}` placeholders to refer to structured context.
+Call sites SHOULD supply only the varying context.
 
 ## Results
 
-Fallible functions SHOULD return `Result[T]`; failures MUST use shared `EnvironmentErrors`, which MAY mix shared/Donna values.
-Success MUST use `Ok(value)`; failure MUST use `Err(errors)`.
-Independent validation failures SHOULD be collected in one result.
-Compatible propagation SHOULD preserve the original result/list without rewrapping.
-Functions SHOULD NOT be duplicated solely by handling strategy.
-Changing a function to return errors MUST update callers to handle/propagate/render according to their layer.
+Donna-controlled interfaces that can report expected failures MUST return the `Result[T]` type from `llm_tool_cli`.
+Success MUST use `Ok(value)`.
+Failure MUST use `Err(errors)` with an `EnvironmentErrors` list, which MAY contain both Donna and shared errors.
+
+Donna MAY translate a shared error only to add domain meaning or implement recovery.
+Otherwise, Donna MUST preserve the original error values and their diagnostic records.
+When an operation changes to return a result, its callers MUST handle or propagate the result according to their layer.
 
 ## `unwrap_to_error`
 
-For simpler composition of result-returning functions, `unwrap_to_error` SHOULD be preferred over repeated manual failure checks, particularly for functions mainly composing other results.
-Decorated functions MAY unwrap intermediate values.
-The decorator MUST convert `UnwrapError` back to `Err` with its payload and MUST NOT hide internal/arbitrary exceptions.
-Propagation unwraps MUST execute inside a recovery scope, including those in deferred iterators and callbacks.
-Creating an iterator or callback inside that scope MUST NOT substitute for executing its fallible work there.
-An unguarded failed unwrap is an internal error.
+Code that composes result-returning operations SHOULD prefer `unwrap_to_error` when it simplifies repeated failure checks.
+The decorator MUST recover only a valid `UnwrapError` and return `Err` with its original payload.
+An unsuccessful unwrap outside a recovery scope is an internal error.
 
 ## Temporary environment error bridges
 
-External callbacks unable to return results MAY use shared `EnvironmentErrorsProxy`.
-The nearest Donna-controlled boundary MUST recover it to `Result[T]`; it MUST NOT reach CLI rendering as an internal error.
+An external callback that cannot return a result MAY use `EnvironmentErrorsProxy` to carry expected failures.
+The nearest Donna-controlled boundary MUST recover the proxy into a failed result before it reaches CLI error reporting.
 
 ## Exception boundaries
 
-External boundaries MUST convert relevant expected low-level failures while useful context remains.
-Shared returned errors already satisfy this obligation.
-Examples include:
-
-- filesystem access.
-- TOML parsing.
-- external-input Pydantic validation.
-- Markdown/template parsing.
-- configured Python imports.
-- subprocesses/journal commands.
-
-Raw external-input Pydantic failures MUST NOT cross high-level boundaries.
-Donna-owned boundaries MUST convert `ValidationError`, `ValueError`, and similar expected validation failures into Donna errors; shared error results MUST propagate unchanged.
-Unexpected bugs MUST remain exceptions.
-Converted details SHOULD support diagnosis without user-facing stack traces.
+Donna MUST convert expected low-level failures at its own external boundaries into Donna environment errors.
+These failures include `pydantic.ValidationError` and `ValueError` caused by invalid external input.
+Validation hooks MAY raise the exceptions required by their framework.
+Shared validation results MUST propagate unchanged.
+Donna MUST NOT treat an exception raised by `llm_tool_cli` as an environment error.
 
 ## CLI mapping
 
-`llm_tool_cli` MUST own skill failures and protocol-option validation/diagnostics.
-Before result-based execution, Typer parsing MAY use standard invalid-argument behavior, including `typer.BadParameter`, `click.UsageError`, or `typer.Exit`.
+`llm_tool_cli` MUST own skill failures, protocol option validation and protocol diagnostics.
+Before result-based execution, Typer and Click MAY use their standard argument parsing errors and exits.
 
-After protocol installation, command handling provided by `llm_tool_cli` MUST own every environment error's:
+Lower layers MUST NOT print errors, write protocol records or terminate the process.
+After protocol selection, Donna MUST delegate error reporting and termination to `llm_tool_cli` under the [CLI error and exit rules](../behavior/cli.md#errors-and-exit-codes).
+The reporting boundary MUST use the library’s typed environment-error cells directly, including for artifact views.
+Donna MUST NOT wrap these cells or maintain a second rendering or exit path.
+Non-CLI error types MAY declare exit status overrides through the shared core contract only where the CLI contract permits an override.
 
-- order.
-- presentation.
-- stdout delivery.
-- exit.
-
-Donna MUST NOT maintain another error-rendering/exit path.
-Local context MUST retain workspace/runtime setup and restoration on success/failure without an error-journaling catch.
-
-Non-CLI errors MAY declare shared-core exit overrides; termination MUST remain at the shared CLI boundary.
+Donna MUST manage workspace and runtime context setup and restoration on both success and failure.
+On failure, Donna MUST restore the context before terminal error reporting.
+Donna MUST NOT catch errors to journal them.
 
 ## Warnings
 
-Warnings MUST represent only non-fatal problems allowing useful output.
-They MUST NOT represent:
+Donna MUST use warnings only for non-fatal problems that still allow the operation to produce useful requested output.
+Donna MUST NOT use warnings for any of the following failures.
 
-- invalid arguments.
-- unloadable configuration.
-- artifacts preventing requested validation.
-- workflow execution failures.
+- Invalid arguments.
+- Configuration that cannot be loaded.
+- Artifact failures that prevent the requested validation.
+- Workflow execution failures.
 
-They MUST use warning cells and scoped delivery provided by `llm_tool_cli`, buffered until finalization after results or reported errors.
+Donna MUST submit warning cells to the scoped emitter provided by `llm_tool_cli`.
+The emitter MUST buffer warnings until finalization and deliver them in the order specified by the [CLI output contract](../behavior/cli.md#donna-cells).
 
 ## Naming error classes
 
-Names SHOULD be short/descriptive.
-When clear, leaf names SHOULD omit these redundant suffixes:
-
-- `Error`.
-- `Exception`.
-- `Failure`.
-- `Internal`.
-- `Environment`.
-
-Roots MUST retain the explicit categories required above.
-
-## Asserts
-
-Assertions MAY aid typing/lint when prior flow guarantees invariants.
-They MUST NOT validate user/environment/artifact input or handle recoverable workflow failures, which MUST use environment errors.
-Impossible states needing explicit handling SHOULD use internal errors.
-
-## Other exception types
-
-Production SHOULD use `InternalError` unless Python/third-party protocols require alternatives.
-Such interfaces, Pydantic validators, and Typer/click parsing MAY use required exception types.
-Shared technical result exceptions MAY implement controlled propagation but MUST NOT be mistaken for environment-error values.
-Temporary `NotImplementedError` MAY appear during implementation and SHOULD be replaced before completion with implemented behavior or Donna errors.
+Concrete error names SHOULD be short and descriptive.
+They SHOULD omit redundant suffixes such as `Error` or `Failure` when the category is clear.

@@ -58,6 +58,8 @@ shared_python_specs = '''
   | @/specs/python/libs/pydantic.md
   | spec.python.dto_foundation
 '''
+python_error_strategies = "spec.python.exceptions | spec.python.results"
+shared_error_specs = "spec.programming.errors | python_error_strategies"
 shared_test_specs = "spec.programming.tests | spec.python.tests | spec.python.pytest"
 shared_specs = '''
   meta_specs
@@ -65,6 +67,7 @@ shared_specs = '''
   | spec.programming.content
   | spec.programming.dto
   | shared_python_specs
+  | shared_error_specs
   | shared_test_specs
   | spec.documentation.changelog
 '''
@@ -83,11 +86,15 @@ dictionary = "@/specs/dictionary.md"
 "spec.programming.code" = "@/specs/programming/code.md"
 "spec.programming.content" = "@/specs/programming/content.md"
 "spec.programming.dto" = "@/specs/programming/dto.md"
+"spec.programming.errors" = "@/specs/programming/errors.md"
 "spec.programming.tests" = "@/specs/programming/tests.md"
 "spec.python.dto_foundation" = "@/specs/python/libs/pydantic.dto_foundation.md"
+"spec.python.exceptions" = "@/specs/python/errors.exceptions.md"
+"spec.python.results" = "@/specs/python/errors.results.md"
 "spec.python.tests" = "@/specs/python/tests.md"
 "spec.python.pytest" = "@/specs/python/libs/pytest.md"
 "spec.architecture.entities" = "@/specs/architecture/entities.md"
+"spec.architecture.errors" = "@/specs/architecture/errors.md"
 "spec.architecture.modules_layout" = "@/specs/architecture/modules_layout.md"
 "spec.architecture.tests" = "@/specs/architecture/tests.md"
 "spec.behavior.cli" = "@/specs/behavior/cli.md"
@@ -163,12 +170,15 @@ rules = [
   "spec.programming.code => project_code | spec.programming.dto | spec.architecture.entities",
   "shared_python_specs => project_python | entity_specs",
   "spec.programming.dto => python_files | entity_specs | spec.python.dto_foundation",
+  "shared_error_specs => python_files | spec.architecture.errors",
+  "spec.programming.errors => python_error_strategies",
   "shared_test_specs => test_files | spec.architecture.tests | spec.architecture.modules_layout",
   "spec.programming.tests => spec.python.tests | spec.python.pytest",
   "spec.python.tests => spec.python.pytest",
   "architecture_specs => python_files",
+  "spec.architecture.errors => entity_specs",
   "spec.architecture.modules_layout => module_layout_metadata",
-  "spec.behavior.cli => cli_artifacts",
+  "spec.behavior.cli => cli_artifacts | spec.architecture.errors",
   "spec.behavior.config => config_artifacts",
   "spec.behavior.file_paths => path_artifacts",
   "spec.behavior.skill_fixtures => skill_fixtures",
