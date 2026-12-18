@@ -80,6 +80,7 @@ dictionary = "@/specs/dictionary.md"
 "spec.behavior.skill_fixtures" = "@/specs/behavior/skill_fixtures.md"
 "spec.documentation.changelog" = "@/specs/documentation/changelog.md"
 "spec.documentation.readme" = "@/specs/documentation/readme.md"
+"spec.documentation.skill_fixtures" = "@/specs/documentation/skill_fixtures.md"
 
 dictionary_users = '''
   project_area_specs | spec.documentation.readme
@@ -160,7 +161,7 @@ rules = [
   "spec.behavior.cli => cli_artifacts | spec.architecture.errors",
   "spec.behavior.config => config_artifacts",
   "spec.behavior.file_paths => path_artifacts",
-  "spec.behavior.skill_fixtures => skill_fixtures",
+  "spec.behavior.skill_fixtures | spec.documentation.skill_fixtures => skill_fixtures",
   "spec.meta.language => readme | changelog | skill_fixtures",
   "spec.documentation.changelog => changelog",
   "spec.documentation.readme => readme",

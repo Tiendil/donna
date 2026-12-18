@@ -6,6 +6,8 @@ The generated file is intentionally small. It gives the project a valid schema v
 
 Use this document when a configuration file is missing, when adding Donna to a new project, or when checking what initialization should create.
 
+Before upgrading an existing configuration, run `donna -p llm skill migrations`.
+
 For configuration syntax details, use:
 
 ```bash
