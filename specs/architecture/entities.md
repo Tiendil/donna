@@ -119,7 +119,7 @@ It MUST NOT depend on any of the following.
 
 ## Configuration entities
 
-The [module structure](modules_layout.md) assigns configuration loading to `llm_tool_cli`.
+The [module layout](modules_and_roles.md) assigns configuration loading to `llm_tool_cli`.
 Donna’s configuration entities are data entities that validate parsed TOML.
 They MUST leave file loading to `llm_tool_cli`.
 They MUST NOT execute artifacts, write session state or forward journals.

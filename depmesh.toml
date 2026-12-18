@@ -15,8 +15,15 @@ project_code = '''
 
 readme = "@/README.md"
 changelog = "@/CHANGELOG.md | @/changes/*.md"
-module_layout_metadata = "@/AGENTS.md | @/depmesh.toml | @/tach.toml"
+module_layout_metadata = '''
+  @/AGENTS.md
+  | @/.harness/config.toml
+  | @/depmesh.toml
+  | @/tach.toml
+  | @/workflows/polish.donna.md
+'''
 project_config = "@/donna.toml"
+starter_config = "@/donna/workspaces/fixtures/base_config.toml"
 
 cli_artifacts = '''
   cli_python
@@ -30,7 +37,7 @@ cli_artifacts = '''
 # Use glob() for source files that should only be discovered when present.
 config_artifacts = '''
   project_config
-  | @/donna/workspaces/fixtures/base_config.toml
+  | starter_config
   | glob("@/donna/workspaces/config.py")
   | glob("@/donna/workspaces/initialization.py")
   | glob("@/donna/workspaces/journal.py")
@@ -66,6 +73,7 @@ shared_specs = '''
   | spec.programming.code
   | spec.programming.content
   | spec.programming.dto
+  | spec.programming.modules_roles
   | shared_python_specs
   | shared_error_specs
   | shared_test_specs
@@ -73,7 +81,7 @@ shared_specs = '''
 '''
 # Only top-level architecture specifications govern every Donna Python file.
 architecture_specs = "@/specs/architecture/*.md"
-entity_specs = "spec.architecture.entities | spec.architecture.modules_layout"
+entity_specs = "spec.architecture.entities | spec.architecture.modules_roles"
 software_specs = '''
   @/specs/architecture/**/*.md
   | @/specs/behavior/**/*.md
@@ -87,6 +95,7 @@ dictionary = "@/specs/dictionary.md"
 "spec.programming.content" = "@/specs/programming/content.md"
 "spec.programming.dto" = "@/specs/programming/dto.md"
 "spec.programming.errors" = "@/specs/programming/errors.md"
+"spec.programming.modules_roles" = "@/specs/programming/modules_and_roles.md"
 "spec.programming.tests" = "@/specs/programming/tests.md"
 "spec.python.dto_foundation" = "@/specs/python/libs/pydantic.dto_foundation.md"
 "spec.python.exceptions" = "@/specs/python/errors.exceptions.md"
@@ -95,7 +104,7 @@ dictionary = "@/specs/dictionary.md"
 "spec.python.pytest" = "@/specs/python/libs/pytest.md"
 "spec.architecture.entities" = "@/specs/architecture/entities.md"
 "spec.architecture.errors" = "@/specs/architecture/errors.md"
-"spec.architecture.modules_layout" = "@/specs/architecture/modules_layout.md"
+"spec.architecture.modules_roles" = "@/specs/architecture/modules_and_roles.md"
 "spec.architecture.tests" = "@/specs/architecture/tests.md"
 "spec.behavior.cli" = "@/specs/behavior/cli.md"
 "spec.behavior.config" = "@/specs/behavior/config.md"
@@ -167,17 +176,19 @@ rules = [
   "spec.meta.language => readme | changelog | skill_fixtures",
   "spec.meta.project_areas => specifications - shared_specs",
   "spec.programming.content => software_specs",
+  "spec.programming.modules_roles => architecture_specs",
   "spec.programming.code => project_code | spec.programming.dto | spec.architecture.entities",
   "shared_python_specs => project_python | entity_specs",
   "spec.programming.dto => python_files | entity_specs | spec.python.dto_foundation",
   "shared_error_specs => python_files | spec.architecture.errors",
   "spec.programming.errors => python_error_strategies",
-  "shared_test_specs => test_files | spec.architecture.tests | spec.architecture.modules_layout",
+  "shared_test_specs => test_files | spec.architecture.tests | spec.architecture.modules_roles",
   "spec.programming.tests => spec.python.tests | spec.python.pytest",
   "spec.python.tests => spec.python.pytest",
   "architecture_specs => python_files",
   "spec.architecture.errors => entity_specs",
-  "spec.architecture.modules_layout => module_layout_metadata",
+  "spec.architecture.entities | spec.architecture.tests => spec.architecture.modules_roles",
+  "spec.architecture.modules_roles => module_layout_metadata | spec.architecture.entities | skill_fixtures | starter_config",
   "spec.behavior.cli => cli_artifacts | spec.architecture.errors",
   "spec.behavior.config => config_artifacts",
   "spec.behavior.file_paths => path_artifacts",

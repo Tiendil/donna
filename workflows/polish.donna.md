@@ -170,7 +170,7 @@ kind = "donna.lib.request_action"
 
 {{ donna.lib.include("@/.harness/workflows/polish/python/tach.md") }}
 
-Follow Donna’s module boundaries in `specs/architecture/modules_layout.md`.
+Follow Donna’s module boundaries in `specs/architecture/modules_and_roles.md`.
 Save your changes. Once all findings are resolved, restart from the first formatter.
 {{ donna.lib.goto("run_autoflake_script") }}
 
