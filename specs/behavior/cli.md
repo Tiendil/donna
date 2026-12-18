@@ -227,6 +227,10 @@ The command MUST:
 - queue the selected operation.
 - immediately continue until finish, failure, or another action request.
 
+If Donna rejects the transition, the action request MUST remain pending and unchanged.
+If a subsequent operation fails, the action request MUST remain completed.
+The failed operation MUST remain queued for `donna continue`.
+
 ## `donna skill` command
 
 The command MUST follow the Skill command contract in `specs/behavior/cli.md` in `llm-tool-cli` and offer:
