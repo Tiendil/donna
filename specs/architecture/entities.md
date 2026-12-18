@@ -58,7 +58,6 @@ Typed collaborators or contexts MAY perform these operations when behavior and d
 
 Structured entities SHOULD use Pydantic v2 under the [Pydantic conventions](../python/libs/pydantic.md).
 Donna MUST use `llm_tool_cli.core.entities.BaseEntity` as the shared base class under the [Pydantic DTO foundation](../python/libs/pydantic.dto_foundation.md).
-Models that permit mutation SHOULD validate assignments.
 
 Entities SHOULD use Pydantic fields and validators for the following concerns.
 
