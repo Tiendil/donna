@@ -223,7 +223,7 @@
     ".vendor/shared-harness/harness_tools/specifications/entities.py": "c480d5b67d1d58f10c6ca52915210987506eee34fb7956f0582e2b28ff5f02d4",
     ".vendor/shared-harness/harness_tools/specifications/operations.py": "28dc178b34e51f210f69915b96745ce0c1fe3665e6b7a36a742a3f7bd32a533e",
     "mise.toml": "dea51ff38acf82cd14abdf84e49d4f981ef30d5611c51d5a8149ce56ea50d203",
-    "specs/architecture/entities.md": "ce11e03bb5e7ee5f0d67a3872f9b98c35324f905d1808b388994537b27ab56ca",
+    "specs/architecture/entities.md": "a440e3b81dfe3fd84dcdbe0bd72151be9ccfdc1c6f96eb61491d38b1399bc48d",
     "specs/architecture/errors.md": "af9a953e925f850beca06e911ea46eb84ec395f34316ddd3159381bf3f138aa5",
     "specs/architecture/modules_and_roles.md": "19bd95545b3b02bb800daac031a545afe8da4bc2a3e46cff8d8bc7eb0c2c5d7f",
     "specs/architecture/tests.md": "39be4bba34ea0210c1a2c79e78921089f50babb2f113fee25bf049e6a1551a04",

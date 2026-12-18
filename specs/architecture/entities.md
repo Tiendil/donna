@@ -102,13 +102,6 @@ Other entities MUST belong to the module that owns their responsibility.
 The [domain module](modules_and_roles.md#modules) MUST contain only concepts shared by all or most modules.
 It MUST remain independent of session storage, concrete configuration syntax and the interfaces that create or render its concepts.
 
-## Configuration entities
-
-Donna’s configuration entities are data entities that validate parsed TOML.
-They MUST leave file loading to `llm_tool_cli` as specified by the [module layout](modules_and_roles.md#integration-with-llm-tool-cli).
-They SHOULD reject malformed input with Pydantic before it reaches lower layers.
-Workspace entities MUST expose validated configuration concepts independently of the file shape and represent shared concepts as domain entities.
-
 ## CLI and command entities
 
 The [CLI command DTO rules](../programming/dto.md#cli-command-dtos) apply to Donna’s CLI entities.
