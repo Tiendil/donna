@@ -175,17 +175,18 @@ kind = "donna.lib.finish"
         [request] = [r for r in helpers.json_lines(result.stdout) if "action_request_id" in r]
         return request
 
+    @pytest.mark.parametrize("destination", ["@/workflows/retry.donna.md:finish", "@/workflows/other.donna.md:script"])
     def test_rejected_transition_preserves_pending_request(
-        self, options: list[str], pending_request: dict[str, object]
+        self, options: list[str], pending_request: dict[str, object], destination: str
     ) -> None:
         request_id = str(pending_request["action_request_id"])
-        result = helpers.invoke([*options, "complete-action-request", request_id, "@/workflows/retry.donna.md:finish"])
+        result = helpers.invoke([*options, "complete-action-request", request_id, destination])
 
         assert result.exit_code == 3, result.exception
         [error] = [r for r in helpers.json_lines(result.stdout) if r.get("type") == "error"]
         assert error["code"] == "donna.machine.invalid_operation_transition"
         assert error["operation_id"] == "@/workflows/retry.donna.md:ask"
-        assert error["next_operation_id"] == "@/workflows/retry.donna.md:finish"
+        assert error["next_operation_id"] == destination
 
         details = helpers.invoke([*options, "details"])
         assert details.exit_code == 0, details.exception
@@ -198,7 +199,9 @@ kind = "donna.lib.finish"
         self, tmp_path: pathlib.Path, options: list[str], pending_request: dict[str, object]
     ) -> None:
         request_id = str(pending_request["action_request_id"])
-        result = helpers.invoke([*options, "complete-action-request", request_id, "@/workflows/retry.donna.md:script"])
+        result = helpers.invoke(
+            [*options, "complete-action-request", request_id, "@/workflows//retry.donna.md:script"]
+        )
 
         assert result.exit_code == 3, result.exception
         [error] = [r for r in helpers.json_lines(result.stdout) if r.get("type") == "error"]

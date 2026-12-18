@@ -223,6 +223,8 @@ The command MUST:
 
 - validate the request id.
 - normalize `NEXT_OPERATION` as an artifact-section id.
+- verify that `NEXT_OPERATION` belongs to the same artifact as the operation that issued the request.
+- verify that the issuing operation allows the transition to the selected section.
 - complete the request.
 - queue the selected operation.
 - immediately continue until finish, failure, or another action request.
