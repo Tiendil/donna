@@ -9,6 +9,7 @@ exclude = [
   ".mypy_cache/",
   ".pytest_cache/",
   ".session/",
+  ".vendor/",
   ".venv/",
   "build/",
   "dist/",

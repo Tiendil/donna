@@ -74,7 +74,10 @@ The README MUST explain:
 - `render` emits rendered Markdown through the selected output protocol.
 - how to use mise to build the development image and run tests and commands in Docker.
 - how to run the working-tree CLI on the host.
-- how to check out the shared harness and verify its source lock.
+
+The README MUST briefly describe the shared harness and link to its repository.
+It MUST explain which maintenance operations require a checkout and how to prepare and update it.
+It MUST make clear that ordinary development tasks work without the checkout.
 
 It MUST include PyPI installation examples using both `uv` and `pip`, and an `AGENTS.md` snippet directing agents to use Donna only when instructed by a developer, project instructions, or Donna itself.
 

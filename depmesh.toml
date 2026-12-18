@@ -22,6 +22,8 @@ module_layout_metadata = '''
   | @/tach.toml
   | @/workflows/polish.donna.md
 '''
+polish_tach = "@/.harness/workflows/polish/python/tach.md"
+polish_mypy = "@/.harness/workflows/polish/python/mypy.md"
 project_config = "@/donna.toml"
 starter_config = "@/donna/workspaces/fixtures/base_config.toml"
 
@@ -61,7 +63,7 @@ meta_specs = '''
   | spec.meta.language
 '''
 shared_python_specs = '''
-  @/specs/python/language.md
+  spec.python.language
   | @/specs/python/libs/pydantic.md
   | spec.python.dto_foundation
 '''
@@ -97,6 +99,7 @@ dictionary = "@/specs/dictionary.md"
 "spec.programming.errors" = "@/specs/programming/errors.md"
 "spec.programming.modules_roles" = "@/specs/programming/modules_and_roles.md"
 "spec.programming.tests" = "@/specs/programming/tests.md"
+"spec.python.language" = "@/specs/python/language.md"
 "spec.python.dto_foundation" = "@/specs/python/libs/pydantic.dto_foundation.md"
 "spec.python.exceptions" = "@/specs/python/errors.exceptions.md"
 "spec.python.results" = "@/specs/python/errors.results.md"
@@ -177,8 +180,9 @@ rules = [
   "spec.meta.project_areas => specifications - shared_specs",
   "spec.programming.content => software_specs",
   "spec.programming.modules_roles => architecture_specs",
-  "spec.programming.code => project_code | spec.programming.dto | spec.architecture.entities",
+  "spec.programming.code => project_code | spec.programming.dto | entity_specs",
   "shared_python_specs => project_python | entity_specs",
+  "spec.python.language => polish_mypy",
   "spec.programming.dto => python_files | entity_specs | spec.python.dto_foundation",
   "shared_error_specs => python_files | spec.architecture.errors",
   "spec.programming.errors => python_error_strategies",
@@ -188,7 +192,7 @@ rules = [
   "architecture_specs => python_files",
   "spec.architecture.errors => entity_specs",
   "spec.architecture.entities | spec.architecture.tests => spec.architecture.modules_roles",
-  "spec.architecture.modules_roles => module_layout_metadata | spec.architecture.entities | skill_fixtures | starter_config",
+  "spec.architecture.modules_roles => module_layout_metadata | polish_tach | spec.architecture.entities | spec.architecture.tests | skill_fixtures | starter_config",
   "spec.behavior.cli => cli_artifacts | spec.architecture.errors",
   "spec.behavior.config => config_artifacts",
   "spec.behavior.file_paths => path_artifacts",

@@ -375,7 +375,7 @@ See the [specification index in `AGENTS.md`](./AGENTS.md#specifications) for a b
 
 ## Development
 
-Run mise on the host from the repository root. The development tasks use Docker Compose and work without a shared harness checkout.
+Run mise on the host from the repository root. The development tasks use Docker Compose.
 
 Build the development image on first use and after changing Docker configuration or dependencies.
 
@@ -402,15 +402,19 @@ When a workflow prints a command starting with `donna`, replace that first word 
 
 ### Shared harness
 
-The [shared harness](https://github.com/Tiendil/harness) supplies agent instructions, Codex roles, skills and Polish workflow fragments. Donna tracks the installed copies in this repository.
+The [shared harness](https://github.com/Tiendil/harness) provides reusable agent instructions, specifications, skills, and Polish workflow fragments.
+Ordinary development tasks do not require its checkout.
 
-Harness setup requires GitHub SSH access and Python 3.12 or later available as `python3` on the host. These commands fetch the repository configured in [`.harness/config.toml`](./.harness/config.toml) into `.vendor/shared-harness` and verify the installed copies and source lock.
+All `harness:*` tasks require the checkout. Prepare it from the repository root.
 
 ```bash
 mise bootstrap repos apply
 mise run harness:lock:check
 ```
 
-After editing harness inputs, run `mise run harness:generate`. Generation also requires `cog` on the host. Review [AGENTS.md](./AGENTS.md) and the generated [Codex configuration and roles](./.codex).
+The checkout lives in `.vendor/shared-harness` and uses the repository and reference configured in [`.harness/config.toml`](./.harness/config.toml).
 
-Use `mise run harness:install` only when you want to replace the configured copies with files from the shared catalog. See the [maintenance guide](./.agents/skills/harness-maintenance/SKILL.md) for sharing changes.
+For an approved update, run `mise run harness:load`, then `mise run harness:install`.
+
+Run `mise run harness:generate` to regenerate [AGENTS.md](./AGENTS.md), [Codex configuration and roles](./.codex) from local copies.
+After reviewing the update, run `mise run harness:lock:record` and then `mise run harness:lock:check`.
