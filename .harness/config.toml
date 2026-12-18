@@ -18,7 +18,7 @@ fragments = [
 ]
 
 [repository]
-url = "https://github.com/Tiendil/harness.git"
+url = "git@github.com:Tiendil/harness.git"
 ref = "main"
 
 [codex]
