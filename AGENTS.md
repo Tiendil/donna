@@ -264,7 +264,7 @@ This index lists the available specifications and their goals.
 - `specs/architecture/entities.md` — Donna’s entity responsibilities and how modules exchange typed data.
 - `specs/architecture/errors.md` — the architecture of failure handling.
 - `specs/architecture/modules_layout.md` — module ownership and public boundaries.
-- `specs/architecture/tests.md` — test organization, ownership, and coverage.
+- `specs/architecture/tests.md` — Donna’s test environment, test ownership and coverage requirements.
 - `specs/behavior/cli.md` — Donna's command-line interface.
 - `specs/behavior/config.md` — Donna's project configuration contract.
 - `specs/behavior/file_paths.md` — Donna artifact identifiers and how project paths apply to CLI inputs, artifact-relative references, and template names.
@@ -281,9 +281,12 @@ This index lists the available specifications and their goals.
 - `specs/programming/code.md` — conventions for program implementations.
 - `specs/programming/content.md` — content requirements for programming specifications.
 - `specs/programming/dto.md` — the responsibilities and ownership of data transfer objects in a DTO-centric architecture.
+- `specs/programming/tests.md` — conventions for organizing automated software tests and verifying program behavior.
 - `specs/python/language.md` — language-level implementation conventions for Python source code.
 - `specs/python/libs/pydantic.dto_foundation.md` — how projects use a shared Pydantic base class for their DTOs.
 - `specs/python/libs/pydantic.md` — conventions for defining and using Pydantic models.
+- `specs/python/libs/pytest.md` — conventions for writing Python tests with pytest.
+- `specs/python/tests.md` — conventions for writing and organizing Python tests.
 
 ## CLI Tools
 

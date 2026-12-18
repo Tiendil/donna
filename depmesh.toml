@@ -2,7 +2,7 @@ version = 2
 
 [filesets]
 python_files = "@/donna/**/*.py"
-test_files = "@/donna/**/tests/**/*.py"
+test_files = "@/donna/**/tests/**/*.py | @/donna/**/conftest.py"
 production_python = "python_files - test_files"
 cli_python = "@/donna/cli/**/*.py"
 project_python = "python_files | @/bin/**/*.py"
@@ -58,12 +58,14 @@ shared_python_specs = '''
   | @/specs/python/libs/pydantic.md
   | spec.python.dto_foundation
 '''
+shared_test_specs = "spec.programming.tests | spec.python.tests | spec.python.pytest"
 shared_specs = '''
   meta_specs
   | spec.programming.code
   | spec.programming.content
   | spec.programming.dto
   | shared_python_specs
+  | shared_test_specs
   | spec.documentation.changelog
 '''
 # Only top-level architecture specifications govern every Donna Python file.
@@ -81,9 +83,13 @@ dictionary = "@/specs/dictionary.md"
 "spec.programming.code" = "@/specs/programming/code.md"
 "spec.programming.content" = "@/specs/programming/content.md"
 "spec.programming.dto" = "@/specs/programming/dto.md"
+"spec.programming.tests" = "@/specs/programming/tests.md"
 "spec.python.dto_foundation" = "@/specs/python/libs/pydantic.dto_foundation.md"
+"spec.python.tests" = "@/specs/python/tests.md"
+"spec.python.pytest" = "@/specs/python/libs/pytest.md"
 "spec.architecture.entities" = "@/specs/architecture/entities.md"
 "spec.architecture.modules_layout" = "@/specs/architecture/modules_layout.md"
+"spec.architecture.tests" = "@/specs/architecture/tests.md"
 "spec.behavior.cli" = "@/specs/behavior/cli.md"
 "spec.behavior.config" = "@/specs/behavior/config.md"
 "spec.behavior.file_paths" = "@/specs/behavior/file_paths.md"
@@ -157,6 +163,9 @@ rules = [
   "spec.programming.code => project_code | spec.programming.dto | spec.architecture.entities",
   "shared_python_specs => project_python | entity_specs",
   "spec.programming.dto => python_files | entity_specs | spec.python.dto_foundation",
+  "shared_test_specs => test_files | spec.architecture.tests | spec.architecture.modules_layout",
+  "spec.programming.tests => spec.python.tests | spec.python.pytest",
+  "spec.python.tests => spec.python.pytest",
   "architecture_specs => python_files",
   "spec.architecture.modules_layout => module_layout_metadata",
   "spec.behavior.cli => cli_artifacts",

@@ -13,9 +13,12 @@ specs = [
   "programming/code.md",
   "programming/content.md",
   "programming/dto.md",
+  "programming/tests.md",
   "python/language.md",
+  "python/tests.md",
   "python/libs/pydantic.md",
   "python/libs/pydantic.dto_foundation.md",
+  "python/libs/pytest.md",
   "documentation/changelog.md",
 ]
 
