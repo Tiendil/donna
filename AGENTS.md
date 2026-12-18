@@ -864,7 +864,8 @@ The following modules are its direct children.
 - `donna.context` implements the machine’s cache interfaces.
 - `donna.primitives` implements the built-in artifact, section and directive families.
 - `donna.lib` exposes constructed primitive instances under stable names for configurations and workflows.
-- `donna.runtime` coordinates the session lifecycle, execution loop and result submission.
+- `donna.runtime` coordinates the session lifecycle and workflow execution.
+  It also coordinates artifact rendering and result submission.
   It MUST remain independent of CLI argument parsing and output formatting.
 - `donna.cli` owns application startup, argument parsing and runtime invocation.
   It integrates shared project setup, output delivery and error handling.
@@ -936,7 +937,6 @@ Importing a child through `from donna import lib` targets `donna.lib`.
 
 Tach MUST enforce the declared production dependencies and preserve the order of the module kinds.
 It MAY impose a finer order within a kind.
-Tach skips imports guarded by `TYPE_CHECKING`, so their dependency direction needs a separate check.
 Agents MUST NOT relax the dependency rules to silence a finding.
 
 ### Role dependencies
@@ -970,8 +970,6 @@ The following interfaces are also public for permitted callers.
 - `donna.lib` exposes the configured names of its primitive instances.
 
 Named imports MUST follow `specs/python/language.md`.
-The package root rule for public entity classes in `specs/architecture/entities.md` applies even when the defining submodule is public.
-For example, callers import `ArtifactRenderContext` from `donna.machine` and the alias `DirectiveContext` from `donna.machine.templates_context`.
 
 ## Integration with llm-tool-cli
 

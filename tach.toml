@@ -1,6 +1,6 @@
 source_roots = ["."]
 root_module = "ignore"
-ignore_type_checking_imports = true
+ignore_type_checking_imports = false
 forbid_circular_dependencies = true
 layers_explicit_depends_on = true
 

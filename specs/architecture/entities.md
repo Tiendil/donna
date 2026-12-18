@@ -65,13 +65,6 @@ Small custom classes MAY add the following capabilities.
 - Pydantic integration.
 - rendering.
 
-## Entity ownership
-
-The owning top-level package root is the public facade for Donna’s public cross-module entity classes.
-It MUST export those classes.
-Other modules MUST import them through that facade.
-Re-exports MUST keep the defining owner clear.
-
 ## Core and domain entities
 
 Reusable entity infrastructure MUST belong to `llm_tool_cli.core` and exclude Donna-specific concepts.
