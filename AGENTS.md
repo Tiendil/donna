@@ -197,6 +197,10 @@ Special exceptions to the above rules are:
 
 You MUST limit specification edits to the project repository unless the developer explicitly authorizes edits elsewhere.
 
+### Backward compatibility
+
+When planning, implementing or reviewing any change to Donna, agents MUST ignore backward compatibility unless the developer explicitly requests it.
+
 ### Introducing changes
 
 You MUST distinguish implementation from final validation.

@@ -104,6 +104,7 @@ fragments = [
   ".harness/agents.md.d/behavior/ask_developer_when.md",
   ".harness/agents.md.d/behavior/working_with_text_artifacts.md",
   ".harness/agents.md.d/behavior/editing_specifications.md",
+  ".harness/agents.md.d/behavior/backward_compatibility.md",
   ".harness/agents.md.d/behavior/introducing_changes.md",
   ".harness/agents.md.d/behavior/donna_validation.md",
   ".harness/agents.md.d/behavior/introducing_harness_changes.md",
