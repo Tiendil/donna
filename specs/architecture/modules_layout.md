@@ -22,6 +22,8 @@ The following are out of scope:
 
 ## Modules
 
+Modules and submodules SHOULD use plural names only for groups of related definitions with no narrower responsibility.
+
 All Donna code belongs under `donna/`:
 
 - `core` — Donna error-base extensions and domain-independent utilities.

@@ -10,6 +10,8 @@ specs = [
   "meta/directories.md",
   "meta/dictionary.md",
   "meta/language.md",
+  "programming/code.md",
+  "programming/content.md",
   "documentation/changelog.md",
 ]
 
@@ -67,6 +69,7 @@ embedded_specs = [
   "specs/dictionary.md",
   "specs/meta/project_areas.md",
   "specs/meta/language.md",
+  "specs/programming/code.md",
 ]
 
 index_goal_prefixes_to_remove = [

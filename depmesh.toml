@@ -5,6 +5,13 @@ python_files = "@/donna/**/*.py"
 test_files = "@/donna/**/tests/**/*.py"
 production_python = "python_files - test_files"
 cli_python = "@/donna/cli/**/*.py"
+project_code = '''
+  python_files
+  | @/bin/**/*.py
+  | @/bin/**/*.sh
+  | @/mise.toml
+  | @/.mise/tasks/*.toml
+'''
 
 readme = "@/README.md"
 changelog = "@/CHANGELOG.md | @/changes/*.md"
@@ -46,10 +53,24 @@ meta_specs = '''
   | @/specs/meta/dictionary.md
   | spec.meta.language
 '''
+shared_specs = '''
+  meta_specs
+  | spec.programming.code
+  | spec.programming.content
+  | spec.documentation.changelog
+'''
+# Only top-level architecture specifications govern every Donna Python file.
 architecture_specs = "@/specs/architecture/*.md"
+software_specs = '''
+  @/specs/architecture/**/*.md
+  | @/specs/behavior/**/*.md
+  | @/specs/programming/**/*.md
+'''
 dictionary = "@/specs/dictionary.md"
 "spec.meta.language" = "@/specs/meta/language.md"
 "spec.meta.project_areas" = "@/specs/meta/project_areas.md"
+"spec.programming.code" = "@/specs/programming/code.md"
+"spec.programming.content" = "@/specs/programming/content.md"
 "spec.architecture.modules_layout" = "@/specs/architecture/modules_layout.md"
 "spec.behavior.cli" = "@/specs/behavior/cli.md"
 "spec.behavior.config" = "@/specs/behavior/config.md"
@@ -119,8 +140,9 @@ rules = [
   # The shared conventions apply to installed and project-owned specifications.
   "meta_specs => specifications",
   "spec.meta.language => readme | changelog | skill_fixtures",
-  # Donna's additional area rules apply to project-maintained specifications.
-  "spec.meta.project_areas => specifications - (meta_specs | spec.documentation.changelog)",
+  "spec.meta.project_areas => specifications - shared_specs",
+  "spec.programming.content => software_specs",
+  "spec.programming.code => project_code",
   "architecture_specs => python_files",
   "spec.architecture.modules_layout => module_layout_metadata",
   "spec.behavior.cli => cli_artifacts",
