@@ -887,7 +887,7 @@ Introducing a rich domain entity or converting a DTO into one MUST have explicit
 
 The following specifications govern these concerns wherever they occur.
 
-- `specs/architecture/errors.md` governs error definitions, including errors local to self-contained primitives.
+- `specs/architecture/errors.md` governs error definitions.
 - `specs/architecture/tests.md` and the shared Python test conventions it adopts govern tests and their support modules.
 
 ### Submodules

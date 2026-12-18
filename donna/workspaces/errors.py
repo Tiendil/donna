@@ -8,11 +8,11 @@ class InternalError(core_errors.InternalError):
     """Base class for internal errors in donna.workspaces."""
 
 
-class WorkspaceError(core_errors.EnvironmentError):
+class EnvironmentError(core_errors.EnvironmentError):
     """Base class for workspace environment errors."""
 
 
-class ArtifactError(WorkspaceError):
+class ArtifactError(EnvironmentError):
     artifact_id: ArtifactId
 
 
@@ -48,11 +48,11 @@ class TemplateRenderFailed(ArtifactError):
     reason: str
 
 
-class MarkdownError(WorkspaceError):
+class MarkdownError(EnvironmentError):
     artifact_id: ArtifactId | None = None
 
 
-class TemplateDirectiveError(WorkspaceError):
+class TemplateDirectiveError(EnvironmentError):
     artifact_id: ArtifactId | None = None
 
 

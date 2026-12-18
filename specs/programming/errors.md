@@ -29,6 +29,7 @@ Warning data SHOULD include enough context to diagnose the problem.
 ## Error ownership and diagnostic data
 
 Error definitions MUST belong to the code responsible for explaining the failure and providing its context.
+An error type that describes a failure specific to one component MAY be defined in that component’s implementation file.
 Shared error foundations MUST remain independent of individual capabilities and external reporting.
 Production errors MUST be defined in production code.
 Tests MAY define test-only errors to verify failure handling.
