@@ -340,6 +340,9 @@ Exact comparisons are useful when callers depend on the rendering itself.
 
 Security-sensitive sanitization tests SHOULD assert both allowed output and removed unsafe input.
 
+When an operation’s contract defines mutually exclusive outcomes, tests SHOULD verify the expected outcome and exclude the others.
+A single assertion MAY establish both conditions.
+
 When a test uses logs to verify branch-specific behavior, it MUST assert both expected log counts and zero counts for mutually exclusive branch log events.
 
 ### Persistence

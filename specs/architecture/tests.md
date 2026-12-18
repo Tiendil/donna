@@ -120,5 +120,4 @@ Tests MUST restore any temporary changes to the following before the test ends.
 ## Assertions
 
 Tests SHOULD parse automation output as JSON Lines before asserting its contents.
-Tests of mutually exclusive branches SHOULD check both the expected outcome and the absence of the other outcomes.
 Cell tests MUST compare content, metadata and order independently of generated IDs.
