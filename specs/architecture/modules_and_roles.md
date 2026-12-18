@@ -50,6 +50,11 @@ Single filenames refer to files directly in that directory.
 - **Errors** — `errors.py` defines its error values and internal exceptions.
 - **Implementation** — All remaining Python files implement the module’s responsibilities, including initialization of its internal subpackages.
 
+Donna follows the DTO-centric architecture in `specs/programming/dto.md`.
+
+A rich domain entity owns application operations or state transitions beyond pure operations on its fields.
+Introducing a rich domain entity or converting a DTO into one MUST have explicit developer approval before implementation.
+
 The following specifications govern these concerns wherever they occur.
 
 - `specs/architecture/entities.md` governs entity representation and ownership.

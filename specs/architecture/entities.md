@@ -22,15 +22,12 @@ The [Python conventions](../python/language.md) govern Python types, imports and
 
 ### Data entities
 
-Donna’s data entities MUST follow the [DTO conventions](../programming/dto.md).
 A DTO that represents a domain concept remains a data entity.
 
 Data entities MUST NOT access invocation context or perform low-level infrastructure work.
 They MUST NOT load artifacts, execute primitives or mutate sessions.
 
 ### Domain entities
-
-Introducing a domain entity or converting a data entity into a domain entity MUST have explicit developer approval before implementation.
 
 Domain entities SHOULD keep behavior with the state, invariants and transitions they own.
 They MAY apply changes, derive facts from their state and validate related objects.
