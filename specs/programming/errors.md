@@ -39,7 +39,7 @@ Code that creates an error SHOULD supply the context specific to that occurrence
 Project-controlled interfaces MUST NOT require callers to parse a human-readable message to identify a failure category.
 Expected failures exposed as distinct categories at external interfaces SHOULD have stable machine-readable codes and relevant structured context.
 Where an external contract defines codes and diagnostic field meanings, changes MUST follow that contract's compatibility rules.
-Project-owned textual error codes MUST use only lowercase ASCII letters, ASCII digits, and `_`, unless an existing external contract prescribes another representation.
+Project-owned textual error codes MUST use only lowercase ASCII letters, ASCII digits, `_`, and `.`, unless an existing external contract prescribes another representation.
 Propagated dependency codes MUST retain their native representation.
 
 User-facing error messages SHOULD explain the problem without implementation stack details.
