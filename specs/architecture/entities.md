@@ -25,13 +25,8 @@ The [Python conventions](../python/language.md) govern Python types, imports and
 Donna’s data entities MUST follow the [DTO conventions](../programming/dto.md).
 A DTO that represents a domain concept remains a data entity.
 
-Data entities MUST NOT perform any of the following actions.
-
-- Access invocation context.
-- Load artifacts.
-- Execute primitives.
-- Mutate sessions.
-- Perform low-level infrastructure work.
+Data entities MUST NOT access invocation context or perform low-level infrastructure work.
+They MUST NOT load artifacts, execute primitives or mutate sessions.
 
 ### Domain entities
 
@@ -83,7 +78,6 @@ Examples of Donna concepts with distinct semantic types include the following.
 - primitive paths.
 
 Shared semantic types SHOULD belong to `donna.domain`.
-Other semantic types SHOULD belong to the module that owns the concept.
 Small custom classes MAY add the following capabilities.
 
 - validation.
@@ -102,26 +96,16 @@ Re-exports MUST keep the defining owner clear.
 
 ## Core and domain entities
 
-Reusable entity infrastructure MUST belong to `llm_tool_cli.core`.
-Donna MUST NOT duplicate that infrastructure or add Donna-specific concepts to it.
-Universal Donna entities and primitives shared across modules MUST belong to `donna.domain`.
+Reusable entity infrastructure MUST belong to `llm_tool_cli.core` and exclude Donna-specific concepts.
+Universal Donna entities and primitives MUST belong to `donna.domain`.
 Other entities MUST belong to the module that owns their responsibility.
-The domain layer MUST contain only universal concepts shared by all or most modules.
-It MUST remain independent of the interfaces that create or render those concepts.
-It MUST NOT depend on any of the following.
-
-- CLI option parsing.
-- protocol rendering.
-- workspace loading.
-- session storage.
-- concrete configuration syntax.
+The [domain module](modules_and_roles.md#modules) MUST contain only concepts shared by all or most modules.
+It MUST remain independent of session storage, concrete configuration syntax and the interfaces that create or render its concepts.
 
 ## Configuration entities
 
-The [module layout](modules_and_roles.md) assigns configuration loading to `llm_tool_cli`.
 Donna’s configuration entities are data entities that validate parsed TOML.
-They MUST leave file loading to `llm_tool_cli`.
-They MUST NOT execute artifacts, write session state or forward journals.
+They MUST leave file loading to `llm_tool_cli` as specified by the [module layout](modules_and_roles.md#integration-with-llm-tool-cli).
 They SHOULD reject malformed input with Pydantic before it reaches lower layers.
 Workspace entities MUST expose validated configuration concepts independently of the file shape and represent shared concepts as domain entities.
 
@@ -136,12 +120,10 @@ Logic cells MUST be the primary successful domain-to-CLI interface.
 Command-facing operations MAY submit cells to the scoped emitter provided by `llm_tool_cli` and return `Result[None]` when no other result is useful.
 Reusable computations MAY return typed values, including cells and ordered collections.
 Internal domain operations MAY retain ordinary entities.
-Cells MAY hold typed projection data, but the CLI MUST NOT inspect it or assemble domain payloads.
+The CLI MUST NOT inspect the typed projection data held by cells.
 
-Cells MUST carry projection data without runtime reads or output writes.
-CLI initialization MUST establish delivery and protocol.
-The shared emitter MUST buffer and deliver cells.
-Expected failures MUST remain structured failed-result errors until the CLI error boundary.
+Cells MUST NOT read runtime state.
+The [output architecture](modules_and_roles.md#output) governs payload construction and delivery.
 Acknowledgements, journals, and rendered Markdown MUST use logical cells with their specified representations.
 
 Serialized representations SHOULD be write-only.
@@ -154,7 +136,7 @@ The following entities SHOULD NOT depend on concrete record shapes.
 - workspace entities.
 - CLI entities.
 
-Metadata, logging and storage dictionaries MUST contain stable structured keys and MUST NOT format terminal output.
+Metadata and storage dictionaries MUST contain stable structured keys and MUST NOT format terminal output.
 
 ## Data structure conventions
 

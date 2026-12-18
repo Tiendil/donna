@@ -869,14 +869,10 @@ The following modules are its direct children.
 - `donna.cli` owns application startup, argument parsing and runtime invocation.
   It integrates shared project setup, output delivery and error handling.
 
-Subpackages belong to their nearest declared module.
-For example, `donna.cli.commands` belongs to `donna.cli` and `donna.primitives.directives` belongs to `donna.primitives`.
-
 ## Roles
 
 Paths are relative to the owning module’s package directory.
 Single filenames refer to files directly in that directory.
-Each Python file MUST have exactly one role.
 
 - **Tests** — Files under a directory named `tests` at any depth and all `conftest.py` files contain tests or test support code.
 - **Package interface** — The module’s own `__init__.py` defines its package interface.
@@ -922,7 +918,6 @@ The namespace module `donna` is outside these kinds.
 ## Module dependencies
 
 The module dependency graph covers direct production imports, including imports used only for type checking.
-It MUST be acyclic.
 Resolving a configured primitive at runtime does not establish a source import.
 
 Production code MAY import from a different module only when both of the following conditions hold.
