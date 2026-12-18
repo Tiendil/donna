@@ -51,8 +51,6 @@ These failures include Pydantic validation failures on external input.
 Tests of boundaries provided by `llm_tool_cli` SHOULD verify that errors, diagnostics and CLI exit statuses remain unchanged.
 
 Tests of error producers SHOULD assert the failure type and relevant context fields.
-Tests of code propagation SHOULD compare the reported code with the owning error’s declaration.
-Tests MAY assert a literal code only when an independent compatibility contract specifies it.
 
 Tests of `Result` SHOULD inspect Donna and shared errors through the result and verify that mixed error lists survive propagation.
 Tests of propagation MUST verify that shared diagnostic information survives.
