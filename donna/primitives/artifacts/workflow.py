@@ -1,11 +1,15 @@
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, ClassVar, cast
 
-from llm_tool_cli.core.errors import EnvironmentErrors
+import pydantic
+from llm_tool_cli.core.errors import EnvironmentErrors, FieldValidationError
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 
 from donna.core import errors as core_errors
 from donna.domain.artifact_ids import ArtifactId, artifact_section_id
-from donna.domain.ids import SectionId
+from donna.domain.entities import VariableDeclaration, VariableType, VariableTypeName
+from donna.domain.ids import SectionId, VariableName
+from donna.domain.variable_types import BUILTIN_TYPES, StringType
 from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig, ArtifactSectionMeta
 from donna.machine.errors import ArtifactValidationError
 from donna.machine.operations import FsmMode, OperationMeta
@@ -20,6 +24,19 @@ if TYPE_CHECKING:
 
 class InternalError(core_errors.InternalError):
     """Base class for internal errors in donna.primitives.artifacts.workflow."""
+
+
+class UnknownVariableType(core_errors.EnvironmentError):
+    code: str = "donna.workflows.unknown_variable_type"
+    message: str = "Unknown variable type `{error.variable_type}`."
+    ways_to_fix: list[str] = [f"Use one of {', '.join(BUILTIN_TYPES)}."]
+    variable_type: VariableTypeName
+
+
+class WorkflowVariablesOutsideH1(ArtifactValidationError):
+    code: str = "donna.workflows.variables_outside_h1"
+    message: str = "Section `{error.section_id}` declares `vars` outside the workflow's H1 section."
+    ways_to_fix: list[str] = ["Move the `vars` table to the H1 config block."]
 
 
 class WrongStartOperation(ArtifactValidationError):
@@ -101,12 +118,34 @@ def find_workflow_sections(start_operation_id: SectionId, artifact: Artifact) ->
     return workflow_sections
 
 
+class VariableConfig(VariableDeclaration[object]):
+    """Resolve the TOML type name before the declaration parses its default."""
+
+    type: VariableType[object] = pydantic.Field(default=StringType.name, validate_default=True)
+
+    @pydantic.field_validator("type", mode="before")
+    @classmethod
+    def resolve_type(cls, value: object) -> object:
+        if not isinstance(value, str):
+            raise ValueError("The variable type must be a string.")
+
+        name = VariableTypeName(value)
+        variable_type = BUILTIN_TYPES.get(name)
+        if variable_type is None:
+            raise FieldValidationError(UnknownVariableType(variable_type=name))
+        return variable_type
+
+
 class WorkflowConfig(ArtifactSectionConfig):
     start_operation_id: SectionId | None = None
+    vars: dict[VariableName, VariableConfig] = pydantic.Field(default_factory=dict)
 
 
 class WorkflowMeta(ArtifactSectionMeta):
+    """Declarations can have different value types. Only format values parsed by the corresponding type."""
+
     start_operation_id: SectionId | None = None
+    vars: Mapping[VariableName, VariableDeclaration[object]] = pydantic.Field(default_factory=dict)
 
 
 class Workflow(MarkdownSectionMixin, Primitive):
@@ -121,7 +160,10 @@ class Workflow(MarkdownSectionMixin, Primitive):
         primary: bool = False,
     ) -> Result[ArtifactSectionMeta]:
         workflow_config = cast(WorkflowConfig, section_config)
-        return Ok(WorkflowMeta(start_operation_id=workflow_config.start_operation_id))
+        if source.level != markdown.SectionLevel.h1 and "vars" in workflow_config.model_fields_set:
+            return Err([WorkflowVariablesOutsideH1(artifact_id=artifact_id, section_id=workflow_config.id)])
+
+        return Ok(WorkflowMeta(start_operation_id=workflow_config.start_operation_id, vars=workflow_config.vars))
 
     @unwrap_to_error
     def execute_section(

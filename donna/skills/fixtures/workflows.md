@@ -176,6 +176,13 @@ The H1 section is normally a `donna.lib.workflow` section. It describes the whol
 id = "primary"
 kind = "donna.lib.workflow"
 start_operation_id = "start"
+
+[vars.repository]
+default = "example-org/example-repo"
+
+[vars.pr_number]
+type = "integer"
+description = "The pull request number to review."
 ```
 ````
 
@@ -184,10 +191,22 @@ Fields:
 - `id`: optional, defaults to `primary`.
 - `kind`: optional, defaults to `donna.lib.workflow`.
 - `start_operation_id`: optional local id of the operation to run first.
+- `vars` holds optional workflow variable declarations.
 
 If `start_operation_id` is omitted, Donna uses the first H2 section. If the workflow has no H2 section and no explicit start operation, validation fails.
 
 Write the H1 body as a concise summary. It is what `donna -p llm list` shows for the workflow.
+
+### Variable Declarations
+
+Put each `[vars.NAME]` table after the other H1 fields. Quote a name containing dots, as in `[vars."review.price"]`.
+
+Each declaration can specify a `type`, a text `description` and a `default`.
+The supported types are `string`, `integer`, `float`, `decimal`, `date` and `datetime`.
+In the example, `repository` uses the implicit `string` type and `pr_number` has no default.
+Donna checks defaults when loading the workflow. Quote fractional decimal defaults, for example `default = "12.3400"`, to preserve precision.
+
+Declarations currently provide metadata only. They do not set values for `task_variable` or change script captures.
 
 ## Operation Sections
 
