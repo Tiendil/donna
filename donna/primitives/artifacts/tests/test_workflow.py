@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 import pytest
+from llm_tool_cli.core.errors import FieldValidationError
 from llm_tool_cli.core.result import Result
 
 from donna.domain.entities import VariableTypeName
@@ -13,21 +14,25 @@ from donna.machine.errors import ArtifactSectionNotFound
 from donna.machine.operations import FsmMode, OperationMeta
 from donna.machine.tests import make as machine_make
 from donna.primitives.artifacts.workflow import (
+    DuplicateVariableReference,
     FinalOperationHasTransitions,
     NoOutgoingTransitions,
     SectionIsNotAnOperation,
     StartOperationMissing,
+    UndeclaredWorkflowVariable,
     UnknownVariableType,
     VariableConfig,
     Workflow,
+    WorkflowConfig,
     WorkflowMeta,
+    WorkflowOutsideH1,
     WorkflowSectionNotWorkflow,
-    WorkflowVariablesOutsideH1,
     WrongStartOperation,
     find_workflow_sections,
 )
 from donna.primitives.tests import make
 from donna.workspaces.errors import MarkdownInvalidSectionConfig
+from donna.workspaces.markdown_parser import construct_sections_from_markdown
 from donna.workspaces.tests import make as workspace_make
 
 
@@ -114,6 +119,43 @@ class TestVariableConfig:
         assert declaration.default is None
 
 
+class TestWorkflowConfig:
+    def test_variable_reference_errors__checks_duplicates_even_when_declarations_are_invalid(self) -> None:
+        name = VariableName("source")
+
+        [error] = WorkflowConfig._variable_reference_errors("inputs", [name, name], None)
+
+        assert error["loc"] == ("inputs", 1)
+        failure = error["ctx"]["error"]
+        assert isinstance(failure, FieldValidationError)
+        assert isinstance(failure.diagnostic, DuplicateVariableReference)
+        assert failure.diagnostic.variable_name == name
+
+    @pytest.mark.parametrize("field", ["inputs", "outputs"])
+    def test_validate_variable_references__reports_each_bad_entry(self, field: str) -> None:
+        result = construct_workflow(f'[contract]\n{field} = ["name", "Name", "name"]\n[vars.name]')
+
+        missing, duplicate = result.unwrap_err()
+        assert isinstance(missing, UndeclaredWorkflowVariable)
+        assert missing.variable_name == VariableName("Name")
+        assert missing.scope == (machine_make.ARTIFACT_ID, "Review", f"contract.{field}.1")
+        assert isinstance(duplicate, DuplicateVariableReference)
+        assert duplicate.variable_name == VariableName("name")
+        assert duplicate.scope == (machine_make.ARTIFACT_ID, "Review", f"contract.{field}.2")
+
+    def test_validate_variable_references__requires_a_declaration_when_vars_is_omitted(self) -> None:
+        [error] = construct_workflow('[contract]\ninputs = ["source"]').unwrap_err()
+
+        assert isinstance(error, UndeclaredWorkflowVariable)
+        assert error.variable_name == VariableName("source")
+
+    def test_validate_variable_references__avoids_missing_name_errors_for_invalid_vars(self) -> None:
+        [error] = construct_workflow('[contract]\noutputs = ["count"]\n[vars.count]\ntype = "unknown"').unwrap_err()
+
+        assert isinstance(error, UnknownVariableType)
+        assert error.scope == (machine_make.ARTIFACT_ID, "Review", "vars.count.type")
+
+
 class TestWorkflow:
     @pytest.mark.parametrize("config", ["", "[vars]"])
     def test_markdown_construct_meta__allows_no_declarations(self, config: str) -> None:
@@ -122,20 +164,78 @@ class TestWorkflow:
         assert isinstance(meta, WorkflowMeta)
         assert meta.vars == {}
 
-    @pytest.mark.parametrize("config", ["[vars]", "[vars.count]"])
-    def test_markdown_construct_meta__rejects_vars_in_h2_workflow(self, config: str) -> None:
+    @pytest.mark.parametrize(
+        "config",
+        [
+            "",
+            'start_operation_id = "next"',
+            '[contract]\ninputs = ["x"]\noutputs = ["x"]\n[vars.x]',
+            '[contract]\ninputs = true\noutputs = ["missing"]\n[vars.x]\ntype = "unknown"',
+        ],
+    )
+    def test_markdown_construct_section__rejects_h2_workflow_before_config_validation(self, config: str) -> None:
         [error] = construct_workflow(config, primary=False).unwrap_err()
 
-        assert isinstance(error, WorkflowVariablesOutsideH1)
+        assert isinstance(error, WorkflowOutsideH1)
         assert error.artifact_id == machine_make.ARTIFACT_ID
-        assert error.section_id == SectionId("review")
+        assert error.section_title == "Review"
 
-    def test_markdown_construct_meta__accepts_h2_workflow_without_vars(self) -> None:
-        meta = construct_workflow('start_operation_id = "next"', primary=False).unwrap().meta
+    def test_markdown_construct_section__rejects_untitled_h2_workflow_with_invalid_id(self) -> None:
+        result = Workflow().markdown_construct_section(
+            machine_make.ARTIFACT_ID,
+            workspace_make.section_source(title=None),
+            {"id": 42, "kind": "donna.lib.workflow"},
+        )
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, WorkflowOutsideH1)
+        assert error.section_title == "<untitled>"
+
+    def test_markdown_construct_section__rejects_each_h2_with_workflow_as_default_kind(self) -> None:
+        sections = [workspace_make.section_source(title=title) for title in ("First", "Second")]
+        result = construct_sections_from_markdown(
+            machine_make.ARTIFACT_ID, sections, default_section_kind=make.primitive_kind("donna.lib.workflow")
+        )
+
+        first, second = result.unwrap_err()
+        assert isinstance(first, WorkflowOutsideH1)
+        assert first.section_title == "First"
+        assert isinstance(second, WorkflowOutsideH1)
+        assert second.section_title == "Second"
+
+    @pytest.mark.parametrize("config", ["", "[contract]", "[contract]\ninputs = []\noutputs = []"])
+    def test_markdown_construct_meta__keeps_unlisted_variables_private(self, config: str) -> None:
+        meta = construct_workflow(f"{config}\n[vars.private]").unwrap().meta
 
         assert isinstance(meta, WorkflowMeta)
-        assert meta.start_operation_id == SectionId("next")
-        assert meta.vars == {}
+        assert meta.inputs == []
+        assert meta.outputs == []
+
+    @pytest.mark.parametrize(
+        ("setting", "inputs", "outputs"),
+        [('inputs = ["x"]', [VariableName("x")], []), ('outputs = ["x"]', [], [VariableName("x")])],
+    )
+    def test_markdown_construct_meta__omitted_list_is_empty(
+        self, setting: str, inputs: list[VariableName], outputs: list[VariableName]
+    ) -> None:
+        meta = construct_workflow(f"[vars.x]\n[contract]\n{setting}").unwrap().meta
+
+        assert isinstance(meta, WorkflowMeta)
+        assert meta.inputs == inputs
+        assert meta.outputs == outputs
+
+    @pytest.mark.parametrize("contract_first", [True, False])
+    def test_markdown_construct_meta__preserves_input_and_output_order(self, contract_first: bool) -> None:
+        contract = '[contract]\ninputs = ["source", "Shared"]\noutputs = ["shared", "Shared"]'
+        declarations = "[vars.Shared]\n[vars.shared]\n[vars.source]"
+        tables = [contract, declarations] if contract_first else [declarations, contract]
+        result = construct_workflow("\n".join(tables))
+
+        meta = result.unwrap().meta
+        assert isinstance(meta, WorkflowMeta)
+        assert meta.inputs == [VariableName("source"), VariableName("Shared")]
+        assert meta.outputs == [VariableName("shared"), VariableName("Shared")]
+        assert all(isinstance(name, VariableName) for name in meta.inputs + meta.outputs)
 
     def test_markdown_construct_meta__keeps_resolved_declarations(self) -> None:
         result = construct_workflow(
@@ -161,13 +261,21 @@ class TestWorkflow:
         assert isinstance(price.default, Decimal)
         assert price.default.as_tuple() == Decimal("12.3400").as_tuple()
 
-    def test_markdown_construct_section__reports_invalid_variable_name(self) -> None:
-        [error] = construct_workflow("[vars.42]").unwrap_err()
+    @pytest.mark.parametrize(
+        ("config", "field"),
+        [
+            ("[vars.42]", "vars.42.[key]"),
+            ('[contract]\ninputs = ["42"]', "contract.inputs.0"),
+            ('[contract]\noutputs = ["good", "42"]\n[vars.good]', "contract.outputs.1"),
+        ],
+    )
+    def test_markdown_construct_section__reports_invalid_variable_name(self, config: str, field: str) -> None:
+        [error] = construct_workflow(config).unwrap_err()
 
         assert isinstance(error, InvalidIdentifierFormat)
         assert error.id_type == "VariableName"
         assert error.value == "42"
-        assert error.scope == (machine_make.ARTIFACT_ID, "Review", "vars.42.[key]")
+        assert error.scope == (machine_make.ARTIFACT_ID, "Review", field)
 
     @pytest.mark.parametrize("name", ["unknown", "", "Integer"])
     def test_markdown_construct_section__reports_unknown_variable_type(self, name: str) -> None:
@@ -192,9 +300,17 @@ class TestWorkflow:
             ("vars.count.type = []", "vars.count.type"),
             ("vars.count.description = 42", "vars.count.description"),
             ("vars.count.extra = 1", "vars.count.extra"),
+            ("inputs = []", "inputs"),
+            ("outputs = []", "outputs"),
+            ("[[contract]]", "contract"),
+            ("[contract]\nextra = []", "contract.extra"),
+            ('[contract]\ninputs = "count"', "contract.inputs"),
+            ("[contract]\noutputs = {}", "contract.outputs"),
+            ("[contract]\ninputs = [42]", "contract.inputs.0"),
+            ("[contract]\noutputs = [false]", "contract.outputs.0"),
         ],
     )
-    def test_markdown_construct_section__reports_invalid_declaration_shape(self, config: str, field: str) -> None:
+    def test_markdown_construct_section__reports_invalid_config_shape(self, config: str, field: str) -> None:
         [error] = construct_workflow(config).unwrap_err()
 
         assert isinstance(error, MarkdownInvalidSectionConfig)

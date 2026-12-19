@@ -169,7 +169,7 @@ Do not rely on `fsm_mode = "start"` to choose the start operation. Donna starts 
 
 ## Workflow Section
 
-The H1 section is normally a `donna.lib.workflow` section. It describes the whole workflow and optionally chooses the first operation.
+Only the H1 section can use `donna.lib.workflow`. It describes the whole workflow and optionally chooses the first operation.
 
 ````markdown
 ```toml donna
@@ -177,12 +177,15 @@ id = "primary"
 kind = "donna.lib.workflow"
 start_operation_id = "start"
 
-[vars.repository]
-default = "example-org/example-repo"
+[vars.x]
+default = "hello"
 
-[vars.pr_number]
+[vars.y]
 type = "integer"
-description = "The pull request number to review."
+
+[contract]
+inputs = ["x"]
+outputs = ["y"]
 ```
 ````
 
@@ -192,21 +195,30 @@ Fields:
 - `kind`: optional, defaults to `donna.lib.workflow`.
 - `start_operation_id`: optional local id of the operation to run first.
 - `vars` holds optional workflow variable declarations.
+- `contract` lists the workflow's inputs and outputs.
 
 If `start_operation_id` is omitted, Donna uses the first H2 section. If the workflow has no H2 section and no explicit start operation, validation fails.
 
 Write the H1 body as a concise summary. It is what `donna -p llm list` shows for the workflow.
 
-### Variable Declarations
+### Variables and the Workflow Contract
 
-Put each `[vars.NAME]` table after the other H1 fields. Quote a name containing dots, as in `[vars."review.price"]`.
+Put `id`, `kind` and `start_operation_id` before the first table.
+The optional `[contract]` table can go before or after the `[vars.NAME]` tables.
+
+In the example, `[contract]` marks `x` as an input and `y` as an output.
+Each list defaults to empty and keeps the order you specify.
+Each name must match a declaration in `vars` and may occur once per list.
+The same variable can be both an input and an output.
+Quote a name containing dots in the table heading, as in `[vars."a.b"]`.
 
 Each declaration can specify a `type`, a text `description` and a `default`.
 The supported types are `string`, `integer`, `float`, `decimal`, `date` and `datetime`.
-In the example, `repository` uses the implicit `string` type and `pr_number` has no default.
+`x` uses the implicit `string` type and `y` has no default.
 Donna checks defaults when loading the workflow. Quote fractional decimal defaults, for example `default = "12.3400"`, to preserve precision.
 
-Declarations currently provide metadata only. They do not set values for `task_variable` or change script captures.
+Donna currently validates these lists and declarations and keeps them as workflow metadata.
+Execution does not yet use them to accept caller values, return results, set values for `task_variable` or change script captures.
 
 ## Operation Sections
 

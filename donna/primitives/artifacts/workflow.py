@@ -2,8 +2,10 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, ClassVar, cast
 
 import pydantic
+from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.core.errors import EnvironmentErrors, FieldValidationError
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
+from pydantic_core import InitErrorDetails
 
 from donna.core import errors as core_errors
 from donna.domain.artifact_ids import ArtifactId, artifact_section_id
@@ -33,10 +35,28 @@ class UnknownVariableType(core_errors.EnvironmentError):
     variable_type: VariableTypeName
 
 
-class WorkflowVariablesOutsideH1(ArtifactValidationError):
-    code: str = "donna.workflows.variables_outside_h1"
-    message: str = "Section `{error.section_id}` declares `vars` outside the workflow's H1 section."
-    ways_to_fix: list[str] = ["Move the `vars` table to the H1 config block."]
+class UndeclaredWorkflowVariable(core_errors.EnvironmentError):
+    code: str = "donna.workflows.undeclared_variable"
+    message: str = "The workflow does not declare the variable `{error.variable_name}`."
+    ways_to_fix: list[str] = ['Check the name or add `[vars."{error.variable_name}"]` to the H1 config block.']
+    variable_name: VariableName
+
+
+class DuplicateVariableReference(core_errors.EnvironmentError):
+    code: str = "donna.workflows.duplicate_variable_reference"
+    message: str = "Variable `{error.variable_name}` appears more than once in this list."
+    ways_to_fix: list[str] = ["Keep only one occurrence of the name in this list."]
+    variable_name: VariableName
+
+
+class WorkflowOutsideH1(ArtifactValidationError):
+    code: str = "donna.workflows.workflow_outside_h1"
+    message: str = "H2 section `{error.section_title}` uses `donna.lib.workflow`, which is only valid on H1."
+    ways_to_fix: list[str] = [
+        "Set `kind` to an operation for a workflow step or to `donna.lib.text` for notes.",
+        "If the H2 inherits its kind, check `defaults.tail_section_kind` in `donna.toml`.",
+    ]
+    section_title: str
 
 
 class WrongStartOperation(ArtifactValidationError):
@@ -136,9 +156,53 @@ class VariableConfig(VariableDeclaration[object]):
         return variable_type
 
 
+class WorkflowContractConfig(BaseEntity):
+    inputs: list[VariableName] = pydantic.Field(default_factory=list)
+    outputs: list[VariableName] = pydantic.Field(default_factory=list)
+
+
 class WorkflowConfig(ArtifactSectionConfig):
     start_operation_id: SectionId | None = None
     vars: dict[VariableName, VariableConfig] = pydantic.Field(default_factory=dict)
+    contract: WorkflowContractConfig = pydantic.Field(default_factory=WorkflowContractConfig)
+
+    @pydantic.field_validator("contract")
+    @classmethod
+    def validate_variable_references(
+        cls, contract: WorkflowContractConfig, info: pydantic.ValidationInfo[object]
+    ) -> WorkflowContractConfig:
+        # Pydantic validates vars first and omits it from info.data if a declaration failed.
+        declarations = info.data.get("vars")
+        errors = cls._variable_reference_errors("inputs", contract.inputs, declarations)
+        errors.extend(cls._variable_reference_errors("outputs", contract.outputs, declarations))
+
+        if errors:
+            raise pydantic.ValidationError.from_exception_data(cls.__name__, errors)
+        return contract
+
+    @staticmethod
+    def _variable_reference_errors(
+        field: str, names: list[VariableName], declarations: Mapping[VariableName, VariableConfig] | None
+    ) -> list[InitErrorDetails]:
+        errors: list[InitErrorDetails] = []
+        seen: set[VariableName] = set()
+        for index, name in enumerate(names):
+            repeated = name in seen
+            seen.add(name)
+            error: core_errors.EnvironmentError
+            if repeated:
+                error = DuplicateVariableReference(variable_name=name)
+            elif declarations is not None and name not in declarations:
+                error = UndeclaredWorkflowVariable(variable_name=name)
+            else:
+                continue
+            errors.append(
+                InitErrorDetails(
+                    type="value_error", loc=(field, index), input=name, ctx={"error": FieldValidationError(error)}
+                )
+            )
+
+        return errors
 
 
 class WorkflowMeta(ArtifactSectionMeta):
@@ -146,10 +210,24 @@ class WorkflowMeta(ArtifactSectionMeta):
 
     start_operation_id: SectionId | None = None
     vars: Mapping[VariableName, VariableDeclaration[object]] = pydantic.Field(default_factory=dict)
+    inputs: list[VariableName] = pydantic.Field(default_factory=list)
+    outputs: list[VariableName] = pydantic.Field(default_factory=list)
 
 
 class Workflow(MarkdownSectionMixin, Primitive):
     config_class: ClassVar[type[WorkflowConfig]] = WorkflowConfig
+
+    def markdown_construct_section(
+        self,
+        artifact_id: ArtifactId,
+        source: markdown.SectionSource,
+        config: dict[str, object],
+        primary: bool = False,
+    ) -> Result[ArtifactSection]:
+        if source.level != markdown.SectionLevel.h1:
+            return Err([WorkflowOutsideH1(artifact_id=artifact_id, section_title=source.title or "<untitled>")])
+
+        return super().markdown_construct_section(artifact_id, source, config, primary)
 
     def markdown_construct_meta(
         self,
@@ -160,10 +238,14 @@ class Workflow(MarkdownSectionMixin, Primitive):
         primary: bool = False,
     ) -> Result[ArtifactSectionMeta]:
         workflow_config = cast(WorkflowConfig, section_config)
-        if source.level != markdown.SectionLevel.h1 and "vars" in workflow_config.model_fields_set:
-            return Err([WorkflowVariablesOutsideH1(artifact_id=artifact_id, section_id=workflow_config.id)])
-
-        return Ok(WorkflowMeta(start_operation_id=workflow_config.start_operation_id, vars=workflow_config.vars))
+        return Ok(
+            WorkflowMeta(
+                start_operation_id=workflow_config.start_operation_id,
+                vars=workflow_config.vars,
+                inputs=workflow_config.contract.inputs,
+                outputs=workflow_config.contract.outputs,
+            )
+        )
 
     @unwrap_to_error
     def execute_section(
