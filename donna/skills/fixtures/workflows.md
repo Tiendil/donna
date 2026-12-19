@@ -124,7 +124,8 @@ Donna's Markdown parser uses only H1 and H2 headings as section boundaries.
 
 Donna removes `donna` config and script code fences from the rendered section description. Ordinary code fences remain visible to the agent.
 
-Each section may have at most one config block. A config block is a fenced code block marked with `donna`; `toml donna` is treated as `toml donna config`.
+Each section may have at most one config block. Donna uses TOML for section configuration.
+Mark the code fence with `toml donna` or `toml donna config`. Both forms mean the same thing.
 
 ````markdown
 ```toml donna
@@ -133,9 +134,7 @@ kind = "donna.lib.request_action"
 ```
 ````
 
-The parser supports TOML, JSON, YAML, and YML config formats, but write workflow config as TOML unless the project has a clear reason to do otherwise.
-
-Script blocks are fenced code blocks marked with both `donna` and `script`:
+For a script block, use the script language followed by `donna script`.
 
 ````markdown
 ```bash donna script
@@ -148,8 +147,7 @@ A `donna.lib.run_script` operation must have exactly one script block.
 
 ## Section Config
 
-Each config block must contain a mapping with string keys. Unknown fields are invalid.
-For example, write `{"id": "review"}` in JSON. A list of pairs such as `[["id", "review"]]` is invalid.
+Unknown fields are invalid.
 Parser line numbers start at the first line inside the config block.
 
 Common fields:

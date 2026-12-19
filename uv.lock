@@ -216,7 +216,6 @@ dependencies = [
     { name = "llm-tool-cli" },
     { name = "markdown-it-py" },
     { name = "mdformat" },
-    { name = "pyyaml" },
 ]
 
 [package.dev-dependencies]
@@ -241,7 +240,6 @@ dev = [
     { name = "pytest" },
     { name = "pytest-mock" },
     { name = "tach" },
-    { name = "types-pyyaml" },
 ]
 
 [package.metadata]
@@ -250,7 +248,6 @@ requires-dist = [
     { name = "llm-tool-cli", specifier = "==0.3.11" },
     { name = "markdown-it-py", specifier = ">=4.2,<4.3" },
     { name = "mdformat", specifier = ">=1.0.0,<1.1.0" },
-    { name = "pyyaml", specifier = ">=6.0,<6.1" },
 ]
 
 [package.metadata.requires-dev]
@@ -275,7 +272,6 @@ dev = [
     { name = "pytest", specifier = "==9.1.*" },
     { name = "pytest-mock", specifier = "==3.17.*" },
     { name = "tach", specifier = "==0.35.*" },
-    { name = "types-pyyaml", specifier = "==6.0.*" },
 ]
 
 [[package]]
@@ -1390,15 +1386,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/e4/51/9aed62104cea109b820bbd6c14245af756112017d309da813ef107d42e7e/typer-0.25.1.tar.gz", hash = "sha256:9616eb8853a09ffeabab1698952f33c6f29ffdbceb4eaeecf571880e8d7664cc", size = 122276, upload-time = "2026-04-30T19:32:16.964Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/3f/f9/2b3ff4e56e5fa7debfaf9eb135d0da96f3e9a1d5b27222223c7296336e5f/typer-0.25.1-py3-none-any.whl", hash = "sha256:75caa44ed46a03fb2dab8808753ffacdbfea88495e74c85a28c5eefcf5f39c89", size = 58409, upload-time = "2026-04-30T19:32:18.271Z" },
-]
-
-[[package]]
-name = "types-pyyaml"
-version = "6.0.12.20260906"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/90/6e/abec85b9013db5b934b0280a6dd104904d84f7bcbaab2e2f3def87ac7463/types_pyyaml-6.0.12.20260906.tar.gz", hash = "sha256:f59c1cc05010b833d2d72287bbaa72610106b28d42d89a907313117faba85212", size = 18649, upload-time = "2026-09-06T06:35:35.362Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/15/c0/fc0644b7ddcfb969e95845837143cb5173ddd6e06ee4ba5fc493cd9329b7/types_pyyaml-6.0.12.20260906-py3-none-any.whl", hash = "sha256:bca893ff0d51df5c9053137d5d0e6ccd36e939a196356f1d5c16372422f5137b", size = 21282, upload-time = "2026-09-06T06:35:34.372Z" },
 ]
 
 [[package]]

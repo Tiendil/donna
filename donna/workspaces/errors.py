@@ -109,10 +109,11 @@ class DirectiveUnexpectedError(TemplateDirectiveError):
 
 class MarkdownUnsupportedCodeFormat(MarkdownError):
     code: str = "donna.workspaces.markdown_unsupported_code_format"
-    message: str = "Unsupported code block format `{error.format}`"
+    message: str = "Unsupported config format `{error.format}` in section `{error.section_title}`."
     ways_to_fix: list[str] = [
-        "Use one of the supported formats: json, yaml, yml, toml.",
+        "Convert the block to TOML and mark it `toml donna` or `toml donna config`.",
     ]
+    section_title: str
     format: str
 
 
@@ -151,7 +152,7 @@ class MarkdownMultipleConfigBlocksInSection(MarkdownError):
     code: str = "donna.workspaces.markdown_multiple_config_blocks_in_section"
     message: str = "Section `{error.section_title}` has multiple `donna config` blocks."
     ways_to_fix: list[str] = [
-        "Keep only one config block (`donna` or `donna config`) per section.",
+        "Keep only one config block (`toml donna` or `toml donna config`) per section.",
     ]
     section_title: str
 

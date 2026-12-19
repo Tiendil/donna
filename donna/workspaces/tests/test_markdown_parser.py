@@ -147,15 +147,18 @@ class TestConstructArtifactFromBytes:
 
 @pytest.mark.usefixtures("project_settings", "default_workspace_config")
 class TestConstructArtifactFromMarkdownSource:
-    def test_constructs_artifact_with_default_primary_and_tail_config(self) -> None:
-        result = markdown_parser.construct_artifact_from_markdown_source(
+    def _construct(self, source: str) -> Result[Artifact]:
+        return markdown_parser.construct_artifact_from_markdown_source(
             make.ARTIFACT_ID,
-            "# Workflow\n\n## Step\n",
+            source,
             RENDER_CONTEXT_VIEW,
             default_section_kind=LIB_TEXT_KIND,
             default_primary_section_kind=LIB_TEXT_KIND,
             default_primary_section_id=SectionId("primary"),
         )
+
+    def test_constructs_artifact_with_default_primary_and_tail_config(self) -> None:
+        result = self._construct("# Workflow\n\n## Step\n")
 
         assert result.is_ok()
         artifact = result.unwrap()
@@ -165,33 +168,27 @@ class TestConstructArtifactFromMarkdownSource:
 
     @pytest.mark.parametrize(("headings", "title"), [("# Workflow", "Workflow"), ("# Workflow\n\n## Step", "Step")])
     @pytest.mark.parametrize(
-        ("language", "config"),
+        ("language", "marker", "config"),
         [
-            ("json", '{"id":'),
-            ("yaml", "id: ["),
-            ("yml", "id: ["),
-            ("yaml", "id: 2026-02-31"),
-            ("yaml", "id: !!bool oops"),
-            ("yaml", 'id: !!int ""'),
-            ("yaml", 'id: !!float ""'),
-            ("yaml", "id: !!timestamp nope"),
-            ("toml", "id = ["),
-            ("json", "[1]"),
-            ("json", '[["id", "step"]]'),
-            ("json", "null"),
-            ("yaml", "step"),
-            ("yaml", "1: step"),
+            ("json", "donna", '{"id": "step"}'),
+            ("yaml", "donna config", "id: step"),
+            ("yml", "donna", "id: step"),
+            ("json", "donna config script", '{"id": "step"}'),
         ],
     )
-    def test_reports_invalid_section_config(self, headings: str, title: str, language: str, config: str) -> None:
-        result = markdown_parser.construct_artifact_from_markdown_source(
-            make.ARTIFACT_ID,
-            f"{headings}\n\n```{language} donna\n{config}\n```\n",
-            RENDER_CONTEXT_VIEW,
-            default_section_kind=LIB_TEXT_KIND,
-            default_primary_section_kind=LIB_TEXT_KIND,
-            default_primary_section_id=SectionId("primary"),
-        )
+    def test_rejects_non_toml_config(self, headings: str, title: str, language: str, marker: str, config: str) -> None:
+        result = self._construct(f"{headings}\n\n```{language} {marker}\n{config}\n```\n")
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, workspace_errors.MarkdownUnsupportedCodeFormat)
+        assert error.artifact_id == make.ARTIFACT_ID
+        assert error.section_title == title
+        assert error.format == language
+        assert any("toml donna" in fix for fix in error.ways_to_fix)
+
+    @pytest.mark.parametrize(("headings", "title"), [("# Workflow", "Workflow"), ("# Workflow\n\n## Step", "Step")])
+    def test_reports_invalid_section_config(self, headings: str, title: str) -> None:
+        result = self._construct(f"{headings}\n\n```toml donna\nid = [\n```\n")
 
         [error] = result.unwrap_err()
         assert isinstance(error, workspace_errors.MarkdownInvalidSectionConfig)

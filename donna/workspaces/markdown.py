@@ -1,5 +1,6 @@
 import enum
 
+import tomli
 from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from markdown_it import MarkdownIt
@@ -23,46 +24,36 @@ class CodeSource(BaseEntity):
 
     def structured_data(
         self, *, artifact_id: ArtifactId | None = None, section_title: str = "<untitled>"
-    ) -> Result[object]:
-        if "script" in self.properties:
+    ) -> Result[dict[str, object]]:
+        is_script = "script" in self.properties
+        is_config = "config" in self.properties or not is_script
+
+        if is_config and self.format != "toml":
+            return Err(
+                [
+                    world_errors.MarkdownUnsupportedCodeFormat(
+                        artifact_id=artifact_id, section_title=section_title, format=self.format
+                    )
+                ]
+            )
+
+        if is_script:
             return Ok({})
 
-        # JSON and TOML can raise plain ValueError for oversized integers.
-        match self.format:
-            case "json":
-                import json
-
-                try:
-                    return Ok(json.loads(self.content))
-                except ValueError as exc:
-                    reason = f"Invalid JSON in the config block. {exc}"
-            case "yaml" | "yml":
-                import yaml
-
-                try:
-                    return Ok(yaml.safe_load(self.content))
-                except (yaml.YAMLError, ValueError) as exc:
-                    reason = f"Invalid YAML in the config block. {exc}"
-                except (KeyError, IndexError, AttributeError):
-                    # PyYAML raises these for malformed !!bool, !!int, !!float and !!timestamp values.
-                    reason = "A value in the YAML config block does not match its tag."
-            case "toml":
-                import tomli
-
-                try:
-                    return Ok(tomli.loads(self.content))
-                except ValueError as exc:
-                    reason = f"Invalid TOML in the config block. {exc}"
-            case _:
-                return Err([world_errors.MarkdownUnsupportedCodeFormat(format=self.format)])
-
-        return Err(
-            [
-                world_errors.MarkdownInvalidSectionConfig(
-                    artifact_id=artifact_id, section_title=section_title, field="config", reason=reason
-                )
-            ]
-        )
+        try:
+            return Ok(tomli.loads(self.content))
+        except ValueError as exc:
+            # Oversized integers can raise a plain ValueError.
+            return Err(
+                [
+                    world_errors.MarkdownInvalidSectionConfig(
+                        artifact_id=artifact_id,
+                        section_title=section_title,
+                        field="config",
+                        reason=f"Invalid TOML in the config block. {exc}",
+                    )
+                ]
+            )
 
 
 class SectionSource(BaseEntity):
@@ -95,7 +86,6 @@ class SectionSource(BaseEntity):
     def as_analysis_markdown(self, with_title: bool) -> str:
         return self._as_markdown(self.analysis_tokens, with_title)
 
-    @unwrap_to_error
     def config(self, *, artifact_id: ArtifactId | None = None) -> Result[dict[str, object]]:
         """Decode the section config. Pass the artifact ID to identify the file in error results."""
         section_title = self.title or "<untitled>"
@@ -106,19 +96,7 @@ class SectionSource(BaseEntity):
         if not config_blocks:
             return Ok({})
 
-        data = config_blocks[0].structured_data(artifact_id=artifact_id, section_title=section_title).unwrap()
-        if not isinstance(data, dict) or not all(isinstance(key, str) for key in data):
-            return Err(
-                [
-                    world_errors.MarkdownInvalidSectionConfig(
-                        artifact_id=artifact_id,
-                        section_title=section_title,
-                        field="config",
-                        reason="Expected a mapping with string keys.",
-                    )
-                ]
-            )
-        return Ok(data)
+        return config_blocks[0].structured_data(artifact_id=artifact_id, section_title=section_title)
 
     def script(self) -> Result[str | None]:
         script_blocks = [config.content for config in self.configs if "script" in config.properties]

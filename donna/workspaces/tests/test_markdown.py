@@ -18,10 +18,7 @@ class TestSectionLevel:
 
 
 class TestCodeSource:
-    def test_structured_data__parses_supported_formats(self) -> None:
-        assert make.code_source("json", '{"value": 1}').structured_data().unwrap() == {"value": 1}
-        assert make.code_source("yaml", "value: 1").structured_data().unwrap() == {"value": 1}
-        assert make.code_source("yml", "value: 1").structured_data().unwrap() == {"value": 1}
+    def test_structured_data__parses_toml(self) -> None:
         assert make.code_source("toml", "value = 1").structured_data().unwrap() == {"value": 1}
 
     def test_structured_data__parses_toml_1_1_multiline_inline_table(self) -> None:
@@ -151,16 +148,30 @@ class TestParseFence:
         assert section.script().unwrap() == script
         assert section.as_original_markdown(with_title=False) == ""
 
-    def test_parse_fence__keeps_non_donna_fences_in_original_tokens(self) -> None:
-        result = markdown.parse("# Workflow\n\n```python\nprint(1)\n```\n", artifact_id=make.ARTIFACT_ID)
+    def test_parse_fence__keeps_toml_script_out_of_config_with_both_markers(self) -> None:
+        script = 'id = "step"\n'
+        source = f"# Workflow\n\n```toml donna config script\n{script}```\n"
+
+        [section] = markdown.parse(source).unwrap()
+
+        assert section.script().unwrap() == script
+        assert section.config().unwrap() == {}
+
+    @pytest.mark.parametrize(
+        "example", ["python\nprint(1)", 'json\n{"id": "step"}', "yaml\nid: step", "yml\nid: step"]
+    )
+    def test_parse_fence__keeps_non_donna_fences_in_original_tokens(self, example: str) -> None:
+        fence = f"```{example}\n```\n"
+        result = markdown.parse(f"# Workflow\n\n{fence}", artifact_id=make.ARTIFACT_ID)
 
         assert result.is_ok()
         section = result.unwrap()[0]
         assert section.configs == []
-        assert "print(1)" in section.as_original_markdown(with_title=False)
+        assert fence in section.as_original_markdown(with_title=False)
 
-    def test_parse_fence__treats_plain_donna_marker_as_config(self) -> None:
-        result = markdown.parse("# Workflow\n\n```toml donna\nid = 'primary'\n```\n", artifact_id=make.ARTIFACT_ID)
+    @pytest.mark.parametrize("marker", ["donna", "donna config"])
+    def test_parse_fence__recognizes_toml_config(self, marker: str) -> None:
+        result = markdown.parse(f"# Workflow\n\n```toml {marker}\nid = 'primary'\n```\n", artifact_id=make.ARTIFACT_ID)
 
         assert result.is_ok()
         assert result.unwrap()[0].config().unwrap() == {"id": "primary"}
