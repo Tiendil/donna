@@ -114,7 +114,11 @@ Workflow execution means Donna drives operations until the workflow finishes, re
 donna -p llm run @/path/to/workflows/<workflow>.donna.md
 ```
 
-`run` starts the workflow in the current session. Donna then executes workflow operations until it needs agent work, finishes, or reports an error. Some operations may take time because they run scripts, validators, formatters, tests, or other tools. Wait for the command to finish and read all emitted cells before deciding what to do next.
+`run` validates the workflow before starting it in the current session.
+If startup validation fails, Donna leaves existing work unchanged. After correcting the workflow, retry the same `run` command.
+`continue` advances work that was already queued.
+
+Once the workflow starts, Donna executes operations until it needs agent work, finishes, or reports an error. Some operations may take time because they run scripts, validators, formatters, tests, or other tools. Wait for the command to finish and read all emitted cells before deciding what to do next.
 
 When Donna emits an action request, perform the requested work exactly. Action requests include an id and allowed next operation choices. After finishing the requested work, report the action request completion with the id and next operation that matches the result:
 

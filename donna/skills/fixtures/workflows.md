@@ -431,7 +431,7 @@ Ordinary output, including `output` and `finish` messages, is buffered until the
 
 Execution loop:
 
-1. Donna loads the artifact and starts at the primary workflow section.
+1. Donna loads the artifact and performs the same checks as `validate` before starting at the primary workflow section.
 2. The workflow section queues the start operation.
 3. Donna executes queued work units for the current task.
 4. Deterministic operations can queue the next operation immediately.

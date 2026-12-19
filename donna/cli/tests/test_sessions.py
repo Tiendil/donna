@@ -149,6 +149,35 @@ kind = "donna.lib.finish"
         assert error["code"] == "donna.workflows.run_script_execution_failed"
         assert error["section_id"] == "capture"
 
+    @pytest.mark.parametrize("command", ["validate", "run"])
+    def test_rejects_undeclared_input_in_later_operation_before_starting(
+        self, tmp_path: pathlib.Path, script_workflow: pathlib.Path, command: str
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        parent = helpers.invoke([*options, "run", str(script_workflow)])
+        assert parent.exit_code == 0, parent.exception
+        assert any("action_request_id" in record for record in helpers.json_lines(parent.stdout))
+        state_path = tmp_path / ".session/donna/state.json"
+        previous_state = state_path.read_bytes()
+
+        invalid = script_workflow.with_name("invalid.donna.md")
+        source = script_workflow.read_text(encoding="utf-8")
+        source = source.replace("#!/bin/sh", "#!/bin/sh\n: > script_started")
+        source = source.replace(
+            'kind = "donna.lib.finish"', 'kind = "donna.lib.finish"\n[contract]\ninputs = ["missing"]'
+        )
+        invalid.write_text(source, encoding="utf-8")
+
+        result = helpers.invoke([*options, command, str(invalid)])
+
+        assert result.exit_code == 3, result.exception
+        [error] = [record for record in helpers.json_lines(result.stdout) if record.get("type") == "error"]
+        assert error["code"] == "donna.workflows.undeclared_operation_input"
+        assert error["section_id"] == "finish"
+        assert error["variable_name"] == "missing"
+        assert not (tmp_path / "script_started").exists()
+        assert state_path.read_bytes() == previous_state
+
 
 class TestCompleteActionRequest:
     @pytest.fixture

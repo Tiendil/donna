@@ -108,6 +108,7 @@ def details() -> Result[None]:
 def start_workflow(artifact_id: ArtifactId) -> Result[None]:  # noqa: CCR001
     static_state = load_state().unwrap()
     workflow = caches.get().artifacts.load(artifact_id, RENDER_CONTEXT_VIEW).unwrap()
+    workflow.validate_artifact().unwrap()
     primary_section = workflow.primary_section().unwrap()
     mutator = static_state.mutator()
     mutator.start_workflow(artifact_section_id(workflow.id, primary_section.id)).unwrap()
