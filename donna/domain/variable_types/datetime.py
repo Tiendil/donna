@@ -1,6 +1,6 @@
 import math
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import ROUND_FLOOR, Context, Decimal, InvalidOperation, localcontext
 
 from llm_tool_cli.core.result import Err, Ok, Result
@@ -50,6 +50,12 @@ def _parse_datetime(value: object) -> datetime | None:
 
 
 class DateTimeType(VariableType[datetime]):
+    """Store the calendar date, time to microseconds and optional UTC offset.
+
+    Session reloads use a fixed offset for aware datetimes. ISO text omits
+    Python's zone name and fold flag.
+    """
+
     __slots__ = ()
     name = VariableTypeName("datetime")
     _expected = "a date and time such as 2026-12-17T09:30:00+01:00 or a Unix timestamp in seconds"
@@ -68,3 +74,19 @@ class DateTimeType(VariableType[datetime]):
 
     def format_text(self, value: datetime) -> str:
         return value.isoformat()
+
+    def deserialize(self, text: str) -> Result[datetime]:
+        # Native datetimes may have offsets with seconds, outside the external input grammar.
+        try:
+            value = datetime.fromisoformat(text)
+
+            # fromisoformat treats offsets smaller than a second as UTC.
+            fraction = re.search(r"([+-])00:00:00\.([0-9]{6})$", text)
+            if fraction:
+                microseconds = int(fraction[1] + fraction[2])
+                value = value.replace(tzinfo=timezone(timedelta(microseconds=microseconds)))
+        except ValueError:
+            value = None
+        if value is None or value.isoformat() != text:
+            return Err([InvalidVariableText(variable_type=self.name, expected="a stored ISO datetime")])
+        return Ok(value)

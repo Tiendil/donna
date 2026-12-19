@@ -98,6 +98,16 @@ class TestSectionId:
         assert entity.section_id == SectionId("section-1")
         assert entity.model_dump_json() == '{"section_id":"section-1"}'
 
+    def test_pydantic_validation__restores_identifier_type_from_json(self) -> None:
+        restored = _SectionEntity.model_validate_json('{"section_id":"section-1"}')
+
+        assert isinstance(restored.section_id, SectionId)
+        assert restored.section_id == "section-1"
+
+    def test_pydantic_validation__rejects_invalid_identifier_from_json(self) -> None:
+        with pytest.raises(pydantic.ValidationError):
+            _SectionEntity.model_validate_json('{"section_id":" section-1 "}')
+
     def test_pydantic_validation__preserves_section_id_diagnostic(self) -> None:
         with pytest.raises(pydantic.ValidationError) as caught:
             _SectionEntity.model_validate({"section_id": "---"})

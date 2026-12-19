@@ -15,6 +15,7 @@ from llm_tool_cli.paths import ProjectRootPath
 
 from donna.core import errors as core_errors
 from donna.domain.artifact_ids import ArtifactId
+from donna.domain.entities import VariableValue
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import StringType
 from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig, ArtifactSectionMeta
@@ -30,6 +31,7 @@ from donna.machine.operations import (
     prepare_transition,
     validate_transition,
 )
+from donna.machine.tasks import VariableValues
 from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
 from donna.workspaces import markdown
 
@@ -260,8 +262,8 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
             task,
             unit,
             (field, route),
-            extra_sources={VariableName(stream.value): value for stream, value in streams.items()},
-            workflow_updates={name: streams[stream] for stream, name in meta.outputs_to.items()},
+            extra_sources=streams,
+            workflow_updates={name: streams[VariableName(stream.value)] for stream, name in meta.outputs_to.items()},
         )
 
     @unwrap_to_error
@@ -340,14 +342,14 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
 
 def _decode_streams(
     operation: ArtifactSection, route: AutomaticTransition, stdout: bytes, stderr: bytes
-) -> Result[dict[ScriptStream, str]]:
+) -> Result[VariableValues]:
     meta = cast(RunScriptMeta, operation.meta)
-    values: dict[ScriptStream, str] = {}
+    values: VariableValues = {}
     for stream, data in ((ScriptStream.stdout, stdout), (ScriptStream.stderr, stderr)):
         if stream not in meta.outputs_to and stream.value not in route.inputs_from.values():
             continue
         try:
-            values[stream] = data.decode("utf-8")
+            values[VariableName(stream.value)] = VariableValue.from_builtin(StringType, data.decode("utf-8"))
         except UnicodeDecodeError as exc:
             error = RunScriptOutputDecodeFailed(
                 artifact_id=operation.artifact_id, section_id=operation.id, stream=stream

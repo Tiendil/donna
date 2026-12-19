@@ -8,14 +8,15 @@ from llm_tool_cli.paths import ProjectConfigPath, ProjectRootPath
 from pytest_mock import MockerFixture
 
 from donna.domain.ids import VariableName
+from donna.domain.variable_types import StringType
 from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
-from donna.machine.changes import Change, ChangeAddWorkUnit, ChangeSetTaskContext
+from donna.machine.changes import Change, ChangeAddWorkUnit, ChangeSetTaskVariable
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.errors import UnassignedTransitionSource
 from donna.machine.operations import AutomaticTransition, FsmMode, OperationMeta, WorkflowMeta
 from donna.machine.tasks import Task
 from donna.machine.tests import make as machine_make
-from donna.machine.tests.helpers import MachineServices, services_scope
+from donna.machine.tests.helpers import MachineServices, native_values, services_scope
 from donna.primitives.sections import run_script
 from donna.primitives.sections.run_script import (
     RunScript,
@@ -124,7 +125,7 @@ def execute_transfer(
         ),
     )
     artifact = machine_make.artifact([workflow, script, finish, finish_section("stop")])
-    unit = machine_make.work_unit(operation_id=make.operation_id("start"), context={"input": ""})
+    unit = machine_make.work_unit(operation_id=make.operation_id("start"), variables=machine_make.variables(input=""))
     services = MachineServices(state=machine_make.mutable_state(tasks=[task]).freeze())
     with (
         project_config.scope(ProjectConfig(config_path=ProjectConfigPath(tmp_path / "donna.toml"))),
@@ -395,26 +396,29 @@ class TestRunScript:
             assert cell.current_task_id == machine_make.TASK_ID
             assert cell.current_work_unit_id == machine_make.WORK_UNIT_ID
             assert cell.current_operation_id == make.operation_id("start")
-        assert isinstance(changes[0], ChangeSetTaskContext)
-        assert changes[0].key == "stdout_key"
-        assert changes[0].value == "  stdout\n"
-        assert isinstance(changes[1], ChangeSetTaskContext)
-        assert changes[1].key == "stderr_key"
-        assert changes[1].value == "\tstderr "
+        assert isinstance(changes[0], ChangeSetTaskVariable)
+        assert changes[0].name == VariableName("stdout_key")
+        assert changes[0].value.type.name == StringType.name
+        assert changes[0].value.value == "  stdout\n"
+        assert isinstance(changes[1], ChangeSetTaskVariable)
+        assert changes[1].name == VariableName("stderr_key")
+        assert changes[1].value.type.name == StringType.name
+        assert changes[1].value.value == "\tstderr "
         assert isinstance(changes[2], ChangeAddWorkUnit)
         assert changes[2].operation_id == machine_make.ARTIFACT_ID + ":other"
 
     def test_execute_section__reads_published_values_before_overwriting_workflow_input(self, tmp_path: Path) -> None:
-        task = machine_make.task().replace(context={"result": "previous"})
+        task = machine_make.task().replace(variables=machine_make.variables(result="previous"))
         state = machine_make.mutable_state(tasks=[task])
 
         changes = execute_transfer(tmp_path, task, exit_code=0).unwrap()
         state.apply_changes(changes)
 
-        assert state.tasks[0].context == {"result": "diagnostics"}
+        assert native_values(state.tasks[0].variables) == {"result": "diagnostics"}
         [visit] = state.work_units
         assert visit.operation_id == make.operation_id("done")
-        assert visit.context == {"message": "report", "stdout": ""}
+        assert native_values(visit.variables) == {"message": "report", "stdout": ""}
+        assert visit.variables[VariableName("message")].type.name == StringType.name
 
     @pytest.mark.parametrize(
         ("output", "message", "result"),
@@ -423,13 +427,13 @@ class TestRunScript:
     def test_execute_section__preserves_empty_streams_whitespace_and_line_endings(
         self, tmp_path: Path, output: str, message: str, result: str
     ) -> None:
-        task = machine_make.task().replace(context={"result": "previous"})
+        task = machine_make.task().replace(variables=machine_make.variables(result="previous"))
         state = machine_make.mutable_state(tasks=[task])
 
         state.apply_changes(execute_transfer(tmp_path, task, exit_code=0, output=output).unwrap())
 
-        assert state.work_units[0].context["message"] == message
-        assert state.tasks[0].context["result"] == result
+        assert state.work_units[0].variables[VariableName("message")].value == message
+        assert state.tasks[0].variables[VariableName("result")].value == result
 
     def test_execute_section__ignores_invalid_utf8_on_an_unselected_route(self, tmp_path: Path) -> None:
         task = machine_make.task()
@@ -438,7 +442,7 @@ class TestRunScript:
         changes = execute_transfer(tmp_path, task, exit_code=2, output=r"printf '\377' >&2").unwrap()
         state.apply_changes(changes)
 
-        assert state.tasks[0].context == {"result": ""}
+        assert native_values(state.tasks[0].variables) == {"result": ""}
         assert state.work_units[0].operation_id == make.operation_id("stop")
 
     @pytest.mark.parametrize(
@@ -448,7 +452,7 @@ class TestRunScript:
     def test_execute_section__rejects_invalid_utf8_in_published_or_forwarded_streams(
         self, tmp_path: Path, output: str, stream: ScriptStream
     ) -> None:
-        task = machine_make.task().replace(context={"result": "previous"})
+        task = machine_make.task().replace(variables=machine_make.variables(result="previous"))
 
         [error] = execute_transfer(tmp_path, task, exit_code=0, output=output).unwrap_err()
 
@@ -457,16 +461,16 @@ class TestRunScript:
         assert error.section_id == make.section_id("start")
         assert error.stream == stream
         assert isinstance(error.cause, UnicodeDecodeError)
-        assert task.context == {"result": "previous"}
+        assert native_values(task.variables) == {"result": "previous"}
 
     def test_execute_section__unassigned_source_preserves_output_targets(self, tmp_path: Path) -> None:
-        task = machine_make.task().replace(context={"result": "previous"})
+        task = machine_make.task().replace(variables=machine_make.variables(result="previous"))
 
         [error] = execute_transfer(tmp_path, task, exit_code=1).unwrap_err()
 
         assert isinstance(error, UnassignedTransitionSource)
         assert error.field == "goto_on_failure"
-        assert task.context == {"result": "previous"}
+        assert native_values(task.variables) == {"result": "previous"}
 
 
 __all__ = ["runtime_settings"]

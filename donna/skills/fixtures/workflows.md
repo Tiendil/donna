@@ -402,7 +402,8 @@ Execution behavior:
 If decoding fails or a source has no value after the script runs, Donna saves none of the assignments and leaves the script queued.
 Running `donna -p llm continue` repeats the script and can repeat its external effects.
 The receiving operation can read its own input or the saved workflow variable with `donna.lib.task_variable`.
-Pending action requests preserve the rendered text. When retrying a queued operation in a later command, Donna currently reloads saved `decimal`, `date` and `datetime` values as strings.
+Pending action requests preserve the rendered text.
+When you retry a queued operation in a later command, Donna restores each workflow and local variable with its original type and value.
 
 ### `output`
 

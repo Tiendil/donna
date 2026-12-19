@@ -7,6 +7,8 @@ from llm_tool_cli.core.result import Ok, Result, unwrap_to_error
 from llm_tool_cli.output import output
 
 from donna.domain.artifact_ids import ArtifactSectionId, split_artifact_section_id
+from donna.domain.entities import VariableValue
+from donna.domain.ids import VariableName
 from donna.domain.internal_ids import TaskId, WorkUnitId
 from donna.machine.caches import caches
 from donna.machine.context import execution_context
@@ -14,26 +16,24 @@ from donna.machine.context import execution_context
 if TYPE_CHECKING:
     from donna.machine.changes import Change
 
+type VariableValues = dict[VariableName, VariableValue[object]]
+
 
 class Task(BaseEntity):
     id: TaskId
     workflow_id: ArtifactSectionId
-    context: dict[str, object]
+    variables: VariableValues
 
     @classmethod
     def build(cls, id: TaskId, workflow_id: ArtifactSectionId) -> "Task":
-        return Task(
-            id=id,
-            workflow_id=workflow_id,
-            context={},
-        )
+        return cls(id=id, workflow_id=workflow_id, variables={})
 
 
 class WorkUnit(BaseEntity):
     id: WorkUnitId
     task_id: TaskId
     operation_id: ArtifactSectionId
-    context: dict[str, object]
+    variables: VariableValues
 
     @classmethod
     def build(
@@ -41,20 +41,14 @@ class WorkUnit(BaseEntity):
         id: WorkUnitId,
         task_id: TaskId,
         operation_id: ArtifactSectionId,
-        context: Mapping[str, object] | None = None,
+        variables: Mapping[VariableName, VariableValue[object]] | None = None,
     ) -> "WorkUnit":
-
-        if context is None:
-            context = {}
-
-        unit = cls(
+        return cls(
             task_id=task_id,
             id=id,
             operation_id=operation_id,
-            context=copy.deepcopy(dict(context)),
+            variables=copy.deepcopy(dict(variables)) if variables is not None else {},
         )
-
-        return unit
 
     @unwrap_to_error
     def run(self, task: Task) -> Result[list["Change"]]:

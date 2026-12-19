@@ -1,4 +1,6 @@
+import copy
 import json
+from datetime import date, datetime
 from decimal import Decimal
 
 import pydantic
@@ -6,9 +8,17 @@ import pytest
 from llm_tool_cli.core.errors import EnvironmentErrors, FieldValidationError
 from llm_tool_cli.core.result import Err, Ok, Result
 
-from donna.domain.entities import VariableDeclaration, VariableType, VariableTypeName
+from donna.domain.entities import VariableDeclaration, VariableType, VariableTypeName, VariableValue
 from donna.domain.errors import InvalidVariableDefault, InvalidVariableText
-from donna.domain.variable_types import BUILTIN_TYPES, IntegerType, StringType
+from donna.domain.variable_types import (
+    BUILTIN_TYPES,
+    DateTimeType,
+    DateType,
+    DecimalType,
+    FloatType,
+    IntegerType,
+    StringType,
+)
 
 
 class TestVariableTypeName:
@@ -22,6 +32,87 @@ class TestVariableTypeName:
         restored = InvalidVariableText.model_validate_json(payload)
         assert isinstance(restored.variable_type, VariableTypeName)
         assert restored.variable_type == VariableTypeName("priority")
+
+
+class TestVariableType:
+    def test_eq__distinguishes_types_with_different_names(self) -> None:
+        assert DecimalType() != IntegerType()
+
+    def test_eq__distinguishes_type_from_its_name(self) -> None:
+        assert DecimalType() != DecimalType.name
+
+    def test_deepcopy__keeps_the_shared_type(self) -> None:
+        rule = BUILTIN_TYPES[StringType.name]
+
+        assert copy.deepcopy(rule) is rule
+
+    @pytest.mark.parametrize(
+        ("rule", "value"),
+        [
+            (StringType(), ""),
+            (StringType(), "  42\r\n"),
+            pytest.param(IntegerType(), 10**5000, id="large-integer"),
+            (FloatType(), 1.2345678901234567e-20),
+            (DecimalType(), Decimal("12.3400")),
+            (DateType(), date(2024, 2, 29)),
+            (DateTimeType(), datetime(2024, 2, 29, 23, 59, 59, 999999)),
+        ],
+    )
+    def test_deserialize__round_trips_serialized_values[T](self, rule: VariableType[T], value: T) -> None:
+        payload = rule.serialize(value)
+        restored = rule.deserialize(payload).unwrap()
+
+        assert isinstance(payload, str)
+        assert isinstance(restored, type(value))
+        assert restored == value
+
+    def test_deserialize__reports_invalid_integer(self) -> None:
+        [error] = IntegerType().deserialize("hello").unwrap_err()
+
+        assert isinstance(error, InvalidVariableText)
+        assert error.variable_type == IntegerType.name
+
+
+class TestVariableValue:
+    def test_from_builtin__binds_the_registered_type_to_the_native_value(self) -> None:
+        variable = VariableValue.from_builtin(IntegerType, 0)
+
+        assert variable.type is BUILTIN_TYPES[IntegerType.name]
+        assert variable.value == 0
+
+    def test_model_validate_json__preserves_string_whitespace(self) -> None:
+        value = "  text\r\n"
+        payload = json.dumps({"type": "string", "value": value})
+
+        restored = VariableValue[str].model_validate_json(payload)
+
+        assert restored.value == value
+
+    def test_model_dump_json__keeps_decimal_scale_and_type(self) -> None:
+        amount = Decimal("12.3400")
+        variable = VariableValue[Decimal](type=DecimalType(), value=amount)
+
+        payload = variable.model_dump_json()
+        restored = VariableValue[object].model_validate_json(payload)
+
+        assert json.loads(payload) == {"type": "decimal", "value": "12.3400"}
+        assert restored == variable
+        assert hash(restored) == hash(variable)
+        assert restored.type.name == DecimalType.name
+        assert isinstance(restored.value, Decimal)
+        assert restored.value.as_tuple() == amount.as_tuple()
+
+    @pytest.mark.parametrize(
+        "invalid",
+        [
+            {"type": "unknown", "value": "hello"},
+            {"type": "integer", "value": "hello"},
+            {"type": "integer", "value": 42},
+        ],
+    )
+    def test_model_validate_json__rejects_invalid_serialized_variables(self, invalid: dict[str, object]) -> None:
+        with pytest.raises(pydantic.ValidationError):
+            VariableValue[object].model_validate_json(json.dumps(invalid))
 
 
 class _TagsType(VariableType[tuple[str, ...]]):

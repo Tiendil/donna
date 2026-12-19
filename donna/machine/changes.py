@@ -5,9 +5,11 @@ import pydantic
 from llm_tool_cli.core.entities import BaseEntity
 
 from donna.domain.artifact_ids import ArtifactSectionId
+from donna.domain.entities import VariableValue
+from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.machine.action_requests import ActionRequest
-from donna.machine.tasks import Task, WorkUnit
+from donna.machine.tasks import Task, VariableValues, WorkUnit
 
 if TYPE_CHECKING:
     from donna.machine.state import MutableState
@@ -28,11 +30,14 @@ class ChangeFinishTask(Change):
 class ChangeAddWorkUnit(Change):
     task_id: TaskId
     operation_id: ArtifactSectionId
-    context: dict[str, object] = pydantic.Field(default_factory=dict)
+    variables: VariableValues = pydantic.Field(default_factory=dict)
 
     def apply_to(self, state: "MutableState") -> None:
         work_unit = WorkUnit.build(
-            id=state.next_work_unit_id(), task_id=self.task_id, operation_id=self.operation_id, context=self.context
+            id=state.next_work_unit_id(),
+            task_id=self.task_id,
+            operation_id=self.operation_id,
+            variables=self.variables,
         )
         state.add_work_unit(work_unit)
 
@@ -83,10 +88,10 @@ class ChangeRemoveWorkUnit(Change):
         state.remove_work_unit(self.work_unit_id)
 
 
-class ChangeSetTaskContext(Change):
+class ChangeSetTaskVariable(Change):
     task_id: TaskId
-    key: str
-    value: object
+    name: VariableName
+    value: VariableValue[object]
 
     def apply_to(self, state: "MutableState") -> None:
         target_task: Task | None = None
@@ -97,4 +102,4 @@ class ChangeSetTaskContext(Change):
 
         assert target_task is not None
 
-        target_task.context[self.key] = self.value
+        target_task.variables[self.name] = self.value

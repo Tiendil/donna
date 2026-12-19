@@ -66,7 +66,7 @@ class TestTaskVariable:
         assert "answer" in content
 
     def test_render_execute__preserves_whitespace_in_values(self) -> None:
-        task = make.task().replace(context={"answer": "other", "Answer": "  yes\n"})
+        task = make.task().replace(variables=make.variables(answer="other", Answer="  yes\n"))
         context = make.directive_context(render_mode=RenderMode.execute, current_task=task)
         directive = TaskVariable(analyze_id="task_variable")
 
@@ -74,8 +74,8 @@ class TestTaskVariable:
 
         assert directive.render_execute(context, *args).unwrap() == "  yes\n"
 
-    def test_render_execute__returns_value_from_current_task_context(self) -> None:
-        current_task = make.task().replace(context={"answer": 42})
+    def test_render_execute__returns_native_value_from_current_task(self) -> None:
+        current_task = make.task().replace(variables=make.variables(answer=42))
 
         result = TaskVariable(analyze_id="task_variable").render_execute(
             make.directive_context(render_mode=RenderMode.execute, current_task=current_task),
@@ -86,8 +86,8 @@ class TestTaskVariable:
         assert result.unwrap() == 42
 
     def test_render_execute__reads_visit_and_workflow_values(self) -> None:
-        task = make.task().replace(context={"repository": "team/project"})
-        unit = make.work_unit(context={"message": "  fix this\n", "empty": ""})
+        task = make.task().replace(variables=make.variables(repository="team/project"))
+        unit = make.work_unit(variables=make.variables(message="  fix this\n", empty=""))
         context = make.directive_context(render_mode=RenderMode.execute, current_task=task, current_work_unit=unit)
         directive = TaskVariable(analyze_id="task_variable")
 
@@ -98,8 +98,8 @@ class TestTaskVariable:
     def test_render_execute__looks_up_visit_then_current_task(self) -> None:
         context = make.directive_context(
             render_mode=RenderMode.execute,
-            current_work_unit=make.work_unit(context={"message": ""}),
-            current_task=make.task().replace(context={"message": "old", "answer": 0}),
+            current_work_unit=make.work_unit(variables=make.variables(message="")),
+            current_task=make.task().replace(variables=make.variables(message="old", answer=0)),
         )
         directive = TaskVariable(analyze_id="task_variable")
 
@@ -109,7 +109,7 @@ class TestTaskVariable:
 
     def test_render_execute__only_visit_values_are_available_without_task_context(self) -> None:
         context = make.directive_context(
-            render_mode=RenderMode.execute, current_work_unit=make.work_unit(context={"message": "hello"})
+            render_mode=RenderMode.execute, current_work_unit=make.work_unit(variables=make.variables(message="hello"))
         )
         directive = TaskVariable(analyze_id="task_variable")
 

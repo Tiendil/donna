@@ -1,5 +1,6 @@
 import pytest
 
+from donna.domain.ids import VariableName
 from donna.domain.internal_ids import TaskId
 from donna.machine.changes import (
     ChangeAddActionRequest,
@@ -9,7 +10,7 @@ from donna.machine.changes import (
     ChangeRemoveActionRequest,
     ChangeRemoveTask,
     ChangeRemoveWorkUnit,
-    ChangeSetTaskContext,
+    ChangeSetTaskVariable,
 )
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, services_scope
@@ -56,18 +57,18 @@ class TestChangeAddWorkUnit:
         assert state.work_units[0].task_id == make.TASK_ID
         assert state.work_units[0].operation_id == make.SECONDARY_OPERATION_ID
 
-    def test_apply_to__keeps_context_local_to_the_new_visit(self) -> None:
+    def test_apply_to__keeps_variables_local_to_the_new_visit(self) -> None:
         task = make.task()
         state = make.mutable_state(tasks=[task])
         ChangeAddWorkUnit(
-            task_id=task.id, operation_id=make.SECONDARY_OPERATION_ID, context={"message": "  fix this\n"}
+            task_id=task.id, operation_id=make.SECONDARY_OPERATION_ID, variables=make.variables(message="  fix this\n")
         ).apply_to(state)
         ChangeAddWorkUnit(task_id=task.id, operation_id=make.SECONDARY_OPERATION_ID).apply_to(state)
 
         first, second = state.work_units
-        assert first.context == {"message": "  fix this\n"}
-        assert second.context == {}
-        assert state.tasks[0].context == {}
+        assert first.variables[VariableName("message")].value == "  fix this\n"
+        assert second.variables == {}
+        assert state.tasks[0].variables == {}
 
 
 class TestChangeAddActionRequest:
@@ -108,21 +109,25 @@ class TestChangeRemoveTask:
         assert state.tasks == []
 
 
-class TestChangeSetTaskContext:
-    def test_apply_to__updates_matching_task_context(self) -> None:
+class TestChangeSetTaskVariable:
+    def test_apply_to__updates_matching_task_variable(self) -> None:
         target = make.task(id=make.TASK_ID)
         other = make.task(id=TaskId("T-2-c"))
         state = make.mutable_state(tasks=[target, other])
 
-        ChangeSetTaskContext(task_id=make.TASK_ID, key="answer", value=42).apply_to(state)
+        name = VariableName("answer")
+        value = make.variable(42)
+        ChangeSetTaskVariable(task_id=make.TASK_ID, name=name, value=value).apply_to(state)
 
-        assert state.tasks[0].context == {"answer": 42}
-        assert state.tasks[1].context == {}
+        assert state.tasks[0].variables == {name: value}
+        assert state.tasks[1].variables == {}
 
     def test_apply_to__raises_when_task_is_missing(self) -> None:
         state = make.mutable_state(tasks=[make.task(id=TaskId("T-2-c"))])
 
         with pytest.raises(AssertionError):
-            ChangeSetTaskContext(task_id=make.TASK_ID, key="answer", value=42).apply_to(state)
+            ChangeSetTaskVariable(task_id=make.TASK_ID, name=VariableName("answer"), value=make.variable(42)).apply_to(
+                state
+            )
 
-        assert state.tasks[0].context == {}
+        assert state.tasks[0].variables == {}

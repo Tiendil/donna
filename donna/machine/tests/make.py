@@ -1,12 +1,14 @@
 from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId
+from donna.domain.entities import VariableValue
 from donna.domain.id_paths import NormalizedRawIdPath
-from donna.domain.ids import SectionId
+from donna.domain.ids import SectionId, VariableName
 from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.python_path import PythonPath
+from donna.domain.variable_types import IntegerType, StringType
 from donna.machine.action_requests import ActionRequest
 from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionMeta
 from donna.machine.state import MutableState
-from donna.machine.tasks import Task, WorkUnit
+from donna.machine.tasks import Task, VariableValues, WorkUnit
 from donna.machine.templates import ArtifactRenderContext, RenderMode
 from donna.machine.templates_context import DirectiveContext
 
@@ -66,6 +68,16 @@ def directive_context(
     )
 
 
+def variable(value: str | int) -> VariableValue[object]:
+    if isinstance(value, str):
+        return VariableValue.from_builtin(StringType, value)
+    return VariableValue.from_builtin(IntegerType, value)
+
+
+def variables(**values: str | int) -> VariableValues:
+    return {VariableName(name): variable(value) for name, value in values.items()}
+
+
 def task(*, id: TaskId = TASK_ID, workflow_id: ArtifactSectionId = PRIMARY_OPERATION_ID) -> Task:
     return Task.build(id=id, workflow_id=workflow_id)
 
@@ -75,9 +87,9 @@ def work_unit(
     id: WorkUnitId = WORK_UNIT_ID,
     task_id: TaskId = TASK_ID,
     operation_id: ArtifactSectionId = PRIMARY_OPERATION_ID,
-    context: dict[str, object] | None = None,
+    variables: VariableValues | None = None,
 ) -> WorkUnit:
-    return WorkUnit.build(id=id, task_id=task_id, operation_id=operation_id, context=context)
+    return WorkUnit.build(id=id, task_id=task_id, operation_id=operation_id, variables=variables)
 
 
 def action_request(

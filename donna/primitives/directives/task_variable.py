@@ -3,11 +3,10 @@ from typing import cast
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 
 from donna.core import errors as core_errors
+from donna.domain.entities import VariableValue
 from donna.domain.ids import VariableName
 from donna.machine.templates import Directive, PreparedDirectiveResult
 from donna.machine.templates_context import DirectiveContext
-
-_MISSING = object()
 
 
 class EnvironmentError(core_errors.EnvironmentError):
@@ -63,7 +62,7 @@ class TaskVariable(Directive):
         variable_name = cast(VariableName, argv[0])
         variable = self._resolve_variable(context, variable_name).unwrap()
 
-        if variable is _MISSING:
+        if variable is None:
             # Since we render the whole artifact, instead of a particular executed section
             # some variables may be missing
             # TODO: we may want to timprove this behavior later to avoid possible confusion
@@ -73,15 +72,17 @@ class TaskVariable(Directive):
                 "stop your work and notify developer about the problems in workflow donna$$"
             )
 
-        return Ok(variable)
+        return Ok(variable.value)
 
-    def _resolve_variable(self, context: DirectiveContext, variable_name: VariableName) -> Result[object]:
+    def _resolve_variable(
+        self, context: DirectiveContext, variable_name: VariableName
+    ) -> Result[VariableValue[object] | None]:
         unit = context.render_context.current_work_unit
-        if unit is not None and variable_name in unit.context:
-            return Ok(unit.context[variable_name])
+        if unit is not None and variable_name in unit.variables:
+            return Ok(unit.variables[variable_name])
 
         task = context.render_context.current_task
         if task is None:
             return Err([TaskVariableTaskContextMissing()])
 
-        return Ok(task.context.get(variable_name, _MISSING))
+        return Ok(task.variables.get(variable_name))

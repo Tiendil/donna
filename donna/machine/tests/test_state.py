@@ -1,17 +1,23 @@
+import json
+from decimal import Decimal
+
 import pytest
 from llm_tool_cli.core.errors import EnvironmentError
 from llm_tool_cli.core.result import Err, Ok, Result
 from pytest_mock import MockerFixture
 
+from donna.domain.entities import VariableValue
+from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
+from donna.domain.variable_types import DecimalType, StringType
 from donna.machine import errors as machine_errors
-from donna.machine.changes import Change, ChangeSetTaskContext
+from donna.machine.changes import Change, ChangeSetTaskVariable
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.operations import OperationKind
-from donna.machine.state import MutableState
+from donna.machine.state import ConsistentState, MutableState
 from donna.machine.tasks import Task, WorkUnit
 from donna.machine.tests import make
-from donna.machine.tests.helpers import MachineServices, services_scope
+from donna.machine.tests.helpers import MachineServices, native_values, services_scope
 from donna.protocol import ActionRequestCell, SessionStateCell
 
 
@@ -23,7 +29,8 @@ class _StateOperation(OperationKind):
         artifact: object,
         section_id: object,
     ) -> Result[list[Change]]:
-        return Ok([ChangeSetTaskContext(task_id=task.id, key="execution", value=execution_context.get().model_dump())])
+        value = make.variable(execution_context.get().to_json())
+        return Ok([ChangeSetTaskVariable(task_id=task.id, name=VariableName("execution"), value=value)])
 
 
 class TestBaseState:
@@ -105,6 +112,29 @@ class TestBaseState:
             assert cell.request == request.request
 
 
+class TestConsistentState:
+    def test_from_json__restores_typed_task_and_work_unit_variables_without_an_artifact(self) -> None:
+        amount = Decimal("12.3400")
+        price = VariableValue.from_builtin(DecimalType, amount)
+        task = make.task().replace(variables={VariableName("price"): price})
+        unit = make.work_unit(variables=make.variables(label="12.3400", message="  fix this\r\n"))
+        state = make.mutable_state(tasks=[task], work_units=[unit]).freeze()
+
+        payload = state.to_json()
+        restored = ConsistentState.from_json(payload)
+
+        assert json.loads(payload)["tasks"][0]["variables"] == {"price": {"type": "decimal", "value": "12.3400"}}
+        [(name, saved)] = restored.tasks[0].variables.items()
+        assert isinstance(name, VariableName)
+        assert name == "price"
+        assert saved.type.name == DecimalType.name
+        assert isinstance(saved.value, Decimal)
+        assert saved.value.as_tuple() == amount.as_tuple()
+        local = restored.mutator().work_units[0].variables
+        assert local[VariableName("label")].type.name == StringType.name
+        assert native_values(local) == {"label": "12.3400", "message": "  fix this\r\n"}
+
+
 class TestMutableState:
     def test_build__creates_empty_not_started_state(self) -> None:
         state = MutableState.build()
@@ -127,12 +157,16 @@ class TestMutableState:
         state = make.mutable_state(tasks=[make.task()])
 
         frozen = state.freeze()
-        state.tasks[0].context["changed"] = True
+        state.apply_changes(
+            [ChangeSetTaskVariable(task_id=make.TASK_ID, name=VariableName("changed"), value=make.variable(1))]
+        )
         mutable = frozen.mutator()
-        mutable.tasks[0].context["mutable"] = True
+        mutable.apply_changes(
+            [ChangeSetTaskVariable(task_id=make.TASK_ID, name=VariableName("mutable"), value=make.variable(2))]
+        )
 
-        assert frozen.tasks[0].context == {}
-        assert mutable.tasks[0].context == {"mutable": True}
+        assert frozen.tasks[0].variables == {}
+        assert native_values(mutable.tasks[0].variables) == {"mutable": 2}
 
     def test_add_action_request__assigns_id_and_logs_request(self) -> None:
         state = make.mutable_state(last_id=2)
@@ -150,9 +184,12 @@ class TestMutableState:
     def test_apply_changes__applies_changes_in_order(self) -> None:
         state = make.mutable_state(tasks=[make.task()])
 
-        state.apply_changes([ChangeSetTaskContext(task_id=make.TASK_ID, key="first", value=1)])
+        name = VariableName("count")
+        state.apply_changes(
+            [ChangeSetTaskVariable(task_id=make.TASK_ID, name=name, value=make.variable(value)) for value in (1, 2)]
+        )
 
-        assert state.tasks[0].context == {"first": 1}
+        assert native_values(state.tasks[0].variables) == {"count": 2}
 
     def test_complete_action_request__queues_next_work_unit_and_removes_request(self) -> None:
         task = make.task()
@@ -223,8 +260,10 @@ class TestMutableState:
 
         assert result.is_ok()
         assert state.work_units == []
-        assert state.tasks[0].context == {
-            "execution": {"current_work_unit_id": unit.id, "current_operation_id": unit.operation_id}
+        assert native_values(state.tasks[0].variables) == {
+            "execution": ExecutionContext(
+                current_work_unit_id=unit.id, current_operation_id=unit.operation_id
+            ).to_json()
         }
         assert not execution_context.is_set()
 
@@ -254,5 +293,5 @@ class TestMutableState:
                 assert execution_context.get() == outer
 
         assert state.work_units == [unit]
-        assert state.tasks[0].context == {}
+        assert state.tasks[0].variables == {}
         assert not execution_context.is_set()

@@ -11,6 +11,7 @@ from llm_tool_cli.protocol import Protocol
 
 from donna.context.tests.helpers import FakeOutputEmitter
 from donna.domain.artifact_ids import ArtifactId
+from donna.domain.ids import VariableName
 from donna.domain.python_path import PythonPath
 from donna.machine import ArtifactRenderContext, Caches
 from donna.machine.artifacts import Artifact
@@ -18,8 +19,12 @@ from donna.machine.caches import caches
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.primitives import Primitive
 from donna.machine.state import ConsistentState, MutableState
-from donna.machine.tasks import Task, WorkUnit
+from donna.machine.tasks import Task, VariableValues, WorkUnit
 from donna.runtime.tests.make import FakeStateStore
+
+
+def native_values(variables: VariableValues) -> dict[VariableName, object]:
+    return {name: variable.value for name, variable in variables.items()}
 
 
 class FakeArtifacts:

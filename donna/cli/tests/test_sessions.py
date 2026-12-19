@@ -151,7 +151,7 @@ inputs = ["message", "attempt"]
             [request] = [r for r in helpers.json_lines(response.stdout) if "action_request_id" in r]
             assert f"```text\n{expected}\n```" in str(request["content"])
         state = json.loads((tmp_path / ".session/donna/state.json").read_bytes())
-        assert state["tasks"][0]["context"] == {}
+        assert state["tasks"][0]["variables"] == {}
 
     def test_failed_stream_decoding_keeps_script_queued_without_publishing_outputs(
         self, tmp_path: pathlib.Path, stream_workflow: pathlib.Path
@@ -171,7 +171,7 @@ inputs = ["message", "attempt"]
         assert error["section_id"] == "check"
         assert error["stream"] == "stderr"
         state_path = tmp_path / ".session/donna/state.json"
-        assert json.loads(state_path.read_bytes())["tasks"][0]["context"] == {}
+        assert json.loads(state_path.read_bytes())["tasks"][0]["variables"] == {}
 
         stream_workflow.write_text(source, encoding="utf-8")
         continued = helpers.invoke([*options, "continue"])
@@ -179,7 +179,9 @@ inputs = ["message", "attempt"]
         assert continued.exit_code == 0, continued.exception
         [request] = [r for r in helpers.json_lines(continued.stdout) if "action_request_id" in r]
         assert "  exception  \n" in str(request["content"])
-        assert json.loads(state_path.read_bytes())["tasks"][0]["context"] == {"log": "  fix this  \n"}
+        assert json.loads(state_path.read_bytes())["tasks"][0]["variables"] == {
+            "log": {"type": "string", "value": "  fix this  \n"}
+        }
 
     @pytest.mark.parametrize("command", ["validate", "run"])
     @pytest.mark.parametrize(
@@ -212,6 +214,52 @@ inputs = ["message", "attempt"]
         assert error["field"] == "goto_on_code.2"
         assert error["input_name"] == input_name
         assert not (tmp_path / "script_started").exists()
+
+    def test_continue_renders_native_workflow_and_local_values_in_a_queued_script(
+        self, tmp_path: pathlib.Path, script_workflow: pathlib.Path
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        source = script_workflow.read_text(encoding="utf-8")
+        source = source.replace(
+            '[vars."output-1.0"]', '[vars."output-1.0"]\n[vars.price]\ntype = "decimal"\ndefault = "12.3400"'
+        )
+        source = source.replace('goto_on_success = "ask"', 'goto_on_success = "calculate"')
+        source += """
+## Calculate
+```toml donna
+id = "calculate"
+kind = "donna.lib.run_script"
+goto_on_success = "ask"
+goto_on_failure = "finish"
+outputs_to = { stdout = "output-1.0" }
+[contract]
+inputs = ["price"]
+[vars.due]
+type = "date"
+default = "2024-02-29"
+[vars.started]
+type = "datetime"
+default = "2024-02-29T23:59:59+01:00"
+```
+```sh donna script
+#!./missing-interpreter
+printf 'Total {{ donna.lib.task_variable("price") * 2 }}'
+printf ' day {{ donna.lib.task_variable("due").day }} hour {{ donna.lib.task_variable("started").hour }}'
+```
+"""
+        script_workflow.write_text(source, encoding="utf-8")
+        started = helpers.invoke([*options, "run", str(script_workflow)])
+        assert started.exit_code == 3, started.exception
+        [error] = [r for r in helpers.json_lines(started.stdout) if r.get("type") == "error"]
+        assert error["code"] == "donna.workflows.run_script_execution_failed"
+        assert error["section_id"] == "calculate"
+
+        script_workflow.write_text(source.replace("#!./missing-interpreter", "#!/bin/sh"), encoding="utf-8")
+        continued = helpers.invoke([*options, "continue"])
+
+        assert continued.exit_code == 0, continued.exception
+        [request] = [r for r in helpers.json_lines(continued.stdout) if "action_request_id" in r]
+        assert "Total 24.6800 day 29 hour 23" in str(request["content"])
 
     def test_preserves_script_output_in_saved_action_request(
         self, tmp_path: pathlib.Path, script_workflow: pathlib.Path

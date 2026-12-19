@@ -51,7 +51,7 @@ class Identifier(str):
             return cls(v)
 
         return core_schema.json_or_python_schema(
-            json_schema=core_schema.str_schema(),
+            json_schema=core_schema.no_info_after_validator_function(validate, core_schema.str_schema()),
             python_schema=core_schema.no_info_plain_validator_function(validate),
             serialization=core_schema.to_string_ser_schema(),
         )

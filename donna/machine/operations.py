@@ -8,7 +8,7 @@ from llm_tool_cli.core.errors import EnvironmentErrors, FieldValidationError
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 
 from donna.domain.artifact_ids import artifact_section_id, split_artifact_section_id
-from donna.domain.entities import VariableDeclaration, VariableTypeName
+from donna.domain.entities import VariableDeclaration, VariableTypeName, VariableValue
 from donna.domain.ids import SectionId, VariableName
 from donna.machine.artifacts import (
     Artifact,
@@ -18,10 +18,10 @@ from donna.machine.artifacts import (
     InputContractConfig,
     VariableConfig,
 )
-from donna.machine.changes import Change, ChangeAddWorkUnit, ChangeSetTaskContext
+from donna.machine.changes import Change, ChangeAddWorkUnit, ChangeSetTaskVariable
 from donna.machine.errors import InvalidTransitionBinding, InvalidTransitionDestination, UnassignedTransitionSource
 from donna.machine.primitives import Primitive
-from donna.machine.tasks import Task, WorkUnit
+from donna.machine.tasks import Task, VariableValues, WorkUnit
 
 type VariableDeclarations = Mapping[VariableName, VariableDeclaration[object]]
 
@@ -163,16 +163,20 @@ def _binding_problem(
     return None
 
 
-def _defaults(declarations: VariableDeclarations) -> dict[str, object]:
-    return {name: var.default for name, var in declarations.items() if var.default is not None}
+def _defaults(declarations: VariableDeclarations) -> VariableValues:
+    return {
+        name: VariableValue(type=var.type, value=var.default)
+        for name, var in declarations.items()
+        if var.default is not None
+    }
 
 
 def _validate_input_values(
     source: ArtifactSection,
     destination: OperationMeta,
     transition: NamedTransition,
-    sources: Mapping[str, object],
-    assigned: Set[str],
+    sources: Mapping[VariableName, VariableValue[object]],
+    assigned: Set[VariableName],
 ) -> Result[None]:
     field, route = transition
     for name in destination.inputs:
@@ -203,8 +207,8 @@ def prepare_transition(
     unit: WorkUnit,
     transition: NamedTransition,
     *,
-    extra_sources: Mapping[VariableName, object],
-    workflow_updates: Mapping[VariableName, object],
+    extra_sources: Mapping[VariableName, VariableValue[object]],
+    workflow_updates: Mapping[VariableName, VariableValue[object]],
 ) -> Result[list[Change]]:
     """Return changes for a validated transition without mutating the task or current visit.
 
@@ -220,14 +224,14 @@ def prepare_transition(
     defaults = _defaults(_workflow_variables(artifact).unwrap())
 
     # Read every binding from the same snapshot, including pending workflow assignments.
-    sources = defaults | _defaults(operation.vars) | task.context | unit.context
-    sources.update(extra_sources.items())
-    sources.update(workflow_updates.items())
+    sources = defaults | _defaults(operation.vars) | task.variables | unit.variables
+    sources.update(extra_sources)
+    sources.update(workflow_updates)
 
     local_values = _defaults(destination.vars)
-    updates = {name: defaults[name] for name in destination.inputs if name in defaults and name not in task.context}
+    updates = {name: defaults[name] for name in destination.inputs if name in defaults and name not in task.variables}
     updates.update(workflow_updates)
-    assigned = local_values.keys() | task.context.keys() | updates.keys()
+    assigned = local_values.keys() | task.variables.keys() | updates.keys()
     _validate_input_values(source, destination, transition, sources, assigned).unwrap()
 
     for name, variable in route.inputs_from.items():
@@ -235,8 +239,8 @@ def prepare_transition(
         target[name] = sources[variable]
 
     changes: list[Change] = [
-        ChangeSetTaskContext(task_id=task.id, key=name, value=value) for name, value in updates.items()
+        ChangeSetTaskVariable(task_id=task.id, name=name, value=value) for name, value in updates.items()
     ]
     operation_id = artifact_section_id(artifact.id, route.id)
-    changes.append(ChangeAddWorkUnit(task_id=task.id, operation_id=operation_id, context=local_values))
+    changes.append(ChangeAddWorkUnit(task_id=task.id, operation_id=operation_id, variables=local_values))
     return Ok(changes)

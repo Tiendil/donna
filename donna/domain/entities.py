@@ -1,5 +1,6 @@
+import builtins
 from abc import ABC, abstractmethod
-from typing import ClassVar
+from typing import ClassVar, Self
 
 import pydantic
 from llm_tool_cli.core.entities import BaseEntity
@@ -38,6 +39,72 @@ class VariableType[T](ABC):
     @abstractmethod
     def format_text(self, value: T) -> str:
         """Return the external text representation of an already valid value."""
+
+    def serialize(self, value: T) -> str:
+        """Encode a parsed value for storage. Override when external text would lose information."""
+        return self.format_text(value)
+
+    def deserialize(self, text: str) -> Result[T]:
+        """Recover the original value from serialize(), including its type and precision."""
+        return self.parse_text(text)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, VariableType):
+            return NotImplemented
+        return self.name == other.name
+
+    def __hash__(self) -> int:
+        return hash(self.name)
+
+    def __deepcopy__(self, memo: dict[int, object]) -> Self:
+        # A variable type is a shared definition, even when copying the values of a visit.
+        return self
+
+
+class VariableValue[T](BaseEntity):
+    """Pair a resolved variable type with a value already parsed by that type.
+
+    Python callers supply the native value. JSON stores the type name and its
+    serialized text so a session can be restored without loading the workflow.
+    Session variables must use a type registered in BUILTIN_TYPES.
+    """
+
+    model_config = pydantic.ConfigDict(arbitrary_types_allowed=True, strict=True)
+
+    type: VariableType[T]
+    value: T
+
+    @staticmethod
+    def from_builtin[U](variable_type: builtins.type[VariableType[U]], value: U) -> "VariableValue[object]":
+        """Pair a native value with its registered type for a mapping of mixed variables."""
+        from donna.domain.variable_types import BUILTIN_TYPES
+
+        return VariableValue[object].model_validate({"type": BUILTIN_TYPES[variable_type.name], "value": value})
+
+    @pydantic.model_serializer(when_used="json")
+    def serialize(self) -> dict[str, str]:
+        return {"type": self.type.name, "value": self.type.serialize(self.value)}
+
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def deserialize(cls, data: object) -> object:
+        if not isinstance(data, dict) or not isinstance(data.get("type"), str):
+            return data
+
+        from donna.domain.variable_types import BUILTIN_TYPES
+
+        name = VariableTypeName(data["type"])
+        variable_type = BUILTIN_TYPES.get(name)
+        if variable_type is None:
+            raise ValueError(f"Unknown variable type `{name}`.")
+
+        text = data.get("value")
+        if not isinstance(text, str):
+            raise ValueError("A serialized variable value must be a string.")
+        result = variable_type.deserialize(text)
+        if result.is_err():
+            raise FieldValidationError(result.unwrap_err()[0])
+        return {**data, "type": variable_type, "value": result.unwrap()}
 
 
 class VariableDeclaration[T](BaseEntity):

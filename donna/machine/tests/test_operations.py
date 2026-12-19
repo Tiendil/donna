@@ -3,7 +3,7 @@ from pydantic import ValidationError
 
 from donna.domain.artifact_ids import artifact_section_id
 from donna.domain.ids import SectionId, VariableName
-from donna.domain.variable_types import StringType
+from donna.domain.variable_types import IntegerType, StringType
 from donna.machine.artifacts import Artifact, VariableConfig
 from donna.machine.errors import InvalidTransitionBinding, InvalidTransitionDestination, UnassignedTransitionSource
 from donna.machine.operations import (
@@ -16,6 +16,7 @@ from donna.machine.operations import (
     validate_transition,
 )
 from donna.machine.tests import make
+from donna.machine.tests.helpers import native_values
 
 
 def transition_artifact(*inputs: str) -> Artifact:
@@ -168,56 +169,64 @@ class TestValidateTransition:
 class TestPrepareTransition:
     def test_all_bindings_read_the_same_pending_values_before_assigning_inputs(self) -> None:
         artifact = transition_artifact("report", "message", "copy")
-        task = make.task().replace(context={"report": "old"})
-        unit = make.work_unit(operation_id=artifact_section_id(artifact.id, "start"), context={"incoming": ""})
+        task = make.task().replace(variables=make.variables(report="old"))
+        unit = make.work_unit(
+            operation_id=artifact_section_id(artifact.id, "start"), variables=make.variables(incoming="")
+        )
         route = AutomaticTransition.model_validate(
             {"id": "next", "inputs_from": {"report": "generated", "message": "report", "copy": "incoming"}}
         )
-        updates = {VariableName("report"): "published"}
+        updates = make.variables(report="published")
 
         changes = prepare_transition(
             artifact,
             task,
             unit,
             ("goto", route),
-            extra_sources={VariableName("generated"): "replacement"},
+            extra_sources=make.variables(generated="replacement"),
             workflow_updates=updates,
         ).unwrap()
 
-        assert task.context == {"report": "old"}
-        assert updates == {VariableName("report"): "published"}
+        assert native_values(task.variables) == {"report": "old"}
+        assert native_values(updates) == {"report": "published"}
         state = make.mutable_state(tasks=[task])
         state.apply_changes(changes)
-        assert state.tasks[0].context == {"report": "replacement"}
+        assert native_values(state.tasks[0].variables) == {"report": "replacement"}
         [visit] = state.work_units
         assert visit.operation_id == make.SECONDARY_OPERATION_ID
-        assert visit.context == {"message": "published", "copy": "", "attempt": 0}
+        assert native_values(visit.variables) == {"message": "published", "copy": "", "attempt": 0}
+        assert visit.variables[VariableName("attempt")].type.name == IntegerType.name
 
-    @pytest.mark.parametrize(("context", "expected"), [({}, "default"), ({"report": "existing"}, "existing")])
+    @pytest.mark.parametrize(("initial", "expected"), [({}, "default"), ({"report": "existing"}, "existing")])
     def test_keeps_workflow_values_and_applies_defaults_to_a_fresh_visit(
-        self, context: dict[str, object], expected: str
+        self, initial: dict[str, str], expected: str
     ) -> None:
         artifact = transition_artifact("report", "message", "attempt")
-        task = make.task().replace(context=context)
-        unit = make.work_unit(operation_id=artifact_section_id(artifact.id, "start"), context={"incoming": "private"})
+        task = make.task().replace(variables=make.variables(**initial))
+        unit = make.work_unit(
+            operation_id=artifact_section_id(artifact.id, "start"), variables=make.variables(incoming="private")
+        )
         route = AutomaticTransition.model_validate({"id": "next", "inputs_from": {"message": "label"}})
 
         changes = prepare_transition(artifact, task, unit, ("goto", route), extra_sources={}, workflow_updates={})
 
         state = make.mutable_state(tasks=[task])
         state.apply_changes(changes.unwrap())
-        assert state.tasks[0].context == {"report": expected}
-        assert state.work_units[0].context == {"message": "", "attempt": 0}
+        assert native_values(state.tasks[0].variables) == {"report": expected}
+        assert state.tasks[0].variables[VariableName("report")].type.name == StringType.name
+        assert native_values(state.work_units[0].variables) == {"message": "", "attempt": 0}
 
     @pytest.mark.parametrize(("name", "bindings"), [("message", {"message": "pending"}), ("pending", {})])
     def test_reports_unassigned_explicit_and_implicit_sources(self, name: str, bindings: dict[str, str]) -> None:
         artifact = transition_artifact(name)
-        task = make.task().replace(context={"report": "old"})
-        unit = make.work_unit(operation_id=artifact_section_id(artifact.id, "start"), context={"incoming": "text"})
+        task = make.task().replace(variables=make.variables(report="old"))
+        unit = make.work_unit(
+            operation_id=artifact_section_id(artifact.id, "start"), variables=make.variables(incoming="text")
+        )
         route = AutomaticTransition.model_validate({"id": "next", "inputs_from": bindings})
 
         result = prepare_transition(
-            artifact, task, unit, ("goto", route), extra_sources={}, workflow_updates={VariableName("report"): "new"}
+            artifact, task, unit, ("goto", route), extra_sources={}, workflow_updates=make.variables(report="new")
         )
 
         [error] = result.unwrap_err()
@@ -228,4 +237,4 @@ class TestPrepareTransition:
         assert error.field == "goto"
         assert error.input_name == VariableName(name)
         assert error.variable_name == VariableName("pending")
-        assert task.context == {"report": "old"}
+        assert native_values(task.variables) == {"report": "old"}

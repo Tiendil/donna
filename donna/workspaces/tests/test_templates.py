@@ -366,8 +366,8 @@ class TestRender:
         )
         context = ArtifactRenderContext(
             primary_mode=RenderMode.execute,
-            current_task=machine_make.task().replace(context={"repository": "team/project"}),
-            current_work_unit=machine_make.work_unit(context={"message": "hello"}),
+            current_task=machine_make.task().replace(variables=machine_make.variables(repository="team/project")),
+            current_work_unit=machine_make.work_unit(variables=machine_make.variables(message="hello")),
         )
         source = (
             '{% set artifact_id = "@/other.donna.md" %}{% set render_mode = "view" %}'

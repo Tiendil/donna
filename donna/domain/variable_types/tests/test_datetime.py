@@ -33,6 +33,24 @@ class TestParseDatetime:
 
 class TestDateTimeType:
     @pytest.mark.parametrize(
+        "offset", [timedelta(seconds=30), timedelta(microseconds=-1), timedelta(microseconds=123456)]
+    )
+    def test_deserialize__preserves_offsets_with_seconds(self, offset: timedelta) -> None:
+        rule = DateTimeType()
+        value = datetime(2024, 2, 29, tzinfo=timezone(offset))
+
+        restored = rule.deserialize(rule.serialize(value)).unwrap()
+
+        assert restored.isoformat() == value.isoformat()
+
+    @pytest.mark.parametrize("text", ["invalid", "2024-02-29"])
+    def test_deserialize__reports_invalid_datetime(self, text: str) -> None:
+        [error] = DateTimeType().deserialize(text).unwrap_err()
+
+        assert isinstance(error, InvalidVariableText)
+        assert error.variable_type == DateTimeType.name
+
+    @pytest.mark.parametrize(
         ("value", "expected"),
         [
             (datetime(2026, 12, 17, 9, 30), "2026-12-17T09:30:00"),
