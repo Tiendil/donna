@@ -54,6 +54,7 @@ class Output(MarkdownTailSectionMixin, OperationKind):
             OutputMeta(
                 fsm_mode=output_config.fsm_mode,
                 vars=output_config.vars,
+                inputs=output_config.contract.inputs,
                 allowed_transitions=allowed_transitions,
                 next_operation_id=output_config.next_operation_id,
             )

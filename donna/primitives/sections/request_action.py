@@ -68,6 +68,7 @@ class RequestAction(MarkdownTailSectionMixin, OperationKind):
             OperationMeta(
                 fsm_mode=request_config.fsm_mode,
                 vars=request_config.vars,
+                inputs=request_config.contract.inputs,
                 allowed_transitions=extract_transitions(analysis),
             )
         )

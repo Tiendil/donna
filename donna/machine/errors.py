@@ -3,7 +3,7 @@ from typing import ClassVar
 from donna.core import errors as core_errors
 from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId
 from donna.domain.entities import VariableTypeName
-from donna.domain.ids import SectionId
+from donna.domain.ids import SectionId, VariableName
 from donna.domain.internal_ids import ActionRequestId
 from donna.domain.variable_types import BUILTIN_TYPES
 
@@ -33,6 +33,13 @@ class UnknownVariableType(EnvironmentError):
     message: str = "Unknown variable type `{error.variable_type}`."
     ways_to_fix: list[str] = [f"Use one of {', '.join(BUILTIN_TYPES)}."]
     variable_type: VariableTypeName
+
+
+class DuplicateVariableReference(EnvironmentError):
+    code: str = "donna.workflows.duplicate_variable_reference"
+    message: str = "Variable `{error.variable_name}` appears more than once in this list."
+    ways_to_fix: list[str] = ["Keep only one occurrence of the name in this list."]
+    variable_name: VariableName
 
 
 class SessionStateNotInitialized(EnvironmentError):

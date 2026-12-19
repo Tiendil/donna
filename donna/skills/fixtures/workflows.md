@@ -233,13 +233,32 @@ Standard operation kinds are:
 
 `donna.lib.text` is not an operation. It can be used for unreachable notes in an artifact, but a reachable workflow section must be an operation or validation fails.
 
-### Local Variables
+### Local Variables and Operation Inputs
 
 Use `[vars.NAME]` in an H2 operation's config block to declare a local variable.
 The same rules for names, types, descriptions and defaults apply as in H1.
 Two operations may each declare `[vars.z]`. Neither may declare it if the workflow already declares `z`, even without a default.
 
-Donna validates local declarations and stores them as operation metadata. Execution does not yet use them.
+In an operation, the optional `[contract]` table lists variables that can receive an assignment on entry.
+In this example, the workflow declares `x` and the operation declares `z`.
+
+```toml
+id = "start"
+kind = "donna.lib.finish"
+
+[contract]
+inputs = ["x", "z"]
+
+[vars.z]
+type = "integer"
+```
+
+Each input must name a variable declared in the workflow or in this operation.
+The list defaults to empty, preserves order and rejects duplicate names.
+Listing `x` here leaves the workflow's startup inputs unchanged.
+Only the workflow can declare `outputs`.
+
+Donna validates local declarations and inputs and stores them as operation metadata. Execution does not yet use them.
 
 ### `request_action`
 

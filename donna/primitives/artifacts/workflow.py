@@ -2,8 +2,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, ClassVar, cast
 
 import pydantic
-from llm_tool_cli.core.entities import BaseEntity
-from llm_tool_cli.core.errors import EnvironmentErrors, FieldValidationError
+from llm_tool_cli.core.errors import FieldValidationError
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from pydantic_core import InitErrorDetails
 
@@ -16,6 +15,8 @@ from donna.machine.artifacts import (
     ArtifactSection,
     ArtifactSectionConfig,
     ArtifactSectionMeta,
+    InputContractConfig,
+    UniqueVariableNames,
     VariableConfig,
 )
 from donna.machine.errors import ArtifactValidationError
@@ -47,10 +48,14 @@ class UndeclaredWorkflowVariable(core_errors.EnvironmentError):
     variable_name: VariableName
 
 
-class DuplicateVariableReference(core_errors.EnvironmentError):
-    code: str = "donna.workflows.duplicate_variable_reference"
-    message: str = "Variable `{error.variable_name}` appears more than once in this list."
-    ways_to_fix: list[str] = ["Keep only one occurrence of the name in this list."]
+class UndeclaredOperationInput(ArtifactValidationError):
+    code: str = "donna.workflows.undeclared_operation_input"
+    message: str = (
+        "Undeclared variable `{error.variable_name}` in `contract.inputs` of operation `{error.section_id}`."
+    )
+    ways_to_fix: list[str] = [
+        'Check the name or add `[vars."{error.variable_name}"]` to the operation or the workflow.',
+    ]
     variable_name: VariableName
 
 
@@ -143,9 +148,8 @@ def find_workflow_sections(start_operation_id: SectionId, artifact: Artifact) ->
     return workflow_sections
 
 
-class WorkflowContractConfig(BaseEntity):
-    inputs: list[VariableName] = pydantic.Field(default_factory=list)
-    outputs: list[VariableName] = pydantic.Field(default_factory=list)
+class WorkflowContractConfig(InputContractConfig):
+    outputs: UniqueVariableNames = pydantic.Field(default_factory=list)
 
 
 class WorkflowConfig(ArtifactSectionConfig):
@@ -160,35 +164,30 @@ class WorkflowConfig(ArtifactSectionConfig):
     ) -> WorkflowContractConfig:
         # Pydantic validates vars first and omits it from info.data if a declaration failed.
         declarations = info.data.get("vars")
-        errors = cls._variable_reference_errors("inputs", contract.inputs, declarations)
-        errors.extend(cls._variable_reference_errors("outputs", contract.outputs, declarations))
+        if declarations is None:
+            return contract
 
+        errors = cls._undeclared_variable_errors("inputs", contract.inputs, declarations)
+        errors.extend(cls._undeclared_variable_errors("outputs", contract.outputs, declarations))
         if errors:
             raise pydantic.ValidationError.from_exception_data(cls.__name__, errors)
         return contract
 
     @staticmethod
-    def _variable_reference_errors(
-        field: str, names: list[VariableName], declarations: Mapping[VariableName, VariableConfig] | None
+    def _undeclared_variable_errors(
+        field: str, names: list[VariableName], declarations: Mapping[VariableName, VariableConfig]
     ) -> list[InitErrorDetails]:
         errors: list[InitErrorDetails] = []
-        seen: set[VariableName] = set()
         for index, name in enumerate(names):
-            repeated = name in seen
-            seen.add(name)
-            error: core_errors.EnvironmentError
-            if repeated:
-                error = DuplicateVariableReference(variable_name=name)
-            elif declarations is not None and name not in declarations:
-                error = UndeclaredWorkflowVariable(variable_name=name)
-            else:
+            if name in declarations:
                 continue
+
+            error = UndeclaredWorkflowVariable(variable_name=name)
             errors.append(
                 InitErrorDetails(
                     type="value_error", loc=(field, index), input=name, ctx={"error": FieldValidationError(error)}
                 )
             )
-
         return errors
 
 
@@ -266,67 +265,75 @@ class Workflow(MarkdownSectionMixin, Primitive):
         return Err([StartOperationMissing(artifact_id=artifact.id, section_id=section.id)])
 
     @unwrap_to_error
-    def validate_section(self, artifact: Artifact, section_id: SectionId) -> Result[None]:  # noqa: CCR001, CFQ001
+    def validate_section(self, artifact: Artifact, section_id: SectionId) -> Result[None]:
         section = artifact.get_section(section_id).unwrap()
         start_operation_id = self._resolve_start_operation_id(artifact, section).unwrap()
 
         workflow_meta = cast(WorkflowMeta, section.meta)
-        errors: EnvironmentErrors = [
-            LocalVariableShadowsWorkflowVariable(artifact_id=artifact.id, section_id=operation.id, variable_name=name)
-            for operation in artifact.sections
-            if isinstance(operation.meta, OperationMeta)
-            for name in operation.meta.vars
-            if name in workflow_meta.vars
-        ]
+        self._validate_variables(artifact, workflow_meta).unwrap()
 
         start_operation_result = artifact.get_section(start_operation_id)
         if start_operation_result.is_err():
-            errors.extend(start_operation_result.unwrap_err())
-            errors.append(
-                WrongStartOperation(
-                    artifact_id=artifact.id, section_id=section_id, start_operation_id=start_operation_id
-                )
+            error = WrongStartOperation(
+                artifact_id=artifact.id, section_id=section_id, start_operation_id=start_operation_id
             )
+            return Err([*start_operation_result.unwrap_err(), error])
 
+        return self._validate_transitions(artifact, section_id, start_operation_id)
+
+    @staticmethod
+    def _validate_variables(artifact: Artifact, workflow_meta: WorkflowMeta) -> Result[None]:  # noqa: CCR001
+        for operation in artifact.sections:
+            if not isinstance(operation.meta, OperationMeta):
+                continue
+
+            for name in operation.meta.vars:
+                if name in workflow_meta.vars:
+                    conflict = LocalVariableShadowsWorkflowVariable(
+                        artifact_id=artifact.id, section_id=operation.id, variable_name=name
+                    )
+                    return Err([conflict])
+
+            for name in operation.meta.inputs:
+                if name not in operation.meta.vars and name not in workflow_meta.vars:
+                    missing = UndeclaredOperationInput(
+                        artifact_id=artifact.id, section_id=operation.id, variable_name=name
+                    )
+                    return Err([missing])
+
+        return Ok(None)
+
+    @staticmethod
+    @unwrap_to_error
+    def _validate_transitions(  # noqa: CCR001
+        artifact: Artifact, section_id: SectionId, start_operation_id: SectionId
+    ) -> Result[None]:
         workflow_sections = find_workflow_sections(start_operation_id, artifact)
 
-        for workflow_section_id in workflow_sections:
-            workflow_section_result = artifact.get_section(workflow_section_id)
-            if workflow_section_result.is_err():
-                errors.extend(workflow_section_result.unwrap_err())
-                continue
-            workflow_section = workflow_section_result.unwrap()
+        for workflow_section_id in sorted(workflow_sections):
+            meta = artifact.get_section(workflow_section_id).unwrap().meta
 
-            if isinstance(workflow_section.meta, WorkflowMeta):
+            if isinstance(meta, WorkflowMeta):
                 continue
 
-            if not isinstance(workflow_section.meta, OperationMeta):
-                errors.append(
-                    SectionIsNotAnOperation(
-                        artifact_id=artifact.id, section_id=section.id, workflow_section_id=workflow_section.id
-                    )
+            if not isinstance(meta, OperationMeta):
+                invalid_section = SectionIsNotAnOperation(
+                    artifact_id=artifact.id, section_id=section_id, workflow_section_id=workflow_section_id
                 )
-                continue
+                return Err([invalid_section])
 
-            if workflow_section.meta.fsm_mode == FsmMode.final and workflow_section.meta.allowed_transitions:
-                errors.append(
-                    FinalOperationHasTransitions(
-                        artifact_id=artifact.id, section_id=section_id, workflow_section_id=workflow_section.id
+            if meta.fsm_mode == FsmMode.final:
+                if meta.allowed_transitions:
+                    unexpected = FinalOperationHasTransitions(
+                        artifact_id=artifact.id, section_id=section_id, workflow_section_id=workflow_section_id
                     )
-                )
+                    return Err([unexpected])
                 continue
 
-            if workflow_section.meta.fsm_mode == FsmMode.final:
-                continue
-
-            if not workflow_section.meta.allowed_transitions:
-                errors.append(
-                    NoOutgoingTransitions(
-                        artifact_id=artifact.id, section_id=section_id, workflow_section_id=workflow_section.id
-                    )
+            if not meta.allowed_transitions:
+                missing = NoOutgoingTransitions(
+                    artifact_id=artifact.id, section_id=section_id, workflow_section_id=workflow_section_id
                 )
-
-        if errors:
-            return Err(errors)
+                return Err([missing])
 
         return Ok(None)

@@ -44,4 +44,11 @@ class FinishWorkflow(MarkdownTailSectionMixin, OperationKind):
         primary: bool = False,
     ) -> Result[ArtifactSectionMeta]:
         finish_config = cast(FinishWorkflowConfig, section_config)
-        return Ok(OperationMeta(fsm_mode=finish_config.fsm_mode, vars=finish_config.vars, allowed_transitions=set()))
+        return Ok(
+            OperationMeta(
+                fsm_mode=finish_config.fsm_mode,
+                vars=finish_config.vars,
+                inputs=finish_config.contract.inputs,
+                allowed_transitions=set(),
+            )
+        )

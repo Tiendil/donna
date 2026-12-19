@@ -1,12 +1,14 @@
 import pytest
+from llm_tool_cli.core.errors import FieldValidationError
 from llm_tool_cli.core.result import Err, Result
 from llm_tool_cli.protocol.logic_cells import EnvironmentErrorCell
+from pydantic import ValidationError
 
 from donna.domain.entities import VariableTypeName
-from donna.domain.ids import SectionId
+from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import BUILTIN_TYPES, StringType
 from donna.machine import errors as machine_errors
-from donna.machine.artifacts import Artifact, VariableConfig
+from donna.machine.artifacts import Artifact, InputContractConfig, VariableConfig
 from donna.machine.primitives import Primitive
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, services_scope
@@ -30,6 +32,20 @@ class TestVariableConfig:
 
         assert declaration.type is BUILTIN_TYPES[StringType.name]
         assert declaration.default is None
+
+
+class TestInputContractConfig:
+    def test_model_validate__reports_each_repeated_name_at_its_index(self) -> None:
+        with pytest.raises(ValidationError) as caught:
+            InputContractConfig.model_validate({"inputs": ["source", "Source", "source", "source"]})
+
+        errors = caught.value.errors()
+        assert [error["loc"] for error in errors] == [("inputs", 2), ("inputs", 3)]
+        for error in errors:
+            failure = error["ctx"]["error"]
+            assert isinstance(failure, FieldValidationError)
+            assert isinstance(failure.diagnostic, machine_errors.DuplicateVariableReference)
+            assert failure.diagnostic.variable_name == VariableName("source")
 
 
 class TestArtifact:

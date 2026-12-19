@@ -143,6 +143,8 @@ Functions and methods that receive the constructed typed value MUST assume those
 Validation functions and methods MUST only verify invariants.
 They MUST return no data on success, apart from any validation status required by their contract, and MUST signal failure through the error mechanism defined by their contract.
 
+Validation SHOULD stop at the first failure unless the operation's contract requires further checks.
+
 Each validation function, method, or hook SHOULD enforce one cohesive invariant or one closely related family of constraints.
 Independent concerns SHOULD use separate validators.
 A single validator MAY examine multiple values when they jointly define one invariant.

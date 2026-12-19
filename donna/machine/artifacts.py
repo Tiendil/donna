@@ -1,18 +1,22 @@
+from typing import Annotated, TypeAlias
+
 import pydantic
 from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.core.errors import EnvironmentErrors, FieldValidationError
 from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.protocol.logic_cells import EnvironmentErrorCell
+from pydantic_core import InitErrorDetails
 
 from donna.domain.artifact_ids import ArtifactId
 from donna.domain.entities import VariableDeclaration, VariableType, VariableTypeName
-from donna.domain.ids import SectionId
+from donna.domain.ids import SectionId, VariableName
 from donna.domain.python_path import PythonPath
 from donna.domain.variable_types import BUILTIN_TYPES, StringType
 from donna.machine.caches import caches
 from donna.machine.errors import (
     ArtifactPrimarySectionMissing,
     ArtifactSectionNotFound,
+    DuplicateVariableReference,
     MultiplePrimarySectionsError,
     UnknownVariableType,
 )
@@ -35,6 +39,33 @@ class VariableConfig(VariableDeclaration[object]):
         if variable_type is None:
             raise FieldValidationError(UnknownVariableType(variable_type=name))
         return variable_type
+
+
+def _validate_unique_variable_names(names: list[VariableName]) -> list[VariableName]:
+    errors: list[InitErrorDetails] = []
+    seen: set[VariableName] = set()
+    for index, name in enumerate(names):
+        if name in seen:
+            error = DuplicateVariableReference(variable_name=name)
+            errors.append(
+                InitErrorDetails(
+                    type="value_error", loc=(index,), input=name, ctx={"error": FieldValidationError(error)}
+                )
+            )
+        seen.add(name)
+
+    if errors:
+        raise pydantic.ValidationError.from_exception_data("UniqueVariableNames", errors)
+    return names
+
+
+UniqueVariableNames: TypeAlias = Annotated[
+    list[VariableName], pydantic.AfterValidator(_validate_unique_variable_names)
+]
+
+
+class InputContractConfig(BaseEntity):
+    inputs: UniqueVariableNames = pydantic.Field(default_factory=list)
 
 
 class ArtifactSectionConfig(BaseEntity):

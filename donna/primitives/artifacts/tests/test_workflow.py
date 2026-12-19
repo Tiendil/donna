@@ -1,7 +1,6 @@
 from decimal import Decimal
 
 import pytest
-from llm_tool_cli.core.errors import FieldValidationError
 from llm_tool_cli.core.result import Result
 
 from donna.domain.entities import VariableTypeName
@@ -10,19 +9,18 @@ from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import BUILTIN_TYPES, DecimalType, IntegerType, StringType
 from donna.machine.artifacts import ArtifactSection
 from donna.machine.changes import ChangeAddWorkUnit
-from donna.machine.errors import ArtifactSectionNotFound, UnknownVariableType
+from donna.machine.errors import ArtifactSectionNotFound, DuplicateVariableReference, UnknownVariableType
 from donna.machine.operations import FsmMode, OperationMeta
 from donna.machine.tests import make as machine_make
 from donna.primitives.artifacts.workflow import (
-    DuplicateVariableReference,
     FinalOperationHasTransitions,
     LocalVariableShadowsWorkflowVariable,
     NoOutgoingTransitions,
     SectionIsNotAnOperation,
     StartOperationMissing,
+    UndeclaredOperationInput,
     UndeclaredWorkflowVariable,
     Workflow,
-    WorkflowConfig,
     WorkflowMeta,
     WorkflowOutsideH1,
     WorkflowSectionNotWorkflow,
@@ -112,28 +110,30 @@ class TestFindWorkflowSections:
 
 
 class TestWorkflowConfig:
-    def test_variable_reference_errors__checks_duplicates_even_when_declarations_are_invalid(self) -> None:
-        name = VariableName("source")
+    @pytest.mark.parametrize(("field", "other"), [("inputs", "outputs"), ("outputs", "inputs")])
+    def test_model_validate__duplicate_defers_visibility_checks_for_both_lists(self, field: str, other: str) -> None:
+        result = construct_workflow(
+            f'[contract]\n{field} = ["name", "Name", "Name"]\n{other} = ["missing"]\n[vars.name]'
+        )
 
-        [error] = WorkflowConfig._variable_reference_errors("inputs", [name, name], None)
+        [error] = result.unwrap_err()
+        assert isinstance(error, DuplicateVariableReference)
+        assert error.variable_name == VariableName("Name")
+        assert error.scope == (machine_make.ARTIFACT_ID, "Review", f"contract.{field}.2")
 
-        assert error["loc"] == ("inputs", 1)
-        failure = error["ctx"]["error"]
-        assert isinstance(failure, FieldValidationError)
-        assert isinstance(failure.diagnostic, DuplicateVariableReference)
-        assert failure.diagnostic.variable_name == name
+    def test_validate_variable_references__checks_both_lists_when_unique(self) -> None:
+        result = construct_workflow('[contract]\ninputs = ["name", "Name"]\noutputs = ["missing"]\n[vars.name]')
 
-    @pytest.mark.parametrize("field", ["inputs", "outputs"])
-    def test_validate_variable_references__reports_each_bad_entry(self, field: str) -> None:
-        result = construct_workflow(f'[contract]\n{field} = ["name", "Name", "name"]\n[vars.name]')
-
-        missing, duplicate = result.unwrap_err()
-        assert isinstance(missing, UndeclaredWorkflowVariable)
-        assert missing.variable_name == VariableName("Name")
-        assert missing.scope == (machine_make.ARTIFACT_ID, "Review", f"contract.{field}.1")
-        assert isinstance(duplicate, DuplicateVariableReference)
-        assert duplicate.variable_name == VariableName("name")
-        assert duplicate.scope == (machine_make.ARTIFACT_ID, "Review", f"contract.{field}.2")
+        errors = result.unwrap_err()
+        assert len(errors) == 2
+        missing = set()
+        for error in errors:
+            assert isinstance(error, UndeclaredWorkflowVariable)
+            missing.add((error.variable_name, error.scope))
+        assert missing == {
+            (VariableName("Name"), (machine_make.ARTIFACT_ID, "Review", "contract.inputs.1")),
+            (VariableName("missing"), (machine_make.ARTIFACT_ID, "Review", "contract.outputs.0")),
+        }
 
     def test_validate_variable_references__requires_a_declaration_when_vars_is_omitted(self) -> None:
         [error] = construct_workflow('[contract]\ninputs = ["source"]').unwrap_err()
@@ -141,11 +141,21 @@ class TestWorkflowConfig:
         assert isinstance(error, UndeclaredWorkflowVariable)
         assert error.variable_name == VariableName("source")
 
-    def test_validate_variable_references__avoids_missing_name_errors_for_invalid_vars(self) -> None:
+    def test_validate_variable_references__skips_visibility_checks_when_vars_are_invalid(self) -> None:
         [error] = construct_workflow('[contract]\noutputs = ["count"]\n[vars.count]\ntype = "unknown"').unwrap_err()
 
         assert isinstance(error, UnknownVariableType)
         assert error.scope == (machine_make.ARTIFACT_ID, "Review", "vars.count.type")
+
+    def test_model_validate__checks_duplicates_even_when_vars_are_invalid(self) -> None:
+        result = construct_workflow('[contract]\noutputs = ["count", "count"]\n[vars.count]\ntype = "unknown"')
+
+        error, duplicate = result.unwrap_err()
+        assert isinstance(error, UnknownVariableType)
+        assert error.scope == (machine_make.ARTIFACT_ID, "Review", "vars.count.type")
+        assert isinstance(duplicate, DuplicateVariableReference)
+        assert duplicate.variable_name == VariableName("count")
+        assert duplicate.scope == (machine_make.ARTIFACT_ID, "Review", "contract.outputs.1")
 
 
 class TestWorkflow:
@@ -330,28 +340,33 @@ class TestWorkflow:
         assert change.task_id == machine_make.TASK_ID
         assert change.operation_id == make.operation_id("start")
 
-    def test_validate_section__allows_different_operations_to_reuse_a_local_name(self) -> None:
+    def test_validate_variables__allows_workflow_inputs_and_reused_local_inputs(self) -> None:
         header = construct_workflow("[vars.Result]").unwrap()
+        contract = '[contract]\ninputs = ["result", "Result"]'
         sources = [
             operation_source(
-                'id = "ask"\nkind = "donna.lib.request_action"\n[vars.result]', "$$donna goto show donna$$"
+                f'id = "ask"\nkind = "donna.lib.request_action"\n{contract}\n[vars.result]',
+                "$$donna goto show donna$$",
             ),
             operation_source(
-                'id = "show"\nkind = "donna.lib.output"\nnext_operation_id = "run"\n[vars.result]\ndefault = "hello"'
+                'id = "show"\nkind = "donna.lib.output"\nnext_operation_id = "run"\n'
+                f'[vars.result]\ndefault = "hello"\n{contract}'
             ),
             operation_source(
                 'id = "run"\nkind = "donna.lib.run_script"\ngoto_on_success = "done"\ngoto_on_failure = "done"\n'
-                '[vars.result]\ntype = "integer"\ndefault = 0',
+                f'{contract}\n[vars.result]\ntype = "integer"\ndefault = 0',
                 "```sh donna script\ntrue\n```\n",
             ),
-            operation_source('id = "done"\n[vars.result]\ntype = "decimal"\ndefault = "12.3400"'),
+            operation_source(f'id = "done"\n[vars.result]\ntype = "decimal"\ndefault = "12.3400"\n{contract}'),
         ]
         operations = construct_sections_from_markdown(
             machine_make.ARTIFACT_ID, sources, default_section_kind=make.primitive_kind("donna.lib.finish")
         ).unwrap()
         artifact = machine_make.artifact([header, *operations])
 
-        assert Workflow().validate_section(artifact, header.id).is_ok()
+        assert isinstance(header.meta, WorkflowMeta)
+        assert Workflow._validate_variables(artifact, header.meta).is_ok()
+        assert header.meta.inputs == []
         expected = [
             (StringType.name, None),
             (StringType.name, "hello"),
@@ -360,41 +375,81 @@ class TestWorkflow:
         ]
         for operation, (name, default) in zip(operations, expected, strict=True):
             assert isinstance(operation.meta, OperationMeta)
+            assert operation.meta.inputs == [VariableName("result"), VariableName("Result")]
+            assert all(isinstance(item, VariableName) for item in operation.meta.inputs)
+            assert set(operation.meta.vars) == {VariableName("result")}
             declaration = operation.meta.vars[VariableName("result")]
             assert declaration.type is BUILTIN_TYPES[name]
             assert declaration.default == default
 
-    def test_validate_section__reports_local_conflicts_even_in_unreachable_operations(self) -> None:
-        header = construct_workflow('[vars.pending]\n[vars.status]\ndefault = "ready"').unwrap()
+    @pytest.mark.parametrize("name", ["target", "source", "unknown"])
+    def test_validate_variables__stops_at_first_out_of_scope_input(self, name: str) -> None:
+        header = construct_workflow("[vars.Target]").unwrap()
         sources = [
-            operation_source('id = "start"\n[vars.status]'),
-            operation_source('id = "unused"\n[vars.pending]'),
+            operation_source('id = "start"\n[vars.source]'),
+            operation_source(f'id = "unused"\n[contract]\ninputs = ["Target", "{name}", "later"]'),
         ]
         operations = construct_sections_from_markdown(
             machine_make.ARTIFACT_ID, sources, default_section_kind=make.primitive_kind("donna.lib.finish")
         ).unwrap()
         artifact = machine_make.artifact([header, *operations])
 
-        errors = Workflow().validate_section(artifact, header.id).unwrap_err()
+        assert isinstance(header.meta, WorkflowMeta)
+        [error] = Workflow._validate_variables(artifact, header.meta).unwrap_err()
 
-        for error, (section, name) in zip(errors, (("start", "status"), ("unused", "pending")), strict=True):
-            assert isinstance(error, LocalVariableShadowsWorkflowVariable)
-            assert error.artifact_id == artifact.id
-            assert error.section_id == SectionId(section)
-            assert error.variable_name == VariableName(name)
+        assert isinstance(error, UndeclaredOperationInput)
+        assert error.artifact_id == artifact.id
+        assert error.section_id == SectionId("unused")
+        assert error.variable_name == VariableName(name)
 
-    def test_validate_section__accepts_connected_workflow_ending_in_final_operation(self) -> None:
+    @pytest.mark.parametrize("name", ["status", "pending"])
+    def test_validate_section__reports_local_conflicts_even_in_unreachable_operations(self, name: str) -> None:
+        header = construct_workflow('[vars.pending]\n[vars.status]\ndefault = "ready"').unwrap()
+        sources = [
+            operation_source('id = "start"'),
+            operation_source(f'id = "unused"\n[vars.{name}]'),
+        ]
+        operations = construct_sections_from_markdown(
+            machine_make.ARTIFACT_ID, sources, default_section_kind=make.primitive_kind("donna.lib.finish")
+        ).unwrap()
+        artifact = machine_make.artifact([header, *operations])
+
+        [error] = Workflow().validate_section(artifact, header.id).unwrap_err()
+
+        assert isinstance(error, LocalVariableShadowsWorkflowVariable)
+        assert error.artifact_id == artifact.id
+        assert error.section_id == SectionId("unused")
+        assert error.variable_name == VariableName(name)
+
+    def test_validate_transitions__ignores_unreachable_operations(self) -> None:
         artifact = machine_make.artifact(
             [
                 workflow_section(WorkflowMeta(start_operation_id=make.section_id("start"))),
                 operation_section(id=make.section_id("start"), transitions={make.section_id("next")}),
                 operation_section(id=make.section_id("next"), fsm_mode=FsmMode.final),
+                operation_section(id=make.section_id("unused")),
             ]
         )
 
-        result = Workflow().validate_section(artifact, make.section_id("workflow"))
+        result = Workflow._validate_transitions(artifact, make.section_id("workflow"), make.section_id("start"))
 
         assert result.is_ok()
+
+    def test_validate_section__stops_after_variable_failure_in_unreachable_operation(self) -> None:
+        sources = [
+            operation_source('id = "start"'),
+            operation_source('id = "unused"\n[contract]\ninputs = ["missing"]'),
+        ]
+        operations = construct_sections_from_markdown(
+            machine_make.ARTIFACT_ID, sources, default_section_kind=make.primitive_kind("donna.lib.request_action")
+        ).unwrap()
+        artifact = machine_make.artifact([workflow_section(), *operations])
+
+        [error] = Workflow().validate_section(artifact, make.section_id("workflow")).unwrap_err()
+
+        assert isinstance(error, UndeclaredOperationInput)
+        assert error.section_id == SectionId("unused")
+        assert error.variable_name == VariableName("missing")
 
     def test_validate_section__uses_first_tail_section_as_default_start_operation(self) -> None:
         artifact = machine_make.artifact(
@@ -437,10 +492,11 @@ class TestWorkflow:
 
         result = Workflow().validate_section(artifact, make.section_id("workflow"))
 
-        assert result.is_err()
-        errors = result.unwrap_err()
-        assert isinstance(errors[0], ArtifactSectionNotFound)
-        assert isinstance(errors[1], WrongStartOperation)
+        missing, wrong_start = result.unwrap_err()
+        assert isinstance(missing, ArtifactSectionNotFound)
+        assert missing.section_id == SectionId("start")
+        assert isinstance(wrong_start, WrongStartOperation)
+        assert wrong_start.start_operation_id == SectionId("start")
 
     def test_validate_section__reports_non_operation_workflow_section(self) -> None:
         artifact = machine_make.artifact(
@@ -459,25 +515,39 @@ class TestWorkflow:
         assert result.is_err()
         assert isinstance(result.unwrap_err()[0], SectionIsNotAnOperation)
 
-    def test_validate_section__reports_invalid_transition_rules(self) -> None:
+    def test_validate_transitions__reports_missing_destination(self) -> None:
+        start = SectionId("start")
+        missing = SectionId("missing")
+        artifact = machine_make.artifact([workflow_section(), operation_section(id=start, transitions={missing})])
+
+        [error] = Workflow._validate_transitions(artifact, SectionId("workflow"), start).unwrap_err()
+
+        assert isinstance(error, ArtifactSectionNotFound)
+        assert error.section_id == missing
+
+    def test_validate_transitions__rejects_outgoing_transitions_on_final_operation(self) -> None:
+        start = SectionId("start")
+        final = operation_section(id=start, transitions={start}, fsm_mode=FsmMode.final)
+        artifact = machine_make.artifact([workflow_section(), final])
+
+        [error] = Workflow._validate_transitions(artifact, SectionId("workflow"), start).unwrap_err()
+
+        assert isinstance(error, FinalOperationHasTransitions)
+        assert error.workflow_section_id == start
+
+    def test_validate_transitions__stops_at_first_operation_without_outgoing_transitions(self) -> None:
+        start = SectionId("start")
+        destinations = {SectionId("left"), SectionId("right")}
         artifact = machine_make.artifact(
             [
-                workflow_section(WorkflowMeta(start_operation_id=make.section_id("start"))),
-                operation_section(
-                    id=make.section_id("start"),
-                    transitions={make.section_id("next"), make.section_id("done")},
-                ),
-                operation_section(
-                    id=make.section_id("next"),
-                    transitions={make.section_id("done")},
-                    fsm_mode=FsmMode.final,
-                ),
-                operation_section(id=make.section_id("done")),
+                workflow_section(),
+                operation_section(id=start, transitions=destinations),
+                operation_section(id=SectionId("left")),
+                operation_section(id=SectionId("right")),
             ]
         )
 
-        result = Workflow().validate_section(artifact, make.section_id("workflow"))
+        [error] = Workflow._validate_transitions(artifact, SectionId("workflow"), start).unwrap_err()
 
-        assert result.is_err()
-        errors = result.unwrap_err()
-        assert {type(error) for error in errors} == {FinalOperationHasTransitions, NoOutgoingTransitions}
+        assert isinstance(error, NoOutgoingTransitions)
+        assert error.workflow_section_id == SectionId("left")

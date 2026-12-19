@@ -143,6 +143,7 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
             RunScriptMeta(
                 fsm_mode=run_config.fsm_mode,
                 vars=run_config.vars,
+                inputs=run_config.contract.inputs,
                 allowed_transitions=allowed_transitions,
                 script=script,
                 save_stdout_to=run_config.save_stdout_to,

@@ -14,7 +14,8 @@ from donna.domain.id_paths import NormalizedRawIdPath
 from donna.domain.ids import SectionId
 from donna.domain.python_path import PythonPath
 from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig
-from donna.machine.errors import UnknownVariableType
+from donna.machine.errors import DuplicateVariableReference, UnknownVariableType
+from donna.machine.operations import OperationMeta
 from donna.machine.primitives import Primitive
 from donna.machine.templates import RENDER_CONTEXT_VIEW
 from donna.primitives.sections.run_script import RunScript
@@ -199,15 +200,27 @@ class TestConstructArtifactFromMarkdownSource:
             default_primary_section_id=SectionId("primary"),
         )
 
+    @pytest.mark.parametrize("config", ["", "[contract]", "[contract]\ninputs = []"])
+    def test_omitted_or_empty_operation_inputs_leave_local_variables_unlisted(self, config: str) -> None:
+        artifact = self._construct(
+            f'# Review\n\n## Done\n\n```toml donna\nkind = "donna.lib.finish"\n{config}\n[vars.count]\n```\n'
+        ).unwrap()
+
+        meta = artifact.sections[1].meta
+        assert isinstance(meta, OperationMeta)
+        assert meta.inputs == []
+
     @pytest.mark.parametrize(
         ("config", "diagnostic", "field"),
         [
             ("[vars.42]", InvalidIdentifierFormat, "vars.42.[key]"),
             ('[vars.count]\ntype = "unknown"', UnknownVariableType, "vars.count.type"),
             ('[vars.count]\ntype = "integer"\ndefault = "1"', InvalidVariableDefault, "vars.count.default"),
+            ('[contract]\ninputs = ["count", "42"]', InvalidIdentifierFormat, "contract.inputs.1"),
+            ('[contract]\ninputs = ["count", "count"]', DuplicateVariableReference, "contract.inputs.1"),
         ],
     )
-    def test_preserves_local_declaration_errors(self, config: str, diagnostic: type[object], field: str) -> None:
+    def test_preserves_operation_variable_errors(self, config: str, diagnostic: type[object], field: str) -> None:
         result = self._construct(f'# Review\n\n## Done\n\n```toml donna\nkind = "donna.lib.finish"\n{config}\n```\n')
 
         [error] = result.unwrap_err()
@@ -218,11 +231,17 @@ class TestConstructArtifactFromMarkdownSource:
         ("kind", "config", "field"),
         [
             ("text", "[vars.count]", "vars"),
+            ("text", "[contract]", "contract"),
             ("finish", "[vars.count]\nextra = true", "vars.count.extra"),
             ("finish", "inputs = []", "inputs"),
+            ("finish", "outputs = []", "outputs"),
+            ("finish", "[[contract]]", "contract"),
+            ("finish", "[contract]\noutputs = []", "contract.outputs"),
+            ("finish", '[contract]\ninputs = "count"', "contract.inputs"),
+            ("finish", "[contract]\ninputs = [42]", "contract.inputs.0"),
         ],
     )
-    def test_rejects_unsupported_h2_fields(self, kind: str, config: str, field: str) -> None:
+    def test_rejects_invalid_h2_fields(self, kind: str, config: str, field: str) -> None:
         result = self._construct(f'# Review\n\n## Step\n\n```toml donna\nkind = "donna.lib.{kind}"\n{config}\n```\n')
 
         [error] = result.unwrap_err()
