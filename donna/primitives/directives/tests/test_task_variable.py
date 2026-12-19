@@ -1,6 +1,7 @@
 import pytest
 
 from donna.domain.errors import InvalidIdentifierFormat
+from donna.machine.tests import make as machine_make
 from donna.primitives.directives.task_variable import (
     TaskVariable,
     TaskVariableInvalidArguments,
@@ -89,6 +90,36 @@ class TestTaskVariable:
 
         assert result.is_ok()
         assert result.unwrap() == "yes"
+
+    def test_render_execute__reads_visit_and_workflow_values(self) -> None:
+        task = machine_make.task().replace(context={"repository": "team/project"})
+        unit = machine_make.work_unit(context={"message": "  fix this\n", "empty": ""})
+        context = make.template_context(current_task=task, current_work_unit=unit)
+        directive = TaskVariable(analyze_id="task_variable")
+
+        assert directive.render_execute(context, "message").unwrap() == "  fix this\n"
+        assert directive.render_execute(context, "empty").unwrap() == ""
+        assert directive.render_execute(context, "repository").unwrap() == "team/project"
+
+    def test_render_execute__looks_up_visit_then_current_task_and_ignores_fallback_mapping(self) -> None:
+        context = make.template_context(
+            current_work_unit=machine_make.work_unit(context={"message": ""}),
+            current_task=machine_make.task().replace(context={"message": "old", "answer": 0}),
+            task_context={"answer": 42, "extra": "fallback"},
+        )
+        directive = TaskVariable(analyze_id="task_variable")
+
+        assert directive.render_execute(context, "message").unwrap() == ""
+        assert directive.render_execute(context, "answer").unwrap() == 0
+        assert "variable 'extra'" in str(directive.render_execute(context, "extra").unwrap())
+
+    def test_render_execute__only_visit_values_are_available_without_task_context(self) -> None:
+        context = make.template_context(current_work_unit=machine_make.work_unit(context={"message": "hello"}))
+        directive = TaskVariable(analyze_id="task_variable")
+
+        assert directive.render_execute(context, "message").unwrap() == "hello"
+        [error] = directive.render_execute(context, "answer").unwrap_err()
+        assert isinstance(error, TaskVariableTaskContextMissing)
 
     def test_render_execute__reports_missing_task_context(self) -> None:
         result = TaskVariable(analyze_id="task_variable").render_execute(make.template_context(), "answer")

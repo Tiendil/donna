@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
+import pydantic
 from llm_tool_cli.core.entities import BaseEntity
 
 from donna.domain.artifact_ids import ArtifactSectionId
@@ -27,9 +28,12 @@ class ChangeFinishTask(Change):
 class ChangeAddWorkUnit(Change):
     task_id: TaskId
     operation_id: ArtifactSectionId
+    context: dict[str, object] = pydantic.Field(default_factory=dict)
 
     def apply_to(self, state: "MutableState") -> None:
-        work_unit = WorkUnit.build(id=state.next_work_unit_id(), task_id=self.task_id, operation_id=self.operation_id)
+        work_unit = WorkUnit.build(
+            id=state.next_work_unit_id(), task_id=self.task_id, operation_id=self.operation_id, context=self.context
+        )
         state.add_work_unit(work_unit)
 
 

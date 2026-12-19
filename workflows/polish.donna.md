@@ -23,9 +23,8 @@ next_operation_id = "run_autoflake_script"
 ```toml donna
 id = "run_autoflake_script"
 kind = "donna.lib.run_script"
-save_stdout_to = "autoflake_output"
 goto_on_success = "run_isort_script"
-goto_on_failure = "fix_autoflake"
+goto_on_failure = { id = "fix_autoflake", inputs_from = { output = "stdout" } }
 ```
 
 ```bash donna script
@@ -39,10 +38,15 @@ mise run format:donna:autoflake 2>&1
 ```toml donna
 id = "fix_autoflake"
 kind = "donna.lib.request_action"
+
+[vars.output]
+
+[contract]
+inputs = ["output"]
 ```
 
 ```
-{{ donna.lib.task_variable("autoflake_output") }}
+{{ donna.lib.task_variable("output") }}
 ```
 
 {{ donna.lib.goto("run_autoflake_script") }}
@@ -52,9 +56,8 @@ kind = "donna.lib.request_action"
 ```toml donna
 id = "run_isort_script"
 kind = "donna.lib.run_script"
-save_stdout_to = "isort_output"
 goto_on_success = "run_black_script"
-goto_on_failure = "fix_isort"
+goto_on_failure = { id = "fix_isort", inputs_from = { output = "stdout" } }
 ```
 
 ```bash donna script
@@ -68,10 +71,15 @@ mise run format:donna:isort 2>&1
 ```toml donna
 id = "fix_isort"
 kind = "donna.lib.request_action"
+
+[vars.output]
+
+[contract]
+inputs = ["output"]
 ```
 
 ```
-{{ donna.lib.task_variable("isort_output") }}
+{{ donna.lib.task_variable("output") }}
 ```
 
 {{ donna.lib.goto("run_autoflake_script") }}
@@ -81,9 +89,8 @@ kind = "donna.lib.request_action"
 ```toml donna
 id = "run_black_script"
 kind = "donna.lib.run_script"
-save_stdout_to = "black_output"
 goto_on_success = "check_format_script"
-goto_on_failure = "fix_black"
+goto_on_failure = { id = "fix_black", inputs_from = { output = "stdout" } }
 ```
 
 ```bash donna script
@@ -97,10 +104,15 @@ mise run format:donna:black 2>&1
 ```toml donna
 id = "fix_black"
 kind = "donna.lib.request_action"
+
+[vars.output]
+
+[contract]
+inputs = ["output"]
 ```
 
 ```
-{{ donna.lib.task_variable("black_output") }}
+{{ donna.lib.task_variable("output") }}
 ```
 
 {{ donna.lib.goto("run_autoflake_script") }}
@@ -110,9 +122,8 @@ kind = "donna.lib.request_action"
 ```toml donna
 id = "check_format_script"
 kind = "donna.lib.run_script"
-save_stdout_to = "format_output"
 goto_on_success = "run_tach_script"
-goto_on_failure = "fix_format"
+goto_on_failure = { id = "fix_format", inputs_from = { output = "stdout" } }
 ```
 
 ```bash donna script
@@ -126,10 +137,15 @@ mise run check:format 2>&1
 ```toml donna
 id = "fix_format"
 kind = "donna.lib.request_action"
+
+[vars.output]
+
+[contract]
+inputs = ["output"]
 ```
 
 ```
-{{ donna.lib.task_variable("format_output") }}
+{{ donna.lib.task_variable("output") }}
 ```
 
 {{ donna.lib.goto("run_autoflake_script") }}
@@ -139,9 +155,8 @@ kind = "donna.lib.request_action"
 ```toml donna
 id = "run_tach_script"
 kind = "donna.lib.run_script"
-save_stdout_to = "tach_output"
 goto_on_success = "check_autoflake_script"
-goto_on_failure = "fix_tach"
+goto_on_failure = { id = "fix_tach", inputs_from = { output = "stdout" } }
 ```
 
 ```bash donna script
@@ -155,10 +170,15 @@ mise run check:donna:tach 2>&1
 ```toml donna
 id = "fix_tach"
 kind = "donna.lib.request_action"
+
+[vars.output]
+
+[contract]
+inputs = ["output"]
 ```
 
 ```
-{{ donna.lib.task_variable("tach_output") }}
+{{ donna.lib.task_variable("output") }}
 ```
 
 {{ donna.lib.include("@/.harness/workflows/polish/python/tach.md") }}
@@ -170,9 +190,8 @@ kind = "donna.lib.request_action"
 ```toml donna
 id = "check_autoflake_script"
 kind = "donna.lib.run_script"
-save_stdout_to = "autoflake_output"
 goto_on_success = "run_codespell_script"
-goto_on_failure = "fix_autoflake"
+goto_on_failure = { id = "fix_autoflake", inputs_from = { output = "stdout" } }
 ```
 
 ```bash donna script
@@ -186,9 +205,8 @@ mise run check:donna:autoflake 2>&1
 ```toml donna
 id = "run_codespell_script"
 kind = "donna.lib.run_script"
-save_stdout_to = "codespell_output"
 goto_on_success = "run_flake8_script"
-goto_on_failure = "fix_codespell"
+goto_on_failure = { id = "fix_codespell", inputs_from = { output = "stdout" } }
 ```
 
 ```bash donna script
@@ -202,10 +220,15 @@ mise run check:spelling 2>&1
 ```toml donna
 id = "fix_codespell"
 kind = "donna.lib.request_action"
+
+[vars.output]
+
+[contract]
+inputs = ["output"]
 ```
 
 ```
-{{ donna.lib.task_variable("codespell_output") }}
+{{ donna.lib.task_variable("output") }}
 ```
 
 {{ donna.lib.include("@/.harness/workflows/polish/codespell.md") }}
@@ -217,9 +240,8 @@ kind = "donna.lib.request_action"
 ```toml donna
 id = "run_flake8_script"
 kind = "donna.lib.run_script"
-save_stdout_to = "flake8_output"
 goto_on_success = "run_mypy_script"
-goto_on_failure = "fix_flake8"
+goto_on_failure = { id = "fix_flake8", inputs_from = { output = "stdout" } }
 ```
 
 ```bash donna script
@@ -233,10 +255,15 @@ mise run check:donna:flake8 2>&1
 ```toml donna
 id = "fix_flake8"
 kind = "donna.lib.request_action"
+
+[vars.output]
+
+[contract]
+inputs = ["output"]
 ```
 
 ```
-{{ donna.lib.task_variable("flake8_output") }}
+{{ donna.lib.task_variable("output") }}
 ```
 
 {{ donna.lib.include("@/.harness/workflows/polish/python/flake8.md") }}
@@ -248,9 +275,8 @@ kind = "donna.lib.request_action"
 ```toml donna
 id = "run_mypy_script"
 kind = "donna.lib.run_script"
-save_stdout_to = "mypy_output"
 goto_on_success = "run_tests_script"
-goto_on_failure = "fix_mypy"
+goto_on_failure = { id = "fix_mypy", inputs_from = { output = "stdout" } }
 ```
 
 ```bash donna script
@@ -264,10 +290,15 @@ mise run check:donna:mypy 2>&1
 ```toml donna
 id = "fix_mypy"
 kind = "donna.lib.request_action"
+
+[vars.output]
+
+[contract]
+inputs = ["output"]
 ```
 
 ```
-{{ donna.lib.task_variable("mypy_output") }}
+{{ donna.lib.task_variable("output") }}
 ```
 
 {{ donna.lib.include("@/.harness/workflows/polish/python/mypy.md") }}
@@ -279,9 +310,8 @@ kind = "donna.lib.request_action"
 ```toml donna
 id = "run_tests_script"
 kind = "donna.lib.run_script"
-save_stdout_to = "tests_output"
 goto_on_success = "finish"
-goto_on_failure = "fix_tests"
+goto_on_failure = { id = "fix_tests", inputs_from = { output = "stdout" } }
 ```
 
 ```bash donna script
@@ -295,10 +325,15 @@ mise run donna:test 2>&1
 ```toml donna
 id = "fix_tests"
 kind = "donna.lib.request_action"
+
+[vars.output]
+
+[contract]
+inputs = ["output"]
 ```
 
 ```
-{{ donna.lib.task_variable("tests_output") }}
+{{ donna.lib.task_variable("output") }}
 ```
 
 {{ donna.lib.goto("run_autoflake_script") }}

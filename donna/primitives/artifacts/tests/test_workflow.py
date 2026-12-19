@@ -10,7 +10,7 @@ from donna.domain.variable_types import BUILTIN_TYPES, DecimalType, IntegerType,
 from donna.machine.artifacts import ArtifactSection
 from donna.machine.changes import ChangeAddWorkUnit
 from donna.machine.errors import ArtifactSectionNotFound, DuplicateVariableReference, UnknownVariableType
-from donna.machine.operations import FsmMode, OperationMeta
+from donna.machine.operations import FsmMode, OperationMeta, WorkflowMeta
 from donna.machine.tests import make as machine_make
 from donna.primitives.artifacts.workflow import (
     FinalOperationHasTransitions,
@@ -21,7 +21,6 @@ from donna.primitives.artifacts.workflow import (
     UndeclaredOperationInput,
     UndeclaredWorkflowVariable,
     Workflow,
-    WorkflowMeta,
     WorkflowOutsideH1,
     WorkflowSectionNotWorkflow,
     WrongStartOperation,

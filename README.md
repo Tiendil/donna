@@ -65,6 +65,10 @@ Actual workflow code:
 ````markdown
 # Is it time to drink tea?
 
+```toml donna
+[vars.current_time]
+```
+
 This workflow checks the current time, asks the agent whether it is tea time,
 and branches on the answer.
 
@@ -73,7 +77,7 @@ and branches on the answer.
 ```toml donna
 id = "get_current_time"
 kind = "donna.lib.run_script"
-save_stdout_to = "current_time"
+outputs_to = { stdout = "current_time" }
 goto_on_success = "ask_about_tea"
 goto_on_failure = "finish"
 ```
@@ -125,10 +129,10 @@ The workflow is complete. You are a good butler.
 
 How to read workflow's source:
 
-- The H1 section is the workflow section. It gives Donna the workflow title and summary that appear in `donna list`.
+- The H1 section gives Donna the workflow title and summary that appear in `donna list`. It also declares `current_time` so one operation can save the time and another can read it.
 - Each H2 section is an operation section. Donna runs operations in the order selected by the workflow state machine.
 - `toml donna` blocks configure section id, type and behavior. Here, the operation types are `donna.lib.run_script`, `donna.lib.request_action`, and `donna.lib.finish`.
-- `Get Current Time` is a `run_script` operation. Donna runs the shell script from the project root, saves stdout as `current_time`, and moves to `ask_about_tea` on success. No agent interaction required here, because it is pure deterministic work.
+- `Get Current Time` is a `run_script` operation. Donna runs the shell script from the project root. `outputs_to` saves stdout in the workflow variable `current_time` on every exit. On success Donna moves to `ask_about_tea`.
 - `Ask About Tea` is a `request_action` operation. The agent will see a request for action with the rendered current time, the question, and the two allowed transitions: `turn_on_kettle` or `finish`.
 - `donna.lib.task_variable("current_time")` is rendered as the value captured from the script output.
 - `donna.lib.goto(...)` renders a completion command. The agent replaces `<action-request-id>` with the request’s `action_request_id`.

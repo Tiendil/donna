@@ -56,6 +56,19 @@ class TestChangeAddWorkUnit:
         assert state.work_units[0].task_id == make.TASK_ID
         assert state.work_units[0].operation_id == make.SECONDARY_OPERATION_ID
 
+    def test_apply_to__keeps_context_local_to_the_new_visit(self) -> None:
+        task = make.task()
+        state = make.mutable_state(tasks=[task])
+        ChangeAddWorkUnit(
+            task_id=task.id, operation_id=make.SECONDARY_OPERATION_ID, context={"message": "  fix this\n"}
+        ).apply_to(state)
+        ChangeAddWorkUnit(task_id=task.id, operation_id=make.SECONDARY_OPERATION_ID).apply_to(state)
+
+        first, second = state.work_units
+        assert first.context == {"message": "  fix this\n"}
+        assert second.context == {}
+        assert state.tasks[0].context == {}
+
 
 class TestChangeAddActionRequest:
     def test_apply_to__delegates_to_state_action_request_addition(self) -> None:

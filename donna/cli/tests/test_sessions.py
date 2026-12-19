@@ -1,3 +1,4 @@
+import json
 import pathlib
 
 import pytest
@@ -48,11 +49,15 @@ class TestRun:
         path.write_text(
             r"""# Workflow
 
+```toml donna
+[vars."output-1.0"]
+```
+
 ## Capture
 ```toml donna
 id = "capture"
 kind = "donna.lib.run_script"
-save_stdout_to = "output-1.0"
+outputs_to = { stdout = "output-1.0" }
 goto_on_success = "ask"
 goto_on_failure = "finish"
 goto_on_code = {"2" = "finish"}
@@ -83,6 +88,131 @@ kind = "donna.lib.finish"
         )
         return path
 
+    @pytest.fixture
+    def stream_workflow(self, tmp_path: pathlib.Path) -> pathlib.Path:
+        path = tmp_path / "workflows" / "checks.donna.md"
+        path.parent.mkdir()
+        path.write_text(
+            r"""# Checks
+
+## Check
+```toml donna
+id = "check"
+kind = "donna.lib.run_script"
+goto_on_success = { id = "review", inputs_from = { message = "success" } }
+goto_on_failure = { id = "review", inputs_from = { message = "stdout" } }
+[goto_on_code]
+"2" = { id = "review", inputs_from = { message = "stderr" } }
+[vars.success]
+default = "passed"
+```
+```sh donna script
+#!/bin/sh
+: > script_started
+printf '  fix this  \n'
+printf '  exception  \n' >&2
+exit 0
+```
+
+## Review
+```toml donna
+id = "review"
+kind = "donna.lib.request_action"
+[vars.message]
+[vars.attempt]
+type = "integer"
+default = 0
+[contract]
+inputs = ["message", "attempt"]
+```
+```text
+{{ donna.lib.task_variable("message") }}
+```
+{{ donna.lib.goto("check") }}
+""",
+            encoding="utf-8",
+        )
+        return path
+
+    @pytest.mark.parametrize(("exit_code", "expected"), [(0, "passed"), (1, "  fix this  \n"), (2, "  exception  \n")])
+    def test_passes_only_the_selected_script_binding_to_the_action(
+        self, tmp_path: pathlib.Path, stream_workflow: pathlib.Path, exit_code: int, expected: str
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        source = stream_workflow.read_text(encoding="utf-8")
+        stream_workflow.write_text(source.replace("exit 0", f"exit {exit_code}"), encoding="utf-8")
+
+        result = helpers.invoke([*options, "run", str(stream_workflow)])
+
+        assert result.exit_code == 0, result.exception
+        details = helpers.invoke([*options, "details"])
+        assert details.exit_code == 0, details.exception
+        for response in (result, details):
+            [request] = [r for r in helpers.json_lines(response.stdout) if "action_request_id" in r]
+            assert f"```text\n{expected}\n```" in str(request["content"])
+        state = json.loads((tmp_path / ".session/donna/state.json").read_bytes())
+        assert state["tasks"][0]["context"] == {}
+
+    def test_failed_stream_decoding_keeps_script_queued_without_publishing_outputs(
+        self, tmp_path: pathlib.Path, stream_workflow: pathlib.Path
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        source = stream_workflow.read_text(encoding="utf-8")
+        source = source.replace("# Checks", "# Checks\n\n```toml donna\n[vars.log]\n```")
+        source = source.replace("goto_on_success", 'outputs_to = { stdout = "log" }\ngoto_on_success')
+        source = source.replace("exit 0", "exit 2")
+        stream_workflow.write_text(source.replace("  exception  ", r"\377"), encoding="utf-8")
+
+        result = helpers.invoke([*options, "run", str(stream_workflow)])
+
+        assert result.exit_code == 3, result.exception
+        [error] = [record for record in helpers.json_lines(result.stdout) if record.get("type") == "error"]
+        assert error["code"] == "donna.workflows.run_script_output_decode_failed"
+        assert error["section_id"] == "check"
+        assert error["stream"] == "stderr"
+        state_path = tmp_path / ".session/donna/state.json"
+        assert json.loads(state_path.read_bytes())["tasks"][0]["context"] == {}
+
+        stream_workflow.write_text(source, encoding="utf-8")
+        continued = helpers.invoke([*options, "continue"])
+
+        assert continued.exit_code == 0, continued.exception
+        [request] = [r for r in helpers.json_lines(continued.stdout) if "action_request_id" in r]
+        assert "  exception  \n" in str(request["content"])
+        assert json.loads(state_path.read_bytes())["tasks"][0]["context"] == {"log": "  fix this  \n"}
+
+    @pytest.mark.parametrize("command", ["validate", "run"])
+    @pytest.mark.parametrize(
+        ("transition", "input_name"),
+        [
+            ('"review"', "message"),
+            ('{ id = "review", inputs_from = { message = "stdout", attempt = "stderr" } }', "attempt"),
+        ],
+    )
+    def test_rejects_invalid_bindings_on_an_unselected_script_route_before_execution(
+        self,
+        tmp_path: pathlib.Path,
+        stream_workflow: pathlib.Path,
+        command: str,
+        transition: str,
+        input_name: str,
+    ) -> None:
+        config_path = helpers.write_config(tmp_path)
+        source = stream_workflow.read_text(encoding="utf-8")
+        source = source.replace('{ id = "review", inputs_from = { message = "stderr" } }', transition)
+        stream_workflow.write_text(source, encoding="utf-8")
+
+        result = helpers.invoke(["--config", str(config_path), "-p", "automation", command, str(stream_workflow)])
+
+        assert result.exit_code == 3, result.exception
+        [error] = [record for record in helpers.json_lines(result.stdout) if record.get("type") == "error"]
+        assert error["code"] == "donna.workflows.invalid_transition_binding"
+        assert error["section_id"] == "check"
+        assert error["destination_id"] == "review"
+        assert error["field"] == "goto_on_code.2"
+        assert error["input_name"] == input_name
+        assert not (tmp_path / "script_started").exists()
+
     def test_preserves_script_output_in_saved_action_request(
         self, tmp_path: pathlib.Path, script_workflow: pathlib.Path
     ) -> None:
@@ -99,14 +229,14 @@ kind = "donna.lib.finish"
             assert str(request["content"]).endswith(" @/workflows/script.donna.md:finish\n")
 
     @pytest.mark.parametrize("command", ["validate", "run"])
-    @pytest.mark.parametrize("field", ["save_stdout_to", "save_stderr_to"])
-    def test_rejects_padded_capture_name_before_execution(
-        self, tmp_path: pathlib.Path, script_workflow: pathlib.Path, command: str, field: str
+    @pytest.mark.parametrize("stream", ["stdout", "stderr"])
+    def test_rejects_padded_output_name_before_execution(
+        self, tmp_path: pathlib.Path, script_workflow: pathlib.Path, command: str, stream: str
     ) -> None:
         config_path = helpers.write_config(tmp_path)
         source = script_workflow.read_text(encoding="utf-8")
         script_workflow.write_text(
-            source.replace('save_stdout_to = "output-1.0"', f'{field} = " output-1.0 "'), encoding="utf-8"
+            source.replace('stdout = "output-1.0"', f'{stream} = " output-1.0 "'), encoding="utf-8"
         )
 
         result = helpers.invoke(["--config", str(config_path), "-p", "automation", command, str(script_workflow)])
@@ -116,8 +246,28 @@ kind = "donna.lib.finish"
         assert error["code"] == "donna.domain.invalid_identifier_format"
         assert error["id_type"] == "VariableName"
         assert error["value"] == " output-1.0 "
-        assert f"@/workflows/script.donna.md > Capture > {field}" in str(error["content"])
+        assert f"@/workflows/script.donna.md > Capture > outputs_to.{stream}" in str(error["content"])
         assert "Run script `Capture`" not in result.stdout
+
+    @pytest.mark.parametrize("command", ["validate", "run"])
+    def test_rejects_undeclared_output_target_before_execution(
+        self, tmp_path: pathlib.Path, script_workflow: pathlib.Path, command: str
+    ) -> None:
+        config_path = helpers.write_config(tmp_path)
+        source = script_workflow.read_text(encoding="utf-8")
+        source = source.replace('stdout = "output-1.0"', 'stdout = "output-1.0", stderr = "missing"')
+        source = source.replace("#!/bin/sh", "#!/bin/sh\n: > script_started")
+        script_workflow.write_text(source, encoding="utf-8")
+
+        result = helpers.invoke(["--config", str(config_path), "-p", "automation", command, str(script_workflow)])
+
+        assert result.exit_code == 3, result.exception
+        [error] = [record for record in helpers.json_lines(result.stdout) if record.get("type") == "error"]
+        assert error["code"] == "donna.workflows.run_script_invalid_output"
+        assert error["section_id"] == "capture"
+        assert error["stream"] == "stderr"
+        assert error["variable_name"] == "missing"
+        assert not (tmp_path / "script_started").exists()
 
     @pytest.mark.parametrize("command", ["validate", "run"])
     def test_rejects_padded_exit_code_alongside_valid_key(
@@ -191,6 +341,10 @@ class TestCompleteActionRequest:
         path.write_text(
             """# Workflow
 
+```toml donna
+[vars.result]
+```
+
 ## Ask
 ```toml donna
 id = "ask"
@@ -204,7 +358,7 @@ id = "script"
 kind = "donna.lib.run_script"
 goto_on_success = "finish"
 goto_on_failure = "ask"
-save_stdout_to = "result"
+outputs_to = { stdout = "result" }
 ```
 ```sh donna script
 #!./missing-interpreter

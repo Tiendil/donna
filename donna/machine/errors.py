@@ -125,6 +125,48 @@ class ArtifactValidationError(EnvironmentError):
     section_id: SectionId | None = None
 
 
+class InvalidTransitionDestination(ArtifactValidationError):
+    code: str = "donna.workflows.invalid_transition_destination"
+    message: str = (
+        "Operation `{error.section_id}` uses `{error.field}` to enter `{error.destination_id}`, "
+        "which is not an operation in this workflow."
+    )
+    ways_to_fix: list[str] = ["Use the id of an existing H2 operation in this workflow."]
+    field: str
+    destination_id: SectionId
+
+
+class InvalidTransitionBinding(ArtifactValidationError):
+    code: str = "donna.workflows.invalid_transition_binding"
+    message: str = (
+        "Operation `{error.section_id}` uses `{error.field}` to enter `{error.destination_id}`. "
+        "Invalid binding for input `{error.input_name}`. {error.reason}"
+    )
+    ways_to_fix: list[str] = [
+        "In `inputs_from`, map each required input to a visible source variable of the same type.",
+    ]
+    field: str
+    destination_id: SectionId
+    input_name: VariableName
+    reason: str
+
+
+class UnassignedTransitionSource(ArtifactValidationError):
+    code: str = "donna.workflows.unassigned_transition_source"
+    message: str = (
+        "Operation `{error.section_id}` cannot follow `{error.field}` to `{error.destination_id}`. "
+        "Input `{error.input_name}` needs a value from unassigned variable `{error.variable_name}`."
+    )
+    ways_to_fix: list[str] = [
+        "Assign the variable before this transition or bind the input to a variable with a value.",
+        "Retrying with `donna continue` runs the operation again and can repeat its external effects.",
+    ]
+    field: str
+    destination_id: SectionId
+    input_name: VariableName
+    variable_name: VariableName
+
+
 class MultiplePrimarySectionsError(ArtifactValidationError):
     code: str = "donna.artifacts.multiple_primary_sections"
     message: str = "Artifact must have exactly one primary section, found multiple: `{error.primary_sections}`"

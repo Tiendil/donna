@@ -8,7 +8,6 @@ from pydantic_core import InitErrorDetails
 
 from donna.core import errors as core_errors
 from donna.domain.artifact_ids import ArtifactId, artifact_section_id
-from donna.domain.entities import VariableDeclaration
 from donna.domain.ids import SectionId, VariableName
 from donna.machine.artifacts import (
     Artifact,
@@ -20,7 +19,7 @@ from donna.machine.artifacts import (
     VariableConfig,
 )
 from donna.machine.errors import ArtifactValidationError
-from donna.machine.operations import FsmMode, OperationMeta
+from donna.machine.operations import FsmMode, OperationMeta, WorkflowMeta
 from donna.machine.primitives import Primitive
 from donna.workspaces import markdown
 from donna.workspaces.markdown_parser import MarkdownSectionMixin
@@ -54,7 +53,8 @@ class UndeclaredOperationInput(ArtifactValidationError):
         "Undeclared variable `{error.variable_name}` in `contract.inputs` of operation `{error.section_id}`."
     )
     ways_to_fix: list[str] = [
-        'Check the name or add `[vars."{error.variable_name}"]` to the operation or the workflow.',
+        "Check the name or remove the input from `contract.inputs`.",
+        'If the name is not reserved, declare `[vars."{error.variable_name}"]` in the operation or workflow.',
     ]
     variable_name: VariableName
 
@@ -189,15 +189,6 @@ class WorkflowConfig(ArtifactSectionConfig):
                 )
             )
         return errors
-
-
-class WorkflowMeta(ArtifactSectionMeta):
-    """Declarations can have different value types. Only format values parsed by the corresponding type."""
-
-    start_operation_id: SectionId | None = None
-    vars: Mapping[VariableName, VariableDeclaration[object]] = pydantic.Field(default_factory=dict)
-    inputs: list[VariableName] = pydantic.Field(default_factory=list)
-    outputs: list[VariableName] = pydantic.Field(default_factory=list)
 
 
 class Workflow(MarkdownSectionMixin, Primitive):

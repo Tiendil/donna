@@ -3,58 +3,172 @@ from pathlib import Path
 import pytest
 from llm_tool_cli.config.project import ProjectConfig, project_config
 from llm_tool_cli.config.tests.fixtures import runtime_settings
+from llm_tool_cli.core.result import Result
 from llm_tool_cli.paths import ProjectConfigPath, ProjectRootPath
 from pytest_mock import MockerFixture
 
 from donna.domain.ids import VariableName
-from donna.machine.changes import ChangeAddWorkUnit, ChangeSetTaskContext
+from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
+from donna.machine.changes import Change, ChangeAddWorkUnit, ChangeSetTaskContext
 from donna.machine.context import ExecutionContext, execution_context
+from donna.machine.errors import UnassignedTransitionSource
+from donna.machine.operations import AutomaticTransition, FsmMode, OperationMeta, WorkflowMeta
+from donna.machine.tasks import Task
 from donna.machine.tests import make as machine_make
 from donna.machine.tests.helpers import MachineServices, services_scope
 from donna.primitives.sections import run_script
 from donna.primitives.sections.run_script import (
     RunScript,
     RunScriptConfig,
+    RunScriptDuplicateOutputTarget,
     RunScriptGotoOnCodeIncludesZero,
     RunScriptInvalidExitCode,
+    RunScriptInvalidOutput,
     RunScriptMeta,
     RunScriptMissingGotoOnFailure,
     RunScriptMissingGotoOnSuccess,
     RunScriptMissingScriptBlock,
-    _coerce_output,
+    RunScriptOutputDecodeFailed,
+    RunScriptReservedStreamName,
+    ScriptStream,
 )
 from donna.primitives.tests import make
 from donna.workspaces.tests import make as workspace_make
 
 
+def finish_section(name: str, *inputs: str) -> ArtifactSection:
+    return machine_make.artifact_section(
+        id=make.section_id(name),
+        kind=make.primitive_kind("donna.lib.finish"),
+        meta=OperationMeta(
+            fsm_mode=FsmMode.final, allowed_transitions=set(), inputs=[VariableName(key) for key in inputs]
+        ),
+    )
+
+
+def output_artifact(stdout: str, stderr: str) -> Artifact:
+    done = make.section_id("done")
+    workflow = machine_make.artifact_section(
+        primary=True,
+        kind=make.primitive_kind("donna.lib.workflow"),
+        meta=WorkflowMeta(
+            vars={
+                VariableName("report"): VariableConfig(),
+                VariableName("count"): VariableConfig.model_validate({"type": "integer"}),
+            }
+        ),
+    )
+    script = machine_make.artifact_section(
+        id=make.section_id("start"),
+        kind=make.primitive_kind("donna.lib.run_script"),
+        meta=RunScriptMeta(
+            vars={VariableName("local"): VariableConfig()},
+            outputs_to={ScriptStream.stdout: VariableName(stdout), ScriptStream.stderr: VariableName(stderr)},
+            goto_on_success=AutomaticTransition.model_validate(done),
+            goto_on_failure=AutomaticTransition.model_validate(done),
+            allowed_transitions={done},
+        ),
+    )
+    finish = machine_make.artifact_section(
+        id=done,
+        kind=make.primitive_kind("donna.lib.finish"),
+        meta=OperationMeta(
+            fsm_mode=FsmMode.final, vars={VariableName("private"): VariableConfig()}, allowed_transitions=set()
+        ),
+    )
+    return machine_make.artifact([workflow, script, finish])
+
+
+def execute_transfer(
+    tmp_path: Path, task: Task, exit_code: int, *, output: str = "printf report\nprintf diagnostics >&2"
+) -> Result[list[Change]]:
+    workflow = machine_make.artifact_section(
+        primary=True,
+        kind=make.primitive_kind("donna.lib.workflow"),
+        meta=WorkflowMeta(
+            vars={
+                VariableName("result"): VariableConfig(default="no report"),
+                VariableName("pending"): VariableConfig(),
+            }
+        ),
+    )
+    script = machine_make.artifact_section(
+        id=make.section_id("start"),
+        kind=make.primitive_kind("donna.lib.run_script"),
+        meta=RunScriptMeta(
+            script=f"#!/bin/sh\n{output}\nexit {exit_code}\n",
+            vars={VariableName("input"): VariableConfig()},
+            inputs=[VariableName("input")],
+            outputs_to={ScriptStream.stdout: VariableName("result")},
+            goto_on_success=AutomaticTransition.model_validate(
+                {"id": "done", "inputs_from": {"result": "stderr", "message": "result", "stdout": "input"}}
+            ),
+            goto_on_failure=AutomaticTransition.model_validate(
+                {"id": "done", "inputs_from": {"result": "stderr", "message": "pending", "stdout": "input"}}
+            ),
+            goto_on_code={"2": AutomaticTransition.model_validate("stop")},
+            allowed_transitions={make.section_id("done"), make.section_id("stop")},
+        ),
+    )
+    finish = machine_make.artifact_section(
+        id=make.section_id("done"),
+        kind=make.primitive_kind("donna.lib.finish"),
+        meta=OperationMeta(
+            fsm_mode=FsmMode.final,
+            vars={
+                VariableName("message"): VariableConfig(default="fallback"),
+                VariableName("stdout"): VariableConfig(),
+            },
+            inputs=[VariableName(name) for name in ("result", "message", "stdout")],
+            allowed_transitions=set(),
+        ),
+    )
+    artifact = machine_make.artifact([workflow, script, finish, finish_section("stop")])
+    unit = machine_make.work_unit(operation_id=make.operation_id("start"), context={"input": ""})
+    services = MachineServices(state=machine_make.mutable_state(tasks=[task]).freeze())
+    with (
+        project_config.scope(ProjectConfig(config_path=ProjectConfigPath(tmp_path / "donna.toml"))),
+        services_scope(services),
+    ):
+        return RunScript().execute_section(task, unit, artifact, script.id)
+
+
 class TestRunScriptMeta:
-    def test_select_next_operation__uses_success_transition_for_zero_exit_code(self) -> None:
+    def test_transitions__keeps_bindings_for_every_route_to_a_shared_destination(self) -> None:
+        success = AutomaticTransition.model_validate("next")
+        failure = AutomaticTransition.model_validate({"id": "next", "inputs_from": {"text": "stdout"}})
+        special = AutomaticTransition.model_validate({"id": "next", "inputs_from": {"text": "stderr"}})
         meta = RunScriptMeta(
-            allowed_transitions={make.section_id("next"), make.section_id("done")},
-            goto_on_success=make.section_id("next"),
-            goto_on_failure=make.section_id("done"),
+            allowed_transitions={make.section_id("next")},
+            goto_on_success=success,
+            goto_on_failure=failure,
+            goto_on_code={"2": special},
         )
 
-        assert meta.select_next_operation(0) == make.section_id("next")
+        assert dict(meta.transitions()) == {
+            "goto_on_success": success,
+            "goto_on_failure": failure,
+            "goto_on_code.2": special,
+        }
 
-    def test_select_next_operation__uses_exit_code_specific_transition(self) -> None:
+    @pytest.mark.parametrize(
+        ("exit_code", "field", "target"),
+        [(0, "goto_on_success", "next"), (1, "goto_on_failure", "done"), (2, "goto_on_code.2", "other")],
+    )
+    def test_select_transition__uses_the_route_for_the_exit_code(
+        self, exit_code: int, field: str, target: str
+    ) -> None:
         meta = RunScriptMeta(
-            allowed_transitions={make.section_id("next"), make.section_id("done")},
-            goto_on_success=make.section_id("next"),
-            goto_on_failure=make.section_id("done"),
-            goto_on_code={"2": make.section_id("other")},
+            allowed_transitions={make.section_id("next"), make.section_id("done"), make.section_id("other")},
+            goto_on_success=AutomaticTransition.model_validate("next"),
+            goto_on_failure=AutomaticTransition.model_validate("done"),
+            goto_on_code={"2": AutomaticTransition.model_validate("other")},
         )
 
-        assert meta.select_next_operation(2) == make.section_id("other")
+        route, transition = meta.select_transition(exit_code)
 
-    def test_select_next_operation__falls_back_to_failure_transition(self) -> None:
-        meta = RunScriptMeta(
-            allowed_transitions={make.section_id("next"), make.section_id("done")},
-            goto_on_success=make.section_id("next"),
-            goto_on_failure=make.section_id("done"),
-        )
-
-        assert meta.select_next_operation(1) == make.section_id("done")
+        assert route == field
+        assert transition.id == make.section_id(target)
 
 
 class TestRunScript:
@@ -64,7 +178,15 @@ class TestRunScript:
 
         result = run_script._run_script(prefix + script, timeout=5, project_dir=ProjectRootPath(tmp_path))
 
-        assert result == (script, "", 0)
+        assert result == (script.encode(), b"", 0)
+
+    def test_run_script__preserves_partial_bytes_on_timeout(self, tmp_path: Path, mocker: MockerFixture) -> None:
+        timeout = run_script.subprocess.TimeoutExpired("script", 5, output=b"partial \xc3")
+        mocker.patch.object(run_script.subprocess, "run", side_effect=timeout)
+
+        result = run_script._run_script("#!/bin/sh\n", timeout=5, project_dir=ProjectRootPath(tmp_path))
+
+        assert result == (b"partial \xc3", b"", 124)
 
     def test_markdown_construct_meta__builds_script_meta_and_allowed_transitions(self) -> None:
         source = workspace_make.section_source(
@@ -84,11 +206,12 @@ class TestRunScript:
             section_config=RunScriptConfig(
                 id=make.section_id("start"),
                 kind=make.primitive_kind("donna.primitives.sections.run_script.RunScript"),
-                goto_on_success=make.section_id("next"),
-                goto_on_failure=make.section_id("done"),
-                goto_on_code={"2": make.section_id("other")},
-                save_stdout_to=VariableName("stdout"),
-                save_stderr_to=VariableName("stderr"),
+                goto_on_success=AutomaticTransition.model_validate("next"),
+                goto_on_failure=AutomaticTransition.model_validate("done"),
+                goto_on_code={
+                    "2": AutomaticTransition.model_validate({"id": "other", "inputs_from": {"message": "stderr"}})
+                },
+                outputs_to={ScriptStream.stdout: VariableName("report"), ScriptStream.stderr: VariableName("log")},
                 timeout=5,
             ),
             description="run",
@@ -98,9 +221,13 @@ class TestRunScript:
         meta = result.unwrap()
         assert isinstance(meta, RunScriptMeta)
         assert meta.script == "echo ok"
-        assert meta.save_stdout_to == "stdout"
-        assert meta.save_stderr_to == "stderr"
-        assert meta.select_next_operation(2) == make.section_id("other")
+        assert meta.outputs_to == {
+            ScriptStream.stdout: VariableName("report"),
+            ScriptStream.stderr: VariableName("log"),
+        }
+        _, transition = meta.select_transition(2)
+        assert transition.id == make.section_id("other")
+        assert transition.inputs_from == {VariableName("message"): VariableName("stderr")}
         assert meta.timeout == 5
         assert meta.allowed_transitions == {make.section_id("next"), make.section_id("done"), make.section_id("other")}
 
@@ -120,21 +247,19 @@ class TestRunScript:
 
     @pytest.mark.parametrize("invalid", [" 2 ", "2\t", "02", "+2", "2_0", "-0", "not-an-int"])
     def test_validate_section__collects_transition_config_errors(self, invalid: str) -> None:
+        target = AutomaticTransition.model_validate("next")
         artifact = machine_make.artifact(
             [
+                machine_make.artifact_section(primary=True, meta=WorkflowMeta()),
                 machine_make.artifact_section(
                     id=make.section_id("start"),
                     kind=make.primitive_kind("donna.primitives.sections.run_script.RunScript"),
                     meta=RunScriptMeta(
                         allowed_transitions={make.section_id("next")},
-                        goto_on_code={
-                            "2": make.section_id("next"),
-                            invalid: make.section_id("other"),
-                            "-2": make.section_id("next"),
-                            "0": make.section_id("done"),
-                        },
+                        goto_on_code={"2": target, invalid: target, "-2": target, "0": target},
                     ),
-                )
+                ),
+                finish_section("next"),
             ]
         )
 
@@ -149,13 +274,75 @@ class TestRunScript:
         }
         assert [e.exit_code for e in result.unwrap_err() if isinstance(e, RunScriptInvalidExitCode)] == [invalid]
 
+    @pytest.mark.parametrize("stream", ["stdout", "stderr"])
+    @pytest.mark.parametrize("scope", ["workflow", "script", "inputs"])
+    def test_validate_section__reserves_stream_names_in_script_scope(self, stream: str, scope: str) -> None:
+        name = VariableName(stream)
+        workflow = machine_make.artifact_section(
+            primary=True,
+            kind=make.primitive_kind("donna.lib.workflow"),
+            meta=WorkflowMeta(vars={name: VariableConfig()} if scope == "workflow" else {}),
+        )
+        done = AutomaticTransition.model_validate("done")
+        script = machine_make.artifact_section(
+            id=make.section_id("start"),
+            kind=make.primitive_kind("donna.lib.run_script"),
+            meta=RunScriptMeta(
+                allowed_transitions={done.id},
+                goto_on_success=done,
+                goto_on_failure=done,
+                vars={name: VariableConfig()} if scope == "script" else {},
+                inputs=[name] if scope == "inputs" else [],
+            ),
+        )
+        artifact = machine_make.artifact([workflow, script, finish_section("done")])
+
+        [error] = RunScript().validate_section(artifact, script.id).unwrap_err()
+
+        assert isinstance(error, RunScriptReservedStreamName)
+        assert error.section_id == script.id
+        assert error.variable_name == name
+
+    @pytest.mark.parametrize("target", ["missing", "local", "private", "count"])
+    def test_validate_section__only_publishes_to_workflow_strings(self, target: str) -> None:
+        artifact = output_artifact(target, "report")
+
+        [error] = RunScript().validate_section(artifact, make.section_id("start")).unwrap_err()
+
+        assert isinstance(error, RunScriptInvalidOutput)
+        assert error.artifact_id == artifact.id
+        assert error.section_id == make.section_id("start")
+        assert error.stream == ScriptStream.stdout
+        assert error.variable_name == VariableName(target)
+        assert error.reason
+
+    def test_validate_section__rejects_duplicate_output_target(self) -> None:
+        artifact = output_artifact("report", "report")
+
+        [error] = RunScript().validate_section(artifact, make.section_id("start")).unwrap_err()
+
+        assert isinstance(error, RunScriptDuplicateOutputTarget)
+        assert error.artifact_id == artifact.id
+        assert error.section_id == make.section_id("start")
+        assert error.variable_name == VariableName("report")
+
     def test_execute_section__stores_outputs_and_adds_selected_next_work_unit(self, mocker: MockerFixture) -> None:
         machine_context = MachineServices(state=machine_make.mutable_state(tasks=[machine_make.task()]).freeze())
         unit = machine_make.work_unit(operation_id=make.operation_id("start"))
         emitter = machine_context.output
-        run = mocker.patch.object(run_script, "_run_script", return_value=("  stdout\n", "\tstderr ", 2))
+        run = mocker.patch.object(run_script, "_run_script", return_value=(b"  stdout\n", b"\tstderr ", 2))
         artifact = machine_make.artifact(
             [
+                machine_make.artifact_section(
+                    primary=True,
+                    kind=make.primitive_kind("donna.lib.workflow"),
+                    meta=WorkflowMeta(
+                        vars={
+                            VariableName("stdout_key"): VariableConfig(),
+                            VariableName("stderr_key"): VariableConfig(),
+                        }
+                    ),
+                ),
                 machine_make.artifact_section(
                     id=make.section_id("start"),
                     kind=make.primitive_kind("donna.primitives.sections.run_script.RunScript"),
@@ -167,13 +354,18 @@ class TestRunScript:
                             make.section_id("other"),
                         },
                         script="#!/bin/sh\n  echo ok\n",
-                        save_stdout_to=VariableName("stdout_key"),
-                        save_stderr_to=VariableName("stderr_key"),
-                        goto_on_success=make.section_id("next"),
-                        goto_on_failure=make.section_id("done"),
-                        goto_on_code={"2": make.section_id("other")},
+                        outputs_to={
+                            ScriptStream.stdout: VariableName("stdout_key"),
+                            ScriptStream.stderr: VariableName("stderr_key"),
+                        },
+                        goto_on_success=AutomaticTransition.model_validate("next"),
+                        goto_on_failure=AutomaticTransition.model_validate("done"),
+                        goto_on_code={"2": AutomaticTransition.model_validate("other")},
                     ),
-                )
+                ),
+                finish_section("next"),
+                finish_section("done"),
+                finish_section("other", "stdout_key"),
             ]
         )
 
@@ -212,16 +404,69 @@ class TestRunScript:
         assert isinstance(changes[2], ChangeAddWorkUnit)
         assert changes[2].operation_id == machine_make.ARTIFACT_ID + ":other"
 
+    def test_execute_section__reads_published_values_before_overwriting_workflow_input(self, tmp_path: Path) -> None:
+        task = machine_make.task().replace(context={"result": "previous"})
+        state = machine_make.mutable_state(tasks=[task])
 
-class TestCoerceOutput:
-    def test_returns_empty_string_for_missing_output(self) -> None:
-        assert _coerce_output(None) == ""
+        changes = execute_transfer(tmp_path, task, exit_code=0).unwrap()
+        state.apply_changes(changes)
 
-    def test_decodes_bytes_as_utf8_with_replacement(self) -> None:
-        assert _coerce_output(b"ok \xff") == "ok \ufffd"
+        assert state.tasks[0].context == {"result": "diagnostics"}
+        [visit] = state.work_units
+        assert visit.operation_id == make.operation_id("done")
+        assert visit.context == {"message": "report", "stdout": ""}
 
-    def test_returns_string_output_unchanged(self) -> None:
-        assert _coerce_output("ok") == "ok"
+    @pytest.mark.parametrize(
+        ("output", "message", "result"),
+        [(r"printf '  \n' >&2", "", "  \n"), (r"printf '  é\r\n\r'", "  é\r\n\r", "")],
+    )
+    def test_execute_section__preserves_empty_streams_whitespace_and_line_endings(
+        self, tmp_path: Path, output: str, message: str, result: str
+    ) -> None:
+        task = machine_make.task().replace(context={"result": "previous"})
+        state = machine_make.mutable_state(tasks=[task])
+
+        state.apply_changes(execute_transfer(tmp_path, task, exit_code=0, output=output).unwrap())
+
+        assert state.work_units[0].context["message"] == message
+        assert state.tasks[0].context["result"] == result
+
+    def test_execute_section__ignores_invalid_utf8_on_an_unselected_route(self, tmp_path: Path) -> None:
+        task = machine_make.task()
+        state = machine_make.mutable_state(tasks=[task])
+
+        changes = execute_transfer(tmp_path, task, exit_code=2, output=r"printf '\377' >&2").unwrap()
+        state.apply_changes(changes)
+
+        assert state.tasks[0].context == {"result": ""}
+        assert state.work_units[0].operation_id == make.operation_id("stop")
+
+    @pytest.mark.parametrize(
+        ("output", "stream"),
+        [(r"printf '\377'", ScriptStream.stdout), (r"printf ok && printf '\377' >&2", ScriptStream.stderr)],
+    )
+    def test_execute_section__rejects_invalid_utf8_in_published_or_forwarded_streams(
+        self, tmp_path: Path, output: str, stream: ScriptStream
+    ) -> None:
+        task = machine_make.task().replace(context={"result": "previous"})
+
+        [error] = execute_transfer(tmp_path, task, exit_code=0, output=output).unwrap_err()
+
+        assert isinstance(error, RunScriptOutputDecodeFailed)
+        assert error.artifact_id == machine_make.ARTIFACT_ID
+        assert error.section_id == make.section_id("start")
+        assert error.stream == stream
+        assert isinstance(error.cause, UnicodeDecodeError)
+        assert task.context == {"result": "previous"}
+
+    def test_execute_section__unassigned_source_preserves_output_targets(self, tmp_path: Path) -> None:
+        task = machine_make.task().replace(context={"result": "previous"})
+
+        [error] = execute_transfer(tmp_path, task, exit_code=1).unwrap_err()
+
+        assert isinstance(error, UnassignedTransitionSource)
+        assert error.field == "goto_on_failure"
+        assert task.context == {"result": "previous"}
 
 
 __all__ = ["runtime_settings"]

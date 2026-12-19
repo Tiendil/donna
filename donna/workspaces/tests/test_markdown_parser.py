@@ -105,7 +105,7 @@ class TestMarkdownSectionMixin:
                 config={
                     "id": "capture",
                     "kind": "donna.lib.run_script",
-                    "save_stdout_to": "bad{name}",
+                    "outputs_to": {"stdout": "bad{name}"},
                     "goto_on_code": {"2": "42"},
                     "timeout": "bad",
                 },
@@ -122,7 +122,7 @@ class TestMarkdownSectionMixin:
         assert isinstance(timeout.cause, pydantic.ValidationError)
 
         for error, field, expected in (
-            (capture, "save_stdout_to", InvalidIdentifierFormat(id_type="VariableName", value="bad{name}")),
+            (capture, "outputs_to.stdout", InvalidIdentifierFormat(id_type="VariableName", value="bad{name}")),
             (target, "goto_on_code.2", InvalidIdentifierFormat(id_type="SectionId", value="42")),
         ):
             assert isinstance(error, InvalidIdentifierFormat)
@@ -239,6 +239,7 @@ class TestConstructArtifactFromMarkdownSource:
             ("finish", "[contract]\noutputs = []", "contract.outputs"),
             ("finish", '[contract]\ninputs = "count"', "contract.inputs"),
             ("finish", "[contract]\ninputs = [42]", "contract.inputs.0"),
+            ("run_script", 'outputs_to = { other = "result" }', "outputs_to.other.[key]"),
         ],
     )
     def test_rejects_invalid_h2_fields(self, kind: str, config: str, field: str) -> None:

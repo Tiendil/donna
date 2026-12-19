@@ -1,11 +1,15 @@
+from collections.abc import Mapping
 from typing import cast
 
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 
 from donna.core import errors as core_errors
 from donna.domain.ids import VariableName
+from donna.machine.tasks import WorkUnit
 from donna.machine.templates import Directive, PreparedDirectiveResult
 from donna.machine.templates_context import DirectiveContext
+
+_MISSING = object()
 
 
 class EnvironmentError(core_errors.EnvironmentError):
@@ -56,13 +60,12 @@ class TaskVariable(Directive):
             f"of the task variable '{variable_name}' donna$$"
         )
 
+    @unwrap_to_error
     def render_execute(self, context: DirectiveContext, *argv: object) -> Result[object]:
         variable_name = cast(VariableName, argv[0])
-        task_context = self._resolve_task_context(context)
-        if task_context is None:
-            return Err([TaskVariableTaskContextMissing()])
+        variable = self._resolve_variable(context, variable_name).unwrap()
 
-        if variable_name not in task_context:
+        if variable is _MISSING:
             # Since we render the whole artifact, instead of a particular executed section
             # some variables may be missing
             # TODO: we may want to timprove this behavior later to avoid possible confusion
@@ -72,15 +75,18 @@ class TaskVariable(Directive):
                 "stop your work and notify developer about the problems in workflow donna$$"
             )
 
-        return Ok(task_context[variable_name])
+        return Ok(variable)
 
-    def _resolve_task_context(self, context: DirectiveContext) -> dict[str, object] | None:
+    def _resolve_variable(self, context: DirectiveContext, variable_name: VariableName) -> Result[object]:
+        unit = context.get("current_work_unit")
+        if isinstance(unit, WorkUnit):
+            value = unit.context.get(variable_name, _MISSING)
+            if value is not _MISSING:
+                return Ok(value)
+
         task = context.get("current_task")
-        if task is not None and hasattr(task, "context"):
-            return cast(dict[str, object], task.context)
+        variables = getattr(task, "context", context.get("task_context"))
+        if not isinstance(variables, Mapping):
+            return Err([TaskVariableTaskContextMissing()])
 
-        task_context = context.get("task_context")
-        if isinstance(task_context, dict):
-            return cast(dict[str, object], task_context)
-
-        return None
+        return Ok(variables.get(variable_name, _MISSING))

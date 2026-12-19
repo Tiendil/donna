@@ -56,6 +56,10 @@ Use full artifact section ids when completing action requests. Use local section
 ````markdown
 # Example Workflow
 
+```toml donna
+[vars.current_time]
+```
+
 This workflow checks the current time, asks the agent whether it is tea time, and branches on the answer.
 
 ## Get Current Time
@@ -63,7 +67,7 @@ This workflow checks the current time, asks the agent whether it is tea time, an
 ```toml donna
 id = "get_current_time"
 kind = "donna.lib.run_script"
-save_stdout_to = "current_time"
+outputs_to = { stdout = "current_time" }
 goto_on_success = "ask_about_tea"
 goto_on_failure = "finish"
 ```
@@ -217,8 +221,7 @@ The supported types are `string`, `integer`, `float`, `decimal`, `date` and `dat
 `x` uses the implicit `string` type and `y` has no default.
 Donna checks defaults when loading the workflow. Quote fractional decimal defaults, for example `default = "12.3400"`, to preserve precision.
 
-Donna currently validates these lists and declarations and keeps them as workflow metadata.
-Execution does not yet use them to accept caller values, return results, set values for `task_variable` or change script captures.
+Donna validates the workflow contract.
 
 ## Operation Sections
 
@@ -258,7 +261,10 @@ The list defaults to empty, preserves order and rejects duplicate names.
 Listing `x` here leaves the workflow's startup inputs unchanged.
 Only the workflow can declare `outputs`.
 
-Donna validates local declarations and inputs and stores them as operation metadata. Execution does not yet use them.
+Each visit has its own local values. A `run_script` transition can pass a value to the next operation through `inputs_from`.
+Reusing a local name in two operations does not pass its value between them.
+Only script transitions currently initialize destination inputs and local defaults.
+Workflow startup, `output` and action completion still queue operations without these assignments.
 
 ### `request_action`
 
@@ -294,16 +300,25 @@ Rules:
 
 Use `donna.lib.run_script` for deterministic checks or commands that Donna can run without agent judgment.
 
+Each script produces two built-in strings, `stdout` and `stderr`. They belong to the current visit.
+Use them directly in the script's output or transition bindings.
+Donna reserves these names in the workflow's H1 variables, the script's H2 variables and the script's `contract.inputs`.
+
+- To pass a stream on one route, set `inputs_from` on that transition. The key names the destination input.
+- To save a stream in a workflow variable on every exit, set `outputs_to` on the script. The key names the stream.
+
+This excerpt passes the error output to `fix_tests` only on failure. It omits the `finish` operation.
+
 ````markdown
+# Check the project
+
 ## Run Tests
 
 ```toml donna
 id = "run_tests"
 kind = "donna.lib.run_script"
-save_stdout_to = "test_stdout"
-save_stderr_to = "test_stderr"
 goto_on_success = "finish"
-goto_on_failure = "fix_tests"
+goto_on_failure = { id = "fix_tests", inputs_from = { output = "stderr" } }
 timeout = 120
 ```
 
@@ -311,17 +326,54 @@ timeout = 120
 #!/usr/bin/env bash
 ./bin/test.sh
 ```
+
+## Fix Tests
+
+```toml donna
+id = "fix_tests"
+kind = "donna.lib.request_action"
+
+[vars.output]
+
+[contract]
+inputs = ["output"]
+```
+
+```text
+{{ donna.lib.task_variable("output") }}
+```
+
+Fix the failure, then `{{ donna.lib.goto("run_tests") }}`.
 ````
 
 Fields:
 
-- `goto_on_success`: required operation id for exit code `0`.
-- `goto_on_failure`: required fallback operation id for non-zero exit codes.
-- `goto_on_code`: optional TOML table mapping specific non-zero exit codes to operation ids.
-- `save_stdout_to` names the optional task variable that receives stdout.
-- `save_stderr_to` names the optional task variable that receives stderr.
+- `goto_on_success` selects the required transition for exit code `0`.
+- `goto_on_failure` selects the required fallback transition for non-zero exit codes.
+- `goto_on_code` optionally maps specific non-zero exit codes to transitions.
+- `outputs_to` optionally maps one or both streams to distinct string variables declared in H1. The default is an empty mapping.
 - `timeout`: optional timeout in seconds, default `60`.
 - `fsm_mode`: optional, default `normal`.
+
+For example, the following setting saves both streams on success, failure and timeout.
+Declare `log` and `diagnostics` in H1. Neither needs to appear in `contract.inputs`.
+
+```toml
+outputs_to = { stdout = "log", stderr = "diagnostics" }
+```
+
+Each script transition accepts a local operation id or a table with `id` and `inputs_from`.
+A bare id passes no bindings. Each value in `inputs_from` names a built-in stream or a variable in the script or workflow.
+The source and destination input must have the same type.
+If a source variable has no assigned value, `inputs_from` can read its declared default.
+Reading that default alone does not save it for `task_variable`.
+
+Donna checks every route before running the script. Invalid bindings prevent the workflow from starting.
+Supply a binding for each local input that has no default.
+Donna prepares the `outputs_to` assignments before reading the selected route's sources.
+If you omit a binding for a destination input that names a workflow variable, that variable must have a value at this point.
+Donna reads all sources before assigning any inputs. A binding can replace a workflow value just assigned by `outputs_to`.
+An explicit binding needs an assigned source even if the input has a default.
 
 Example with exit-code-specific routing:
 
@@ -342,11 +394,15 @@ Execution behavior:
 - The script runs from the Donna project root.
 - The process inherits the environment.
 - Stdin is closed.
-- Stdout and stderr are captured.
+- Donna decodes only streams used by `outputs_to` or the selected transition. They must be valid UTF-8.
+- Donna preserves whitespace and line endings. An empty stream supplies an empty string, even when the target has a default.
 - A timeout returns exit code `124`.
 - Donna queues the selected next operation automatically.
 
-Script output is not automatically shown to the agent. Save it to task context and read it with `donna.lib.task_variable` in a later request action.
+If decoding fails or a source has no value after the script runs, Donna saves none of the assignments and leaves the script queued.
+Running `donna -p llm continue` repeats the script and can repeat its external effects.
+The receiving operation can read its own input or the saved workflow variable with `donna.lib.task_variable`.
+Pending action requests preserve the rendered text. When retrying a queued operation in a later command, Donna currently reloads saved `decimal`, `date` and `datetime` values as strings.
 
 ### `output`
 
@@ -530,9 +586,9 @@ The argument is a local section id, not a full artifact section id.
 
 ### `task_variable`
 
-`{{ donna.lib.task_variable("name") }}` inserts a value saved in the current task context.
+`{{ donna.lib.task_variable("name") }}` inserts a local value for the current visit or a workflow value.
 
-Use it to show the agent output captured by earlier automated operations, especially `run_script` operations with `save_stdout_to` or `save_stderr_to`.
+Use it to show the agent a script's output passed through `inputs_from` or saved through `outputs_to`.
 
 Example:
 
@@ -542,11 +598,12 @@ Example:
 ```
 ````
 
-Pass the same variable name as the earlier operation, using a single string argument.
-For example, the directive above reads the value saved by this setting.
+Pass a single string with the variable name visible in the receiving operation.
+For a local input, use the key from `inputs_from`, such as `output` in the `fix_tests` example.
+For a workflow variable declared in H1, the directive above reads the value saved by this setting.
 
 ```toml
-save_stdout_to = "test_stdout"
+outputs_to = { stdout = "test_stdout" }
 ```
 
 ### `path`
@@ -699,8 +756,8 @@ If an action request cannot transition to the chosen operation:
 
 If a script failure output is missing from a later request action:
 
-1. Check `save_stdout_to` and `save_stderr_to` keys.
-2. Check that `task_variable` uses the exact same key.
+1. Check which stream the script wrote to and which route its exit code selected.
+2. For `inputs_from`, use the destination input name in `task_variable`. For `outputs_to`, use the workflow variable name.
 3. Check that the operation reading the variable runs after the script operation.
 
 ## Workflow Checklist
@@ -715,6 +772,6 @@ Before considering a workflow ready:
 6. Every final operation is `donna.lib.finish` or has `fsm_mode = "final"` with no transitions.
 7. Every `request_action` gives the agent clear completion choices.
 8. Every `run_script` has success and failure routing.
-9. Script output needed by the agent is saved and later read from task context.
+9. Script output needed by the agent reaches the correct operation through an input binding or a workflow variable.
 10. `donna -p llm validate <workflow-id>` succeeds.
 11. `donna -p llm render <workflow-id> --mode view` is readable by an agent.
