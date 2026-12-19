@@ -1,6 +1,7 @@
 from typing import ClassVar
 
 from donna.core import errors as core_errors
+from donna.domain.entities import VariableTypeName
 
 
 class InternalError(core_errors.InternalError):
@@ -42,3 +43,19 @@ class InvalidIdFormat(EnvironmentError):
     ]
     id_type: str
     value: str
+
+
+class InvalidVariableDefault(EnvironmentError):
+    code: str = "donna.domain.invalid_variable_default"
+    message: str = "Invalid default for a variable of type `{error.variable_type}`."
+    ways_to_fix: list[str] = ["Use {error.expected} as the default."]
+    variable_type: VariableTypeName
+    expected: str
+
+
+class InvalidVariableText(EnvironmentError):
+    code: str = "donna.domain.invalid_variable_text"
+    message: str = "Invalid text for a variable of type `{error.variable_type}`."
+    ways_to_fix: list[str] = ["Supply {error.expected}."]
+    variable_type: VariableTypeName
+    expected: str
