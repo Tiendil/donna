@@ -261,10 +261,23 @@ The list defaults to empty, preserves order and rejects duplicate names.
 Listing `x` here leaves the workflow's startup inputs unchanged.
 Only the workflow can declare `outputs`.
 
-Each visit has its own local values. A `run_script` transition can pass a value to the next operation through `inputs_from`.
+Each visit has its own local values.
 Reusing a local name in two operations does not pass its value between them.
-Only script transitions currently initialize destination inputs and local defaults.
-Workflow startup, `output` and action completion still queue operations without these assignments.
+Transitions from `run_script` and `output` initialize destination inputs and local defaults.
+Workflow startup and action completion still queue operations without these assignments.
+
+### Automatic Transitions
+
+For `run_script` and `output`, use a local operation id to continue without passing values, or a table with `id` and `inputs_from` to pass values.
+Each key in `inputs_from` names a destination input. Its value names a variable in the current operation or workflow.
+The source and destination input must have the same type.
+Only a script can also use its built-in streams as sources.
+
+Supply a binding for each local input that has no default.
+If the destination lists a workflow variable in `contract.inputs`, you can omit its binding when the variable already has a value or a default.
+Donna reads all sources before assigning any inputs. An explicit binding needs a source value even if the destination has a default.
+If a source variable has no assigned value, `inputs_from` can read its declared default.
+Reading that default alone does not save it for `task_variable`.
 
 ### `request_action`
 
@@ -362,18 +375,9 @@ Declare `log` and `diagnostics` in H1. Neither needs to appear in `contract.inpu
 outputs_to = { stdout = "log", stderr = "diagnostics" }
 ```
 
-Each script transition accepts a local operation id or a table with `id` and `inputs_from`.
-A bare id passes no bindings. Each value in `inputs_from` names a built-in stream or a variable in the script or workflow.
-The source and destination input must have the same type.
-If a source variable has no assigned value, `inputs_from` can read its declared default.
-Reading that default alone does not save it for `task_variable`.
-
 Donna checks every route before running the script. Invalid bindings prevent the workflow from starting.
-Supply a binding for each local input that has no default.
 Donna prepares the `outputs_to` assignments before reading the selected route's sources.
-If you omit a binding for a destination input that names a workflow variable, that variable must have a value at this point.
-Donna reads all sources before assigning any inputs. A binding can replace a workflow value just assigned by `outputs_to`.
-An explicit binding needs an assigned source even if the input has a default.
+A binding can replace a workflow value just assigned by `outputs_to`.
 
 Example with exit-code-specific routing:
 
@@ -417,12 +421,59 @@ next_operation_id = "next_step"
 ```
 ````
 
-Fields:
+Every `output` operation requires `next_operation_id`. It accepts a local operation id or a table with `id` and `inputs_from`.
+The optional `fsm_mode` defaults to `normal`.
 
-- `next_operation_id`: required operation id to queue after submitting the section body for output.
-- `fsm_mode`: optional, default `normal`.
+For example, a script can send its stdout to `show_report` with this setting.
 
-A reachable `output` operation must have `next_operation_id`.
+```toml
+goto_on_success = { id = "show_report", inputs_from = { report = "stdout" } }
+```
+
+These two operations display the report and pass a copy to `finish` as its local input `summary`.
+
+````markdown
+## Show Report
+
+```toml donna
+id = "show_report"
+kind = "donna.lib.output"
+next_operation_id = { id = "finish", inputs_from = { summary = "report" } }
+
+[vars.report]
+
+[contract]
+inputs = ["report"]
+```
+
+Report from the script
+
+```text
+{{ donna.lib.task_variable("report") }}
+```
+
+## Finish
+
+```toml donna
+id = "finish"
+kind = "donna.lib.finish"
+
+[vars.summary]
+
+[contract]
+inputs = ["summary"]
+```
+
+Review complete.
+
+```text
+{{ donna.lib.task_variable("summary") }}
+```
+````
+
+If a required value is unavailable at execution, Donna leaves `output` queued with its current values.
+It emits no message from that operation and applies no destination assignments.
+`donna -p llm continue` retries the same visit.
 
 ### `finish`
 

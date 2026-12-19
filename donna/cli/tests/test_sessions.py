@@ -43,6 +43,90 @@ class TestStatus:
 
 class TestRun:
     @pytest.fixture
+    def report_workflow(self, tmp_path: pathlib.Path) -> pathlib.Path:
+        path = tmp_path / "workflows/report.donna.md"
+        path.parent.mkdir()
+        path.write_text(
+            """# Check results
+
+```toml donna
+[vars.pending]
+```
+
+## Check
+```toml donna
+id = "check"
+kind = "donna.lib.run_script"
+goto_on_success = { id = "show", inputs_from = { report = "stdout" } }
+goto_on_failure = { id = "show", inputs_from = { report = "stderr" } }
+```
+```sh donna script
+#!/bin/sh
+printf 'Tests passed'
+```
+
+## Show
+```toml donna
+id = "show"
+kind = "donna.lib.output"
+next_operation_id = { id = "finish", inputs_from = { summary = "report" } }
+[vars.report]
+[contract]
+inputs = ["report"]
+```
+Report: {{ donna.lib.task_variable("report") }}
+
+## Finish
+```toml donna
+id = "finish"
+kind = "donna.lib.finish"
+[vars.summary]
+[contract]
+inputs = ["summary"]
+```
+Summary: {{ donna.lib.task_variable("summary") }}
+""",
+            encoding="utf-8",
+        )
+        return path
+
+    def test_output_forwards_a_local_script_result_to_finish(
+        self, tmp_path: pathlib.Path, report_workflow: pathlib.Path
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+
+        result = helpers.invoke([*options, "run", str(report_workflow)])
+
+        assert result.exit_code == 0, result.exception
+        records = helpers.json_lines(result.stdout)
+        report, summary, status = [record for record in records if "content" in record]
+        assert report["content"] == "Report: Tests passed\n"
+        assert summary["content"] == "Summary: Tests passed\n"
+        assert status["tasks"] == 0
+
+    def test_failed_output_transition_keeps_the_visit_and_its_local_values_queued(
+        self, tmp_path: pathlib.Path, report_workflow: pathlib.Path
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        source = report_workflow.read_text(encoding="utf-8")
+        report_workflow.write_text(source.replace('summary = "report"', 'summary = "pending"'), encoding="utf-8")
+
+        result = helpers.invoke([*options, "run", str(report_workflow)])
+
+        assert result.exit_code == 3, result.exception
+        records = helpers.json_lines(result.stdout)
+        [error] = [record for record in records if "content" in record]
+        assert error["type"] == "error"
+        assert error["code"] == "donna.workflows.unassigned_transition_source"
+        assert error["field"] == "next_operation_id"
+        assert error["variable_name"] == "pending"
+        state = json.loads((tmp_path / ".session/donna/state.json").read_bytes())
+        [visit] = state["work_units"]
+        assert visit["operation_id"] == "@/workflows/report.donna.md:show"
+        assert visit["variables"] == {"report": {"type": "string", "value": "Tests passed"}}
+        assert state["tasks"][0]["variables"] == {}
+
+    @pytest.fixture
     def script_workflow(self, tmp_path: pathlib.Path) -> pathlib.Path:
         path = tmp_path / "workflows" / "script.donna.md"
         path.parent.mkdir()
