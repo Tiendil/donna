@@ -124,6 +124,7 @@ Primitive is a Python object that is used to interpret the content of an artifac
 Read `donna -p llm skill workflows` for a deeper explanation.
 
 Explicit section config always wins over these defaults.
+Both explicit and inherited kinds must support the section's heading level.
 
 Most projects should not change `defaults`. Change these fields only when a project intentionally uses custom Donna primitives or a different artifact convention.
 

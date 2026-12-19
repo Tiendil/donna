@@ -10,18 +10,17 @@ from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import BUILTIN_TYPES, DecimalType, IntegerType, StringType
 from donna.machine.artifacts import ArtifactSection
 from donna.machine.changes import ChangeAddWorkUnit
-from donna.machine.errors import ArtifactSectionNotFound
+from donna.machine.errors import ArtifactSectionNotFound, UnknownVariableType
 from donna.machine.operations import FsmMode, OperationMeta
 from donna.machine.tests import make as machine_make
 from donna.primitives.artifacts.workflow import (
     DuplicateVariableReference,
     FinalOperationHasTransitions,
+    LocalVariableShadowsWorkflowVariable,
     NoOutgoingTransitions,
     SectionIsNotAnOperation,
     StartOperationMissing,
     UndeclaredWorkflowVariable,
-    UnknownVariableType,
-    VariableConfig,
     Workflow,
     WorkflowConfig,
     WorkflowMeta,
@@ -32,6 +31,7 @@ from donna.primitives.artifacts.workflow import (
 )
 from donna.primitives.tests import make
 from donna.workspaces.errors import MarkdownInvalidSectionConfig
+from donna.workspaces.markdown import SectionSource
 from donna.workspaces.markdown_parser import construct_sections_from_markdown
 from donna.workspaces.tests import make as workspace_make
 
@@ -44,6 +44,12 @@ def construct_workflow(config: str, *, primary: bool = True) -> Result[ArtifactS
     )
     return Workflow().markdown_construct_section(
         machine_make.ARTIFACT_ID, source, source.config(artifact_id=machine_make.ARTIFACT_ID).unwrap(), primary=primary
+    )
+
+
+def operation_source(config: str, body: str = "") -> SectionSource:
+    return workspace_make.section_source_from_markdown(
+        f"# Review\n\n## Step\n\n```toml donna\n{config}\n```\n\n{body}", section_index=1
     )
 
 
@@ -103,20 +109,6 @@ class TestFindWorkflowSections:
         sections = find_workflow_sections(make.section_id("start"), artifact)
 
         assert sections == {make.section_id("start"), make.section_id("next"), make.section_id("other")}
-
-
-class TestVariableConfig:
-    @pytest.mark.parametrize("name", ["string", "integer", "float", "decimal", "date", "datetime"])
-    def test_resolve_type__selects_registered_instance(self, name: str) -> None:
-        declaration = VariableConfig.model_validate({"type": name})
-
-        assert declaration.type is BUILTIN_TYPES[VariableTypeName(name)]
-
-    def test_resolve_type__omission_selects_string(self) -> None:
-        declaration = VariableConfig.model_validate({})
-
-        assert declaration.type is BUILTIN_TYPES[StringType.name]
-        assert declaration.default is None
 
 
 class TestWorkflowConfig:
@@ -337,6 +329,59 @@ class TestWorkflow:
         assert isinstance(change, ChangeAddWorkUnit)
         assert change.task_id == machine_make.TASK_ID
         assert change.operation_id == make.operation_id("start")
+
+    def test_validate_section__allows_different_operations_to_reuse_a_local_name(self) -> None:
+        header = construct_workflow("[vars.Result]").unwrap()
+        sources = [
+            operation_source(
+                'id = "ask"\nkind = "donna.lib.request_action"\n[vars.result]', "$$donna goto show donna$$"
+            ),
+            operation_source(
+                'id = "show"\nkind = "donna.lib.output"\nnext_operation_id = "run"\n[vars.result]\ndefault = "hello"'
+            ),
+            operation_source(
+                'id = "run"\nkind = "donna.lib.run_script"\ngoto_on_success = "done"\ngoto_on_failure = "done"\n'
+                '[vars.result]\ntype = "integer"\ndefault = 0',
+                "```sh donna script\ntrue\n```\n",
+            ),
+            operation_source('id = "done"\n[vars.result]\ntype = "decimal"\ndefault = "12.3400"'),
+        ]
+        operations = construct_sections_from_markdown(
+            machine_make.ARTIFACT_ID, sources, default_section_kind=make.primitive_kind("donna.lib.finish")
+        ).unwrap()
+        artifact = machine_make.artifact([header, *operations])
+
+        assert Workflow().validate_section(artifact, header.id).is_ok()
+        expected = [
+            (StringType.name, None),
+            (StringType.name, "hello"),
+            (IntegerType.name, 0),
+            (DecimalType.name, Decimal("12.3400")),
+        ]
+        for operation, (name, default) in zip(operations, expected, strict=True):
+            assert isinstance(operation.meta, OperationMeta)
+            declaration = operation.meta.vars[VariableName("result")]
+            assert declaration.type is BUILTIN_TYPES[name]
+            assert declaration.default == default
+
+    def test_validate_section__reports_local_conflicts_even_in_unreachable_operations(self) -> None:
+        header = construct_workflow('[vars.pending]\n[vars.status]\ndefault = "ready"').unwrap()
+        sources = [
+            operation_source('id = "start"\n[vars.status]'),
+            operation_source('id = "unused"\n[vars.pending]'),
+        ]
+        operations = construct_sections_from_markdown(
+            machine_make.ARTIFACT_ID, sources, default_section_kind=make.primitive_kind("donna.lib.finish")
+        ).unwrap()
+        artifact = machine_make.artifact([header, *operations])
+
+        errors = Workflow().validate_section(artifact, header.id).unwrap_err()
+
+        for error, (section, name) in zip(errors, (("start", "status"), ("unused", "pending")), strict=True):
+            assert isinstance(error, LocalVariableShadowsWorkflowVariable)
+            assert error.artifact_id == artifact.id
+            assert error.section_id == SectionId(section)
+            assert error.variable_name == VariableName(name)
 
     def test_validate_section__accepts_connected_workflow_ending_in_final_operation(self) -> None:
         artifact = machine_make.artifact(

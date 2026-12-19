@@ -1,14 +1,40 @@
+import pydantic
 from llm_tool_cli.core.entities import BaseEntity
-from llm_tool_cli.core.errors import EnvironmentErrors
+from llm_tool_cli.core.errors import EnvironmentErrors, FieldValidationError
 from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.protocol.logic_cells import EnvironmentErrorCell
 
 from donna.domain.artifact_ids import ArtifactId
+from donna.domain.entities import VariableDeclaration, VariableType, VariableTypeName
 from donna.domain.ids import SectionId
 from donna.domain.python_path import PythonPath
+from donna.domain.variable_types import BUILTIN_TYPES, StringType
 from donna.machine.caches import caches
-from donna.machine.errors import ArtifactPrimarySectionMissing, ArtifactSectionNotFound, MultiplePrimarySectionsError
+from donna.machine.errors import (
+    ArtifactPrimarySectionMissing,
+    ArtifactSectionNotFound,
+    MultiplePrimarySectionsError,
+    UnknownVariableType,
+)
 from donna.protocol import ArtifactStatusCell
+
+
+class VariableConfig(VariableDeclaration[object]):
+    """Resolve the TOML type name before the declaration parses its default."""
+
+    type: VariableType[object] = pydantic.Field(default=StringType.name, validate_default=True)
+
+    @pydantic.field_validator("type", mode="before")
+    @classmethod
+    def resolve_type(cls, value: object) -> object:
+        if not isinstance(value, str):
+            raise ValueError("The variable type must be a string.")
+
+        name = VariableTypeName(value)
+        variable_type = BUILTIN_TYPES.get(name)
+        if variable_type is None:
+            raise FieldValidationError(UnknownVariableType(variable_type=name))
+        return variable_type
 
 
 class ArtifactSectionConfig(BaseEntity):

@@ -8,8 +8,8 @@ from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import SectionId
 from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta
 from donna.machine.operations import FsmMode, OperationConfig, OperationKind, OperationMeta
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
 from donna.workspaces import markdown
-from donna.workspaces.markdown_parser import MarkdownSectionMixin
 
 if TYPE_CHECKING:
     from donna.machine.changes import Change
@@ -20,7 +20,7 @@ class FinishWorkflowConfig(OperationConfig):
     fsm_mode: Literal[FsmMode.final] = FsmMode.final
 
 
-class FinishWorkflow(MarkdownSectionMixin, OperationKind):
+class FinishWorkflow(MarkdownTailSectionMixin, OperationKind):
     @unwrap_to_error
     def execute_section(
         self, task: "Task", unit: "WorkUnit", artifact: Artifact, section_id: SectionId
@@ -44,4 +44,4 @@ class FinishWorkflow(MarkdownSectionMixin, OperationKind):
         primary: bool = False,
     ) -> Result[ArtifactSectionMeta]:
         finish_config = cast(FinishWorkflowConfig, section_config)
-        return Ok(OperationMeta(fsm_mode=finish_config.fsm_mode, allowed_transitions=set()))
+        return Ok(OperationMeta(fsm_mode=finish_config.fsm_mode, vars=finish_config.vars, allowed_transitions=set()))

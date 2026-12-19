@@ -1,0 +1,68 @@
+import pytest
+from llm_tool_cli.config.tests.fixtures import project_settings
+
+from donna.machine.operations import OperationMeta
+from donna.machine.templates import RENDER_CONTEXT_VIEW
+from donna.primitives.sections.finish_workflow import FinishWorkflow
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TailSectionOutsideH2
+from donna.primitives.tests import make
+from donna.workspaces.markdown import SectionLevel
+from donna.workspaces.markdown_parser import construct_artifact_from_markdown_source
+from donna.workspaces.tests import make as workspace_make
+from donna.workspaces.tests.fixtures import default_workspace_config
+
+__all__ = ["default_workspace_config", "project_settings"]
+
+
+class TestMarkdownTailSectionMixin:
+    def test_markdown_construct_section__rejects_untitled_h1_before_config_validation(self) -> None:
+        source = workspace_make.section_source(level=SectionLevel.h1, title=None)
+
+        result = MarkdownTailSectionMixin().markdown_construct_section(workspace_make.ARTIFACT_ID, source, {})
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, TailSectionOutsideH2)
+        assert error.section_title == "<untitled>"
+
+    @pytest.mark.usefixtures("project_settings", "default_workspace_config")
+    @pytest.mark.parametrize(
+        ("config", "default_kind"),
+        [
+            ('kind = "donna.lib.finish"', "workflow"),
+            ('kind = "donna.lib.request_action"\nid = 42', "workflow"),
+            ('kind = "donna.lib.output"\n[vars]', "workflow"),
+            ('kind = "donna.lib.run_script"\n[vars.count]\ntype = "unknown"', "workflow"),
+            ('kind = "donna.lib.text"\n[vars]', "workflow"),
+            ("", "finish"),
+            ("", "text"),
+            ("id = 42", "text"),
+        ],
+    )
+    def test_markdown_construct_section__rejects_explicit_and_default_tail_kinds_on_h1(
+        self, config: str, default_kind: str
+    ) -> None:
+        result = construct_artifact_from_markdown_source(
+            workspace_make.ARTIFACT_ID,
+            f"# Review\n\n```toml donna\n{config}\n```\n",
+            RENDER_CONTEXT_VIEW,
+            default_section_kind=make.primitive_kind("donna.lib.text"),
+            default_primary_section_kind=make.primitive_kind(f"donna.lib.{default_kind}"),
+            default_primary_section_id=make.section_id("primary"),
+        )
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, TailSectionOutsideH2)
+        assert error.artifact_id == workspace_make.ARTIFACT_ID
+        assert error.section_title == "Review"
+
+    def test_markdown_construct_section__builds_h2_operation(self) -> None:
+        result = FinishWorkflow().markdown_construct_section(
+            workspace_make.ARTIFACT_ID,
+            workspace_make.section_source(level=SectionLevel.h2),
+            {"id": "done", "kind": "donna.lib.finish"},
+        )
+
+        section = result.unwrap()
+        assert section.id == make.section_id("done")
+        assert isinstance(section.meta, OperationMeta)
+        assert section.meta.vars == {}

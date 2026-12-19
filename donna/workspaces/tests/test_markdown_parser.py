@@ -9,11 +9,12 @@ from llm_tool_cli.core.result import Err, Ok, Result
 from pytest_mock import MockerFixture
 
 from donna.domain.artifact_ids import ArtifactId
-from donna.domain.errors import InvalidIdentifierFormat
+from donna.domain.errors import InvalidIdentifierFormat, InvalidVariableDefault
 from donna.domain.id_paths import NormalizedRawIdPath
 from donna.domain.ids import SectionId
 from donna.domain.python_path import PythonPath
 from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig
+from donna.machine.errors import UnknownVariableType
 from donna.machine.primitives import Primitive
 from donna.machine.templates import RENDER_CONTEXT_VIEW
 from donna.primitives.sections.run_script import RunScript
@@ -29,6 +30,7 @@ __all__ = ["default_workspace_config", "project_settings"]
 
 TEXT_KIND = PythonPath(NormalizedRawIdPath("donna.primitives.sections.text.Text"))
 LIB_TEXT_KIND = PythonPath(NormalizedRawIdPath("donna.lib.text"))
+LIB_WORKFLOW_KIND = PythonPath(NormalizedRawIdPath("donna.lib.workflow"))
 
 
 class _MarkdownPrimitive(MarkdownSectionMixin, Primitive):
@@ -176,7 +178,7 @@ class TestConstructArtifactFromBytes:
             b"# Workflow",
             RENDER_CONTEXT_VIEW,
             default_section_kind=TEXT_KIND,
-            default_primary_section_kind=TEXT_KIND,
+            default_primary_section_kind=LIB_WORKFLOW_KIND,
             default_primary_section_id=SectionId("primary"),
         )
 
@@ -193,18 +195,56 @@ class TestConstructArtifactFromMarkdownSource:
             source,
             RENDER_CONTEXT_VIEW,
             default_section_kind=LIB_TEXT_KIND,
-            default_primary_section_kind=LIB_TEXT_KIND,
+            default_primary_section_kind=LIB_WORKFLOW_KIND,
             default_primary_section_id=SectionId("primary"),
         )
 
+    @pytest.mark.parametrize(
+        ("config", "diagnostic", "field"),
+        [
+            ("[vars.42]", InvalidIdentifierFormat, "vars.42.[key]"),
+            ('[vars.count]\ntype = "unknown"', UnknownVariableType, "vars.count.type"),
+            ('[vars.count]\ntype = "integer"\ndefault = "1"', InvalidVariableDefault, "vars.count.default"),
+        ],
+    )
+    def test_preserves_local_declaration_errors(self, config: str, diagnostic: type[object], field: str) -> None:
+        result = self._construct(f'# Review\n\n## Done\n\n```toml donna\nkind = "donna.lib.finish"\n{config}\n```\n')
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, diagnostic)
+        assert error.scope == (make.ARTIFACT_ID, "Done", field)
+
+    @pytest.mark.parametrize(
+        ("kind", "config", "field"),
+        [
+            ("text", "[vars.count]", "vars"),
+            ("finish", "[vars.count]\nextra = true", "vars.count.extra"),
+            ("finish", "inputs = []", "inputs"),
+        ],
+    )
+    def test_rejects_unsupported_h2_fields(self, kind: str, config: str, field: str) -> None:
+        result = self._construct(f'# Review\n\n## Step\n\n```toml donna\nkind = "donna.lib.{kind}"\n{config}\n```\n')
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, workspace_errors.MarkdownInvalidSectionConfig)
+        assert error.artifact_id == make.ARTIFACT_ID
+        assert error.section_title == "Step"
+        assert error.field == field
+
     def test_constructs_artifact_with_default_primary_and_tail_config(self) -> None:
-        result = self._construct("# Workflow\n\n## Step\n")
+        result = self._construct(
+            '# Workflow\n\n## Done\n\n```toml donna\nkind = "donna.lib.finish"\n```\n\n## Notes\n\nFor reference.\n'
+        )
 
         assert result.is_ok()
         artifact = result.unwrap()
         assert artifact.id == make.ARTIFACT_ID
-        assert [section.title for section in artifact.sections] == ["Workflow", "Step"]
-        assert artifact.sections[0].primary
+        workflow, done, notes = artifact.sections
+        assert [workflow.title, done.title, notes.title] == ["Workflow", "Done", "Notes"]
+        assert workflow.primary
+        assert workflow.kind == LIB_WORKFLOW_KIND
+        assert notes.kind == LIB_TEXT_KIND
+        assert notes.description.strip() == "For reference."
 
     @pytest.mark.parametrize(("headings", "title"), [("# Workflow", "Workflow"), ("# Workflow\n\n## Step", "Step")])
     @pytest.mark.parametrize(

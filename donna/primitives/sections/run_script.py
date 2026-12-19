@@ -17,8 +17,8 @@ from donna.domain.ids import SectionId, VariableName
 from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta
 from donna.machine.errors import ArtifactValidationError
 from donna.machine.operations import OperationConfig, OperationKind, OperationMeta
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
 from donna.workspaces import markdown
-from donna.workspaces.markdown_parser import MarkdownSectionMixin
 
 if TYPE_CHECKING:
     from donna.machine.changes import Change
@@ -112,7 +112,7 @@ class RunScriptMeta(OperationMeta):
         return next_operation
 
 
-class RunScript(MarkdownSectionMixin, OperationKind):
+class RunScript(MarkdownTailSectionMixin, OperationKind):
     config_class: ClassVar[type[RunScriptConfig]] = RunScriptConfig
 
     @unwrap_to_error
@@ -142,6 +142,7 @@ class RunScript(MarkdownSectionMixin, OperationKind):
         return Ok(
             RunScriptMeta(
                 fsm_mode=run_config.fsm_mode,
+                vars=run_config.vars,
                 allowed_transitions=allowed_transitions,
                 script=script,
                 save_stdout_to=run_config.save_stdout_to,

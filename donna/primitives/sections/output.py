@@ -9,8 +9,8 @@ from donna.domain.ids import SectionId
 from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta
 from donna.machine.errors import ArtifactValidationError
 from donna.machine.operations import OperationConfig, OperationKind, OperationMeta
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
 from donna.workspaces import markdown
-from donna.workspaces.markdown_parser import MarkdownSectionMixin
 
 if TYPE_CHECKING:
     from donna.machine.changes import Change
@@ -33,7 +33,7 @@ class OutputMeta(OperationMeta):
     next_operation_id: SectionId | None = None
 
 
-class Output(MarkdownSectionMixin, OperationKind):
+class Output(MarkdownTailSectionMixin, OperationKind):
     config_class: ClassVar[type[OutputConfig]] = OutputConfig
 
     def markdown_construct_meta(
@@ -53,6 +53,7 @@ class Output(MarkdownSectionMixin, OperationKind):
         return Ok(
             OutputMeta(
                 fsm_mode=output_config.fsm_mode,
+                vars=output_config.vars,
                 allowed_transitions=allowed_transitions,
                 next_operation_id=output_config.next_operation_id,
             )

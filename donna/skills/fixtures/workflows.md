@@ -24,9 +24,7 @@ Relative and absolute paths are accepted by Donna CLI commands when they resolve
 
 ## File Shape
 
-A workflow file is one Markdown document with exactly one H1 section followed by zero or more H2 sections.
-
-The H1 section is the workflow section. Each H2 section is usually one workflow operation.
+A workflow file is a Markdown document with exactly one H1 section for the workflow, followed by zero or more H2 sections.
 
 ## IDs
 
@@ -150,6 +148,9 @@ A `donna.lib.run_script` operation must have exactly one script block.
 Unknown fields are invalid.
 Parser line numbers start at the first line inside the config block.
 
+In both H1 and H2, put top-level fields such as `id`, `kind`, `start_operation_id` and `next_operation_id` before the first TOML table.
+Fields after a table heading belong to that table until the next heading.
+
 Common fields:
 
 - `id`: local section id. The H1 defaults to `primary`; H2 sections without `id` get generated unstable ids. Set explicit ids for all operation sections.
@@ -203,7 +204,6 @@ Write the H1 body as a concise summary. It is what `donna -p llm list` shows for
 
 ### Variables and the Workflow Contract
 
-Put `id`, `kind` and `start_operation_id` before the first table.
 The optional `[contract]` table can go before or after the `[vars.NAME]` tables.
 
 In the example, `[contract]` marks `x` as an input and `y` as an output.
@@ -232,6 +232,14 @@ Standard operation kinds are:
 - `donna.lib.finish`: add final information to the command output and finish the workflow task.
 
 `donna.lib.text` is not an operation. It can be used for unreachable notes in an artifact, but a reachable workflow section must be an operation or validation fails.
+
+### Local Variables
+
+Use `[vars.NAME]` in an H2 operation's config block to declare a local variable.
+The same rules for names, types, descriptions and defaults apply as in H1.
+Two operations may each declare `[vars.z]`. Neither may declare it if the workflow already declares `z`, even without a default.
+
+Donna validates local declarations and stores them as operation metadata. Execution does not yet use them.
 
 ### `request_action`
 

@@ -2,9 +2,11 @@ import pytest
 from llm_tool_cli.core.result import Err, Result
 from llm_tool_cli.protocol.logic_cells import EnvironmentErrorCell
 
+from donna.domain.entities import VariableTypeName
 from donna.domain.ids import SectionId
+from donna.domain.variable_types import BUILTIN_TYPES, StringType
 from donna.machine import errors as machine_errors
-from donna.machine.artifacts import Artifact
+from donna.machine.artifacts import Artifact, VariableConfig
 from donna.machine.primitives import Primitive
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, services_scope
@@ -14,6 +16,20 @@ from donna.protocol import ArtifactStatusCell
 class _RejectingPrimitive(Primitive):
     def validate_section(self, artifact: Artifact, section_id: SectionId) -> Result[None]:
         return Err([machine_errors.PrimitiveInvalidImportPath(import_path="bad")])
+
+
+class TestVariableConfig:
+    @pytest.mark.parametrize("name", ["string", "integer", "float", "decimal", "date", "datetime"])
+    def test_resolve_type__selects_registered_instance(self, name: str) -> None:
+        declaration = VariableConfig.model_validate({"type": name})
+
+        assert declaration.type is BUILTIN_TYPES[VariableTypeName(name)]
+
+    def test_resolve_type__omission_selects_string(self) -> None:
+        declaration = VariableConfig.model_validate({})
+
+        assert declaration.type is BUILTIN_TYPES[StringType.name]
+        assert declaration.default is None
 
 
 class TestArtifact:

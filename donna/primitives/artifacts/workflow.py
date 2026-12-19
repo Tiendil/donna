@@ -9,10 +9,15 @@ from pydantic_core import InitErrorDetails
 
 from donna.core import errors as core_errors
 from donna.domain.artifact_ids import ArtifactId, artifact_section_id
-from donna.domain.entities import VariableDeclaration, VariableType, VariableTypeName
+from donna.domain.entities import VariableDeclaration
 from donna.domain.ids import SectionId, VariableName
-from donna.domain.variable_types import BUILTIN_TYPES, StringType
-from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig, ArtifactSectionMeta
+from donna.machine.artifacts import (
+    Artifact,
+    ArtifactSection,
+    ArtifactSectionConfig,
+    ArtifactSectionMeta,
+    VariableConfig,
+)
 from donna.machine.errors import ArtifactValidationError
 from donna.machine.operations import FsmMode, OperationMeta
 from donna.machine.primitives import Primitive
@@ -28,11 +33,11 @@ class InternalError(core_errors.InternalError):
     """Base class for internal errors in donna.primitives.artifacts.workflow."""
 
 
-class UnknownVariableType(core_errors.EnvironmentError):
-    code: str = "donna.workflows.unknown_variable_type"
-    message: str = "Unknown variable type `{error.variable_type}`."
-    ways_to_fix: list[str] = [f"Use one of {', '.join(BUILTIN_TYPES)}."]
-    variable_type: VariableTypeName
+class LocalVariableShadowsWorkflowVariable(ArtifactValidationError):
+    code: str = "donna.workflows.local_variable_shadows_workflow_variable"
+    message: str = "Operation `{error.section_id}` and the workflow both declare `{error.variable_name}`."
+    ways_to_fix: list[str] = ["Rename the local variable or remove its declaration from the operation."]
+    variable_name: VariableName
 
 
 class UndeclaredWorkflowVariable(core_errors.EnvironmentError):
@@ -136,24 +141,6 @@ def find_workflow_sections(start_operation_id: SectionId, artifact: Artifact) ->
         to_visit.extend(section.meta.allowed_transitions)
 
     return workflow_sections
-
-
-class VariableConfig(VariableDeclaration[object]):
-    """Resolve the TOML type name before the declaration parses its default."""
-
-    type: VariableType[object] = pydantic.Field(default=StringType.name, validate_default=True)
-
-    @pydantic.field_validator("type", mode="before")
-    @classmethod
-    def resolve_type(cls, value: object) -> object:
-        if not isinstance(value, str):
-            raise ValueError("The variable type must be a string.")
-
-        name = VariableTypeName(value)
-        variable_type = BUILTIN_TYPES.get(name)
-        if variable_type is None:
-            raise FieldValidationError(UnknownVariableType(variable_type=name))
-        return variable_type
 
 
 class WorkflowContractConfig(BaseEntity):
@@ -283,7 +270,14 @@ class Workflow(MarkdownSectionMixin, Primitive):
         section = artifact.get_section(section_id).unwrap()
         start_operation_id = self._resolve_start_operation_id(artifact, section).unwrap()
 
-        errors: EnvironmentErrors = []
+        workflow_meta = cast(WorkflowMeta, section.meta)
+        errors: EnvironmentErrors = [
+            LocalVariableShadowsWorkflowVariable(artifact_id=artifact.id, section_id=operation.id, variable_name=name)
+            for operation in artifact.sections
+            if isinstance(operation.meta, OperationMeta)
+            for name in operation.meta.vars
+            if name in workflow_meta.vars
+        ]
 
         start_operation_result = artifact.get_section(start_operation_id)
         if start_operation_result.is_err():
