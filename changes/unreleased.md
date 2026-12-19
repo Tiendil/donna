@@ -2,6 +2,9 @@
 ### Migration
 
 - Convert `json`, `yaml` and `yml` section configs in workflows and templates to TOML. Use `toml donna` or `toml donna config` fences with settings such as `id = "review"`.
+- Update custom Python directives to read `context.artifact_id` and `context.render_context.primary_mode`.
+  - Access `current_task` and `current_work_unit` on `context.render_context`. Pass template variables as positional directive arguments.
+  - For direct calls, import `DirectiveContext` from `donna.machine.templates_context` and pass `DirectiveContext(artifact_id=artifact_id, render_context=render_context)` as the first argument to `apply_directive`.
 
 ### Changes
 
@@ -13,3 +16,4 @@
 - Fixed `donna.lib.finish` rejecting an explicit `fsm_mode = "final"`.
 - Changed `FsmMode` members to compare equal to their string values and use those values in Python string formatting.
 - Updated `llm-tool-cli` to 0.3.12 and used its validation helper to preserve field paths and suggested fixes for invalid section IDs and task variable names.
+- Replaced the Jinja mapping passed to directives with a typed `DirectiveContext` and added guidance for macros and includes that omit the calling context.

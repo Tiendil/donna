@@ -7,6 +7,8 @@ from donna.machine.action_requests import ActionRequest
 from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionMeta
 from donna.machine.state import MutableState
 from donna.machine.tasks import Task, WorkUnit
+from donna.machine.templates import ArtifactRenderContext, RenderMode
+from donna.machine.templates_context import DirectiveContext
 
 ARTIFACT_ID = ArtifactId("@/workflows/test.donna.md")
 PRIMARY_SECTION_ID = SectionId("workflow")
@@ -45,6 +47,23 @@ def artifact(sections: list[ArtifactSection] | None = None) -> Artifact:
         sections = [artifact_section(primary=True)]
 
     return Artifact(id=ARTIFACT_ID, sections=sections)
+
+
+def directive_context(
+    *,
+    artifact_id: ArtifactId = ARTIFACT_ID,
+    render_mode: RenderMode = RenderMode.view,
+    current_task: Task | None = None,
+    current_work_unit: WorkUnit | None = None,
+) -> DirectiveContext:
+    return DirectiveContext(
+        artifact_id=artifact_id,
+        render_context=ArtifactRenderContext(
+            primary_mode=render_mode,
+            current_task=current_task,
+            current_work_unit=current_work_unit,
+        ),
+    )
 
 
 def task(*, id: TaskId = TASK_ID, workflow_id: ArtifactSectionId = PRIMARY_OPERATION_ID) -> Task:

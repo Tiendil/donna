@@ -22,12 +22,6 @@ class IncludeInvalidArguments(EnvironmentError):
     ways_to_fix: list[str] = ['Use `donna.lib.include("<path>")`.']
 
 
-class IncludeArtifactContextMissing(EnvironmentError):
-    code: str = "donna.directives.include.artifact_context_missing"
-    message: str = "Include directive requires the current artifact id to resolve workflow-relative paths."
-    ways_to_fix: list[str] = ["Render the directive inside a workflow artifact."]
-
-
 class IncludeFileUnreadable(EnvironmentError):
     code: str = "donna.directives.include.file_unreadable"
     message: str = "Could not include `{error.path}` in `{error.artifact_id}`. {error.reason}"
@@ -48,19 +42,14 @@ class Include(Directive):
         if len(argv) != 1 or kwargs or not isinstance(argv[0], str):
             return Err([IncludeInvalidArguments()])
 
-        raw_artifact_id = context.get("artifact_id")
-        if not isinstance(raw_artifact_id, str):
-            return Err([IncludeArtifactContextMissing()])
-
-        artifact_id = ArtifactId(raw_artifact_id)
         project_root = project_config.get().project_dir
-        path = normalize_project_path(argv[0], PathInput(project_root), relative_to=artifact_id).unwrap()
-        return Ok((path, artifact_id))
+        path = normalize_project_path(argv[0], PathInput(project_root), relative_to=context.artifact_id).unwrap()
+        return Ok((path,))
 
     @unwrap_to_error
     def render_view(self, context: DirectiveContext, *argv: object) -> Result[object]:
         path: ProjectPathId = argv[0]  # type: ignore[assignment]
-        artifact_id: ArtifactId = argv[1]  # type: ignore[assignment]
+        artifact_id = context.artifact_id
         file_path = resolve_project_path(path, project_config.get().project_dir).unwrap()
 
         try:

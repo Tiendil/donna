@@ -56,6 +56,16 @@ class TemplateDirectiveError(EnvironmentError):
     artifact_id: ArtifactId | None = None
 
 
+class DirectiveContextMissing(TemplateDirectiveError):
+    code: str = "donna.workspaces.directive_context_missing"
+    message: str = "Directive `{error.directive_path}` needs the calling workflow's render context."
+    ways_to_fix: list[str] = [
+        "Add `with context` to imports of macros that call directives.",
+        "Remove `without context` from includes that call directives.",
+    ]
+    directive_path: str
+
+
 class DirectivePathIncomplete(TemplateDirectiveError):
     code: str = "donna.workspaces.directive_path_incomplete"
     message: str = "Directive path must include module and directive parts, got `{error.path}`."

@@ -11,24 +11,22 @@ from llm_tool_cli.protocol import Protocol
 
 from donna.domain.artifact_ids import ArtifactSectionId
 from donna.domain.errors import InvalidIdentifierFormat
-from donna.machine.tests import make as machine_make
+from donna.machine.templates import RenderMode
+from donna.machine.tests import make
 from donna.primitives.directives.goto import GoTo, GoToInvalidArguments
-from donna.primitives.tests import make
 
 
 class TestGoTo:
     def test_render_view__requires_an_active_workspace(self) -> None:
         with pytest.raises(ContextValueNotSet) as caught:
             GoTo(analyze_id="goto").render_view(
-                make.template_context(),
+                make.directive_context(),
                 ArtifactSectionId("@/workflows/test.donna.md:next"),
             )
         assert caught.value.details == {"name": "project_config"}
 
     def test_prepare_arguments__requires_one_argument(self) -> None:
-        result = GoTo(analyze_id="goto")._prepare_arguments(
-            make.template_context(artifact_id=machine_make.ARTIFACT_ID)
-        )
+        result = GoTo(analyze_id="goto")._prepare_arguments(make.directive_context())
 
         assert result.is_err()
         error = result.unwrap_err()[0]
@@ -36,17 +34,13 @@ class TestGoTo:
         assert error.provided_count == 0
 
     def test_prepare_arguments__builds_artifact_section_id_in_current_artifact(self) -> None:
-        result = GoTo(analyze_id="goto")._prepare_arguments(
-            make.template_context(artifact_id=machine_make.ARTIFACT_ID), "next"
-        )
+        result = GoTo(analyze_id="goto")._prepare_arguments(make.directive_context(), "next")
 
         assert result.is_ok()
         assert result.unwrap() == (ArtifactSectionId("@/workflows/test.donna.md:next"),)
 
     def test_prepare_arguments__rejects_padded_section_id(self) -> None:
-        result = GoTo(analyze_id="goto")._prepare_arguments(
-            make.template_context(artifact_id=machine_make.ARTIFACT_ID), " next "
-        )
+        result = GoTo(analyze_id="goto")._prepare_arguments(make.directive_context(), " next ")
 
         [error] = result.unwrap_err()
         assert isinstance(error, InvalidIdentifierFormat)
@@ -71,7 +65,7 @@ class TestGoTo:
             project_config.scope(ProjectConfig(config_path=ProjectConfigPath(Path(config_path)))),
         ):
             result = GoTo(analyze_id="goto").render_view(
-                make.template_context(),
+                make.directive_context(),
                 ArtifactSectionId(destination),
             )
 
@@ -92,7 +86,7 @@ class TestGoTo:
 
     def test_render_analyze__renders_section_local_marker(self) -> None:
         result = GoTo(analyze_id="goto").render_analyze(
-            make.template_context(),
+            make.directive_context(render_mode=RenderMode.analysis),
             ArtifactSectionId("@/workflows/test.donna.md:next"),
         )
 

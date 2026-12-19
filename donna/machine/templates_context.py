@@ -1,4 +1,11 @@
-from collections.abc import Mapping
-from typing import TypeAlias
+from llm_tool_cli.core.entities import BaseEntity
 
-DirectiveContext: TypeAlias = Mapping[str, object]
+from donna.domain.artifact_ids import ArtifactId
+from donna.machine.templates import ArtifactRenderContext
+
+
+class DirectiveContext(BaseEntity):
+    """The artifact and render settings shared by directives in one render pass."""
+
+    artifact_id: ArtifactId
+    render_context: ArtifactRenderContext

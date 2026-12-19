@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from jinja2.runtime import Context
 from llm_tool_cli.config.tests.fixtures import project_settings
 from llm_tool_cli.core import errors as llm_tool_errors
 from llm_tool_cli.core.errors import EnvironmentError, EnvironmentErrorsProxy
@@ -11,6 +12,7 @@ from pytest_mock import MockerFixture
 from donna.machine import ArtifactRenderContext
 from donna.machine.templates import RENDER_CONTEXT_VIEW, Directive, RenderMode
 from donna.machine.templates_context import DirectiveContext
+from donna.machine.tests import make as machine_make
 from donna.workspaces import config as workspace_config
 from donna.workspaces import errors as workspace_errors
 from donna.workspaces import templates
@@ -26,7 +28,7 @@ class _Directive(Directive):
     analyze_id: str = "sample"
 
     def render_view(self, context: DirectiveContext, *argv: object) -> Result[object]:
-        return Ok(f"{context['render_mode']}:{','.join(str(arg) for arg in argv)}")
+        return Ok(f"{context.render_context.primary_mode}:{','.join(str(arg) for arg in argv)}")
 
 
 class _FailingDirective(Directive):
@@ -72,6 +74,11 @@ class TestIsImportableModule:
 
 
 class TestDirectivePathBuilder:
+    @pytest.fixture
+    def context(self) -> Context:
+        template = templates.env().from_string("")
+        return template.new_context({templates._DIRECTIVE_CONTEXT_KEY: machine_make.directive_context()})
+
     @pytest.mark.parametrize(
         "failure",
         [
@@ -81,13 +88,13 @@ class TestDirectivePathBuilder:
         ],
     )
     def test_call__does_not_convert_internal_exceptions(
-        self, mocker: MockerFixture, failure: llm_tool_errors.InternalError
+        self, mocker: MockerFixture, failure: llm_tool_errors.InternalError, context: Context
     ) -> None:
         builder = DirectivePathBuilder(("donna", "workspaces", "tests", "test_templates", "sample_directive"))
         mocker.patch.object(_Directive, "render_view", side_effect=failure)
 
         with pytest.raises(llm_tool_errors.InternalError) as raised:
-            builder({"render_mode": RenderMode.view, "artifact_id": make.ARTIFACT_ID})
+            builder(context)
 
         assert raised.value == failure
 
@@ -100,42 +107,42 @@ class TestDirectivePathBuilder:
         ],
     )
     def test_call__does_not_convert_internal_import_exceptions(
-        self, mocker: MockerFixture, failure: llm_tool_errors.InternalError
+        self, mocker: MockerFixture, failure: llm_tool_errors.InternalError, context: Context
     ) -> None:
         builder = DirectivePathBuilder(("donna", "workspaces", "tests", "test_templates", "sample_directive"))
         mocker.patch("donna.workspaces.templates.importlib.import_module", side_effect=failure)
 
         with pytest.raises(llm_tool_errors.InternalError) as raised:
-            builder({"render_mode": RenderMode.view, "artifact_id": make.ARTIFACT_ID})
+            builder(context)
 
         assert raised.value == failure
 
-    def test_getattr__extends_directive_path(self) -> None:
+    def test_getattr__extends_directive_path(self, context: Context) -> None:
         builder = DirectivePathBuilder(("donna", "workspaces")).tests.test_templates.sample_directive
 
-        result = builder({"render_mode": RenderMode.view, "artifact_id": make.ARTIFACT_ID}, "value")
+        result = builder(context, "value")
 
         assert result == "view:value"
 
-    def test_getitem__extends_directive_path(self) -> None:
+    def test_getitem__extends_directive_path(self, context: Context) -> None:
         builder = DirectivePathBuilder(("donna", "workspaces"))["tests"]["test_templates"]["sample_directive"]
 
-        result = builder({"render_mode": RenderMode.view, "artifact_id": make.ARTIFACT_ID}, "value")
+        result = builder(context, "value")
 
         assert result == "view:value"
 
-    def test_call__applies_directive(self) -> None:
+    def test_call__applies_directive(self, context: Context) -> None:
         builder = DirectivePathBuilder(("donna", "workspaces", "tests", "test_templates", "sample_directive"))
 
-        result = builder({"render_mode": RenderMode.view, "artifact_id": make.ARTIFACT_ID}, "value")
+        result = builder(context, "value")
 
         assert result == "view:value"
 
-    def test_call__reports_incomplete_path(self) -> None:
+    def test_call__reports_incomplete_path(self, context: Context) -> None:
         builder = DirectivePathBuilder(("donna",))
 
         with pytest.raises(EnvironmentErrorsProxy) as exception_info:
-            builder({"artifact_id": make.ARTIFACT_ID})
+            builder(context)
 
         errors = exception_info.value.details["errors"]
         assert isinstance(errors, list)
@@ -143,11 +150,11 @@ class TestDirectivePathBuilder:
         assert isinstance(error, workspace_errors.DirectivePathIncomplete)
         assert error.path == "donna"
 
-    def test_call__reports_unimportable_module(self) -> None:
+    def test_call__reports_unimportable_module(self, context: Context) -> None:
         builder = DirectivePathBuilder(("donna", "workspaces", "tests", "missing", "sample_directive"))
 
         with pytest.raises(EnvironmentErrorsProxy) as exception_info:
-            builder({"artifact_id": make.ARTIFACT_ID})
+            builder(context)
 
         errors = exception_info.value.details["errors"]
         assert isinstance(errors, list)
@@ -155,12 +162,12 @@ class TestDirectivePathBuilder:
         assert isinstance(error, workspace_errors.DirectiveModuleNotImportable)
         assert error.module_path == "donna.workspaces.tests.missing"
 
-    def test_call__reports_unexpected_import_error(self, mocker: MockerFixture) -> None:
+    def test_call__reports_unexpected_import_error(self, mocker: MockerFixture, context: Context) -> None:
         builder = DirectivePathBuilder(("donna", "workspaces", "tests", "test_templates", "sample_directive"))
         mocker.patch("importlib.import_module", side_effect=RuntimeError("boom"))
 
         with pytest.raises(EnvironmentErrorsProxy) as exception_info:
-            builder({"artifact_id": make.ARTIFACT_ID})
+            builder(context)
 
         errors = exception_info.value.details["errors"]
         assert isinstance(errors, list)
@@ -168,11 +175,11 @@ class TestDirectivePathBuilder:
         assert isinstance(error, workspace_errors.DirectiveUnexpectedError)
         assert error.directive_path == "donna.workspaces.tests.test_templates.sample_directive"
 
-    def test_call__reports_missing_directive(self) -> None:
+    def test_call__reports_missing_directive(self, context: Context) -> None:
         builder = DirectivePathBuilder(("donna", "workspaces", "tests", "test_templates", "missing"))
 
         with pytest.raises(EnvironmentErrorsProxy) as exception_info:
-            builder({"artifact_id": make.ARTIFACT_ID})
+            builder(context)
 
         errors = exception_info.value.details["errors"]
         assert isinstance(errors, list)
@@ -181,22 +188,22 @@ class TestDirectivePathBuilder:
         assert error.module_path == "donna.workspaces.tests.test_templates"
         assert error.directive_name == "missing"
 
-    def test_call__reports_non_directive_object(self) -> None:
+    def test_call__reports_non_directive_object(self, context: Context) -> None:
         builder = DirectivePathBuilder(("donna", "workspaces", "tests", "test_templates", "not_directive"))
 
         with pytest.raises(EnvironmentErrorsProxy) as exception_info:
-            builder({"artifact_id": make.ARTIFACT_ID})
+            builder(context)
 
         errors = exception_info.value.details["errors"]
         assert isinstance(errors, list)
         error = errors[0]
         assert isinstance(error, workspace_errors.DirectiveNotDirective)
 
-    def test_call__passes_directive_result_errors(self) -> None:
+    def test_call__passes_directive_result_errors(self, context: Context) -> None:
         builder = DirectivePathBuilder(("donna", "workspaces", "tests", "test_templates", "failing_directive"))
 
         with pytest.raises(EnvironmentErrorsProxy) as exception_info:
-            builder({"render_mode": RenderMode.view, "artifact_id": make.ARTIFACT_ID})
+            builder(context)
 
         errors = exception_info.value.details["errors"]
         assert isinstance(errors, list)
@@ -204,17 +211,18 @@ class TestDirectivePathBuilder:
         assert isinstance(error, workspace_errors.MarkdownArtifactWithoutSections)
         assert error.artifact_id == make.ARTIFACT_ID
 
-    def test_call__reports_unexpected_directive_error(self) -> None:
+    def test_call__reports_unexpected_directive_error(self, context: Context) -> None:
         builder = DirectivePathBuilder(("donna", "workspaces", "tests", "test_templates", "exploding_directive"))
 
         with pytest.raises(EnvironmentErrorsProxy) as exception_info:
-            builder({"render_mode": RenderMode.view, "artifact_id": make.ARTIFACT_ID})
+            builder(context)
 
         errors = exception_info.value.details["errors"]
         assert isinstance(errors, list)
         error = errors[0]
         assert isinstance(error, workspace_errors.DirectiveUnexpectedError)
         assert error.directive_path == "donna.workspaces.tests.test_templates.exploding_directive"
+        assert error.artifact_id == make.ARTIFACT_ID
 
 
 class TestDirectivePathUndefined:
@@ -347,6 +355,51 @@ class TestRender:
 
         assert result.is_ok()
         assert result.unwrap() == "view:value"
+
+    def test_render__macro_uses_directive_context_when_template_variables_are_shadowed(
+        self, template_directory: Path
+    ) -> None:
+        (template_directory / "steps.jinja").write_text(
+            '{% macro step() %}{{ donna.lib.path("notes.txt") }} '
+            '{{ donna.lib.task_variable("repository") }} {{ donna.lib.task_variable("message") }}{% endmacro %}',
+            encoding="utf-8",
+        )
+        context = ArtifactRenderContext(
+            primary_mode=RenderMode.execute,
+            current_task=machine_make.task().replace(context={"repository": "team/project"}),
+            current_work_unit=machine_make.work_unit(context={"message": "hello"}),
+        )
+        source = (
+            '{% set artifact_id = "@/other.donna.md" %}{% set render_mode = "view" %}'
+            "{% set current_task = none %}{% set current_work_unit = none %}"
+            '{% import "steps.jinja" as steps with context %}{{ steps.step() }}'
+        )
+
+        result = render(make.ARTIFACT_ID, source, context)
+
+        assert result.unwrap() == "@/workflows/notes.txt team/project hello"
+
+    @pytest.mark.parametrize(
+        ("source", "fragment"),
+        [
+            (
+                '{% import "steps.jinja" as steps %}{{ steps.step() }}',
+                '{% macro step() %}{{ donna.lib.path("notes.txt") }}{% endmacro %}',
+            ),
+            ('{% include "steps.jinja" without context %}', '{{ donna.lib.path("notes.txt") }}'),
+        ],
+    )
+    def test_render__reports_directive_without_context(
+        self, template_directory: Path, source: str, fragment: str
+    ) -> None:
+        (template_directory / "steps.jinja").write_text(fragment, encoding="utf-8")
+
+        result = render(make.ARTIFACT_ID, source, RENDER_CONTEXT_VIEW)
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, workspace_errors.DirectiveContextMissing)
+        assert error.directive_path == "donna.lib.path"
+        assert error.scope == (make.ARTIFACT_ID,)
 
     @pytest.mark.usefixtures("default_workspace_config")
     def test_render__returns_directive_errors(self) -> None:

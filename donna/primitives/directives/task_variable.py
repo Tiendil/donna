@@ -1,11 +1,9 @@
-from collections.abc import Mapping
 from typing import cast
 
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 
 from donna.core import errors as core_errors
 from donna.domain.ids import VariableName
-from donna.machine.tasks import WorkUnit
 from donna.machine.templates import Directive, PreparedDirectiveResult
 from donna.machine.templates_context import DirectiveContext
 
@@ -78,15 +76,12 @@ class TaskVariable(Directive):
         return Ok(variable)
 
     def _resolve_variable(self, context: DirectiveContext, variable_name: VariableName) -> Result[object]:
-        unit = context.get("current_work_unit")
-        if isinstance(unit, WorkUnit):
-            value = unit.context.get(variable_name, _MISSING)
-            if value is not _MISSING:
-                return Ok(value)
+        unit = context.render_context.current_work_unit
+        if unit is not None and variable_name in unit.context:
+            return Ok(unit.context[variable_name])
 
-        task = context.get("current_task")
-        variables = getattr(task, "context", context.get("task_context"))
-        if not isinstance(variables, Mapping):
+        task = context.render_context.current_task
+        if task is None:
             return Err([TaskVariableTaskContextMissing()])
 
-        return Ok(variables.get(variable_name, _MISSING))
+        return Ok(task.context.get(variable_name, _MISSING))

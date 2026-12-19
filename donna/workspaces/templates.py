@@ -7,9 +7,10 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, cast
 
 import jinja2
+from jinja2.runtime import Context as JinjaContext
 from llm_tool_cli.config.project import project_config
 from llm_tool_cli.core import errors as llm_tool_errors
-from llm_tool_cli.core.errors import EnvironmentErrors, EnvironmentErrorsProxy
+from llm_tool_cli.core.errors import EnvironmentErrors, EnvironmentErrorsProxy, error_scope
 from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.paths import ProjectRootPath, RelativeProjectPath, normalize_project_path_id, project_path_parts
 
@@ -24,6 +25,8 @@ if TYPE_CHECKING:
 
 
 _ENVIRONMENT = None
+# A dotted key cannot be rebound by a Jinja variable assignment.
+_DIRECTIVE_CONTEXT_KEY = "_donna.directive_context"
 
 
 def _is_importable_module(name: str) -> bool:
@@ -41,10 +44,13 @@ class DirectivePathBuilder:
         return DirectivePathBuilder(self._parts + (name,))
 
     @jinja2.pass_context
-    def __call__(self, context: DirectiveContext, *argv: object, **kwargs: object) -> object:  # noqa: CCR001
-        raw_artifact_id = context.get("artifact_id")
-        artifact_id = cast(ArtifactId | None, raw_artifact_id if isinstance(raw_artifact_id, str) else None)
+    def __call__(self, context: JinjaContext, *argv: object, **kwargs: object) -> object:  # noqa: CCR001
         directive_path = ".".join(self._parts)
+        directive_context = context.get(_DIRECTIVE_CONTEXT_KEY)
+        if not isinstance(directive_context, DirectiveContext):
+            raise EnvironmentErrorsProxy([world_errors.DirectiveContextMissing(directive_path=directive_path)])
+
+        artifact_id = directive_context.artifact_id
         if len(self._parts) < 2:
             raise EnvironmentErrorsProxy(
                 [world_errors.DirectivePathIncomplete(path=directive_path, artifact_id=artifact_id)]
@@ -97,7 +103,7 @@ class DirectivePathBuilder:
             )
 
         try:
-            result = directive.apply_directive(context, *argv, **kwargs)
+            result = directive.apply_directive(directive_context, *argv, **kwargs)
         except llm_tool_errors.InternalError:
             raise
         except Exception as exc:
@@ -193,7 +199,11 @@ def render(  # noqa: CCR001
     if environment is None:
         environment = render_environment()
 
-    context: dict[str, object] = {"render_mode": render_context.primary_mode, "artifact_id": artifact_id}
+    context: dict[str, object] = {
+        _DIRECTIVE_CONTEXT_KEY: DirectiveContext(artifact_id=artifact_id, render_context=render_context),
+        "render_mode": render_context.primary_mode,
+        "artifact_id": artifact_id,
+    }
 
     if render_context.current_task is not None:
         context["current_task"] = render_context.current_task
@@ -203,7 +213,8 @@ def render(  # noqa: CCR001
 
     try:
         template_obj = environment.from_string(template)
-        return Ok(template_obj.render(**context))
+        with error_scope(artifact_id, environment=True):
+            return Ok(template_obj.render(**context))
     except EnvironmentErrorsProxy as exc:
         return Err(cast(EnvironmentErrors, exc.details["errors"]))
     except jinja2.TemplateNotFound as exc:

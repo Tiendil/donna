@@ -8,12 +8,12 @@ from donna.domain.ids import SectionId
 from donna.domain.python_path import PythonPath
 from donna.machine import errors as machine_errors
 from donna.machine.artifacts import ArtifactSectionConfig
-from donna.machine.templates_context import DirectiveContext
 
 if TYPE_CHECKING:
     from donna.machine.artifacts import Artifact
     from donna.machine.changes import Change
     from donna.machine.tasks import Task, WorkUnit
+    from donna.machine.templates_context import DirectiveContext
 
 
 # TODO: Currently it is a kind of God interface. It is convenient for now.
@@ -31,7 +31,7 @@ class Primitive(BaseEntity):
             details={"primitive_name": self.__class__.__name__, "method_name": "execute_section()"}
         )
 
-    def apply_directive(self, context: DirectiveContext, *argv: object, **kwargs: object) -> Result[object]:
+    def apply_directive(self, context: "DirectiveContext", *argv: object, **kwargs: object) -> Result[object]:
         raise machine_errors.PrimitiveMethodUnsupported(
             details={"primitive_name": self.__class__.__name__, "method_name": "apply_directive()"}
         )

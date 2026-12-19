@@ -135,7 +135,7 @@ The following interfaces are also public for permitted callers.
 
 - A module’s `errors` submodule exposes its errors.
 - The cache implementation submodules of `donna.context` expose cache construction for command setup.
-- `donna.machine` exposes its cache binding, journal cell factory and directive context type alias through their defining submodules.
+- `donna.machine` exposes its cache binding, journal cell factory and directive context through their defining submodules.
 - `donna.lib` exposes the configured names of its primitive instances.
 
 Named imports MUST follow `specs/python/language.md`.

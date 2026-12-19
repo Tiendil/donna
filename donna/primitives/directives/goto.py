@@ -6,7 +6,7 @@ from llm_tool_cli.config.runtime import runtime_config
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 
 from donna.core import errors as core_errors
-from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId, artifact_section_id, split_artifact_section_id
+from donna.domain.artifact_ids import ArtifactSectionId, artifact_section_id, split_artifact_section_id
 from donna.domain.ids import SectionId
 from donna.machine.templates import Directive, PreparedDirectiveResult
 from donna.machine.templates_context import DirectiveContext
@@ -34,10 +34,8 @@ class GoTo(Directive):
         if argv is None or len(argv) != 1:
             return Err([GoToInvalidArguments(provided_count=0 if argv is None else len(argv))])
 
-        artifact_id = cast(ArtifactId, context["artifact_id"])
-
         section_id = SectionId.parse(str(argv[0])).unwrap()
-        next_operation_id = artifact_section_id(artifact_id, section_id)
+        next_operation_id = artifact_section_id(context.artifact_id, section_id)
 
         return Ok((next_operation_id,))
 
