@@ -13,7 +13,7 @@ from llm_tool_cli.paths import ProjectRootPath
 
 from donna.core import errors as core_errors
 from donna.domain.artifact_ids import ArtifactId, artifact_section_id, split_artifact_section_id
-from donna.domain.ids import SectionId
+from donna.domain.ids import SectionId, VariableName
 from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta
 from donna.machine.errors import ArtifactValidationError
 from donna.machine.operations import OperationConfig, OperationKind, OperationMeta
@@ -83,8 +83,8 @@ class RunScriptExecutionFailed(core_errors.EnvironmentError):
 
 
 class RunScriptConfig(OperationConfig):
-    save_stdout_to: str | None = None
-    save_stderr_to: str | None = None
+    save_stdout_to: VariableName | None = None
+    save_stderr_to: VariableName | None = None
     goto_on_success: SectionId | None = None
     goto_on_failure: SectionId | None = None
     goto_on_code: dict[str, SectionId] = pydantic.Field(default_factory=dict)
@@ -93,8 +93,8 @@ class RunScriptConfig(OperationConfig):
 
 class RunScriptMeta(OperationMeta):
     script: str | None = None
-    save_stdout_to: str | None = None
-    save_stderr_to: str | None = None
+    save_stdout_to: VariableName | None = None
+    save_stderr_to: VariableName | None = None
     goto_on_success: SectionId | None = None
     goto_on_failure: SectionId | None = None
     goto_on_code: dict[str, SectionId] = pydantic.Field(default_factory=dict)

@@ -9,6 +9,7 @@ from llm_tool_cli.protocol.tests.helpers import assert_error_cells, cell_payload
 from pytest_mock import MockerFixture
 
 from donna.cli.tests import helpers
+from donna.domain.errors import InvalidIdentifierFormat
 from donna.domain.internal_ids import ActionRequestId
 
 
@@ -148,6 +149,27 @@ class TestRender:
 
 
 class TestValidate:
+    @pytest.mark.parametrize(
+        ("expression", "id_type"),
+        [('{{ donna.lib.task_variable("42") }}', "VariableName"), ('{{ donna.lib.goto("42") }}', "SectionId")],
+    )
+    def test_invalid_directive_identifier(self, tmp_path: pathlib.Path, expression: str, id_type: str) -> None:
+        config_path = helpers.write_config(tmp_path)
+        helpers.write_workflow(tmp_path, description=expression)
+
+        result = helpers.invoke(["--config", str(config_path), "-p", "automation", "validate", "--all"])
+
+        assert result.exit_code == 3, result.exception
+        expected = InvalidIdentifierFormat(id_type=id_type, value="42")
+        records = helpers.json_lines(result.stdout)
+        [error] = cell_payloads([record for record in records if record.get("type") == "error"])
+        assert error["code"] == expected.code
+        assert error["id_type"] == expected.id_type
+        assert error["value"] == expected.value
+        content = str(error["content"])
+        assert expected.format_message() in content
+        assert all(hint in content for hint in expected.ways_to_fix)
+
     def test_reports_padded_section_ids_in_workflow_config(self, tmp_path: pathlib.Path) -> None:
         config_path = helpers.write_config(tmp_path)
         path = helpers.write_workflow(tmp_path)
@@ -159,10 +181,10 @@ class TestValidate:
 
         assert result.exit_code == 3, result.exception
         [error] = [record for record in helpers.json_lines(result.stdout) if record.get("type") == "error"]
-        assert error["code"] == "donna.workspaces.markdown_invalid_section_config"
-        assert error["section_title"] == "Finish"
-        assert error["field"] == "id"
-        assert " finish " in str(error["reason"])
+        assert error["code"] == "donna.domain.invalid_identifier_format"
+        assert error["id_type"] == "SectionId"
+        assert error["value"] == " finish "
+        assert "@/workflows/test.donna.md > Finish > id" in str(error["content"])
 
     @pytest.mark.parametrize("all_artifacts", [False, True])
     def test_collected_errors__are_reported_once_without_journaling(

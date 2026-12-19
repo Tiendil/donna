@@ -2,6 +2,7 @@ import enum
 
 import tomli
 from llm_tool_cli.core.entities import BaseEntity
+from llm_tool_cli.core.errors import error_scope
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
@@ -44,16 +45,14 @@ class CodeSource(BaseEntity):
             return Ok(tomli.loads(self.content))
         except ValueError as exc:
             # Oversized integers can raise a plain ValueError.
-            return Err(
-                [
-                    world_errors.MarkdownInvalidSectionConfig(
-                        artifact_id=artifact_id,
-                        section_title=section_title,
-                        field="config",
-                        reason=f"Invalid TOML in the config block. {exc}",
-                    )
-                ]
-            )
+            with error_scope(artifact_id or "", environment=True), error_scope(section_title, environment=True):
+                error = world_errors.MarkdownInvalidSectionConfig(
+                    artifact_id=artifact_id,
+                    section_title=section_title,
+                    field="config",
+                    reason=f"Invalid TOML in the config block. {exc}",
+                )
+            return Err([error.with_cause(exc)])
 
 
 class SectionSource(BaseEntity):

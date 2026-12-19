@@ -1,24 +1,14 @@
+import re
 from typing import TypeVar
 
-from llm_tool_cli.core.result import Ok, Result
+from llm_tool_cli.core.errors import FieldValidationError
+from llm_tool_cli.core.result import Err, Ok, Result
 from pydantic_core import core_schema
 
 from donna.domain import errors as domain_errors
-from donna.domain.id_paths import _invalid_format, _pydantic_type_error, _pydantic_value_error
+from donna.domain.id_paths import _pydantic_type_error, _stringify_value
 
 TIdentifier = TypeVar("TIdentifier", bound="Identifier")
-
-
-def _has_section_id_syntax(value: str) -> bool:
-    if not value:
-        return False
-
-    allowed_characters = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
-
-    if any(character not in allowed_characters for character in value):
-        return False
-
-    return any(character not in ".-" for character in value)
 
 
 class Identifier(str):
@@ -32,17 +22,13 @@ class Identifier(str):
 
     @classmethod
     def validate(cls, value: object) -> bool:
-        if not isinstance(value, str):
-            return False
-        return value.isidentifier()
+        return isinstance(value, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9._-]*", value) is not None
 
     @classmethod
     def parse(cls: type[TIdentifier], text: str) -> Result[TIdentifier]:
-        if not isinstance(text, str) or not text:
-            return _invalid_format(cls.__name__, text)
-
         if not cls.validate(text):
-            return _invalid_format(cls.__name__, text)
+            error = domain_errors.InvalidIdentifierFormat(id_type=cls.__name__, value=_stringify_value(text))
+            return Err([error])
 
         return Ok(cls(text))
 
@@ -59,7 +45,8 @@ class Identifier(str):
                 raise _pydantic_type_error(cls.__name__, v)
 
             if not cls.validate(v):
-                raise _pydantic_value_error(cls.__name__, v)
+                error = domain_errors.InvalidIdentifierFormat(id_type=cls.__name__, value=v)
+                raise FieldValidationError(error)
 
             return cls(v)
 
@@ -73,9 +60,6 @@ class Identifier(str):
 class SectionId(Identifier):
     __slots__ = ()
 
-    @classmethod
-    def validate(cls, value: object) -> bool:
-        if not isinstance(value, str):
-            return False
 
-        return _has_section_id_syntax(value)
+class VariableName(Identifier):
+    __slots__ = ()

@@ -10,7 +10,7 @@ from llm_tool_cli.paths import ProjectConfigPath
 from llm_tool_cli.protocol import Protocol
 
 from donna.domain.artifact_ids import ArtifactSectionId
-from donna.domain.errors import InvalidIdFormat
+from donna.domain.errors import InvalidIdentifierFormat
 from donna.machine.tests import make as machine_make
 from donna.primitives.directives.goto import GoTo, GoToInvalidArguments
 from donna.primitives.tests import make
@@ -49,7 +49,8 @@ class TestGoTo:
         )
 
         [error] = result.unwrap_err()
-        assert isinstance(error, InvalidIdFormat)
+        assert isinstance(error, InvalidIdentifierFormat)
+        assert error.id_type == "SectionId"
         assert error.value == " next "
 
     @pytest.mark.parametrize(

@@ -1,6 +1,10 @@
+import pytest
+
+from donna.domain.errors import InvalidIdentifierFormat
 from donna.primitives.directives.task_variable import (
     TaskVariable,
     TaskVariableInvalidArguments,
+    TaskVariableInvalidNameType,
     TaskVariableTaskContextMissing,
 )
 from donna.primitives.tests import make
@@ -15,11 +19,39 @@ class TestTaskVariable:
         assert isinstance(error, TaskVariableInvalidArguments)
         assert error.provided_count == 0
 
-    def test_prepare_arguments__coerces_variable_name_to_string(self) -> None:
+    def test_prepare_arguments__rejects_extra_keyword_argument(self) -> None:
+        directive = TaskVariable(analyze_id="task_variable")
+
+        result = directive._prepare_arguments(make.template_context(), "answer", extra="other")
+
+        assert result.is_err()
+        [error] = result.unwrap_err()
+        assert isinstance(error, TaskVariableInvalidArguments)
+        assert error.provided_count == 2
+
+    def test_prepare_arguments__rejects_non_string_variable_name(self) -> None:
         result = TaskVariable(analyze_id="task_variable")._prepare_arguments(make.template_context(), 42)
 
+        assert result.is_err()
+        [error] = result.unwrap_err()
+        assert isinstance(error, TaskVariableInvalidNameType)
+        assert error.actual_type == "int"
+
+    def test_prepare_arguments__accepts_valid_variable_name(self) -> None:
+        result = TaskVariable(analyze_id="task_variable")._prepare_arguments(make.template_context(), "_review_1-v2.0")
+
         assert result.is_ok()
-        assert result.unwrap() == ("42",)
+        assert result.unwrap() == ("_review_1-v2.0",)
+
+    @pytest.mark.parametrize("name", [" answer ", "42"])
+    def test_prepare_arguments__rejects_invalid_variable_name(self, name: str) -> None:
+        result = TaskVariable(analyze_id="task_variable")._prepare_arguments(make.template_context(), name)
+
+        assert result.is_err()
+        [error] = result.unwrap_err()
+        assert isinstance(error, InvalidIdentifierFormat)
+        assert error.id_type == "VariableName"
+        assert error.value == name
 
     def test_render_view__describes_deferred_variable_substitution(self) -> None:
         result = TaskVariable(analyze_id="task_variable").render_view(make.template_context(), "answer")
@@ -39,11 +71,11 @@ class TestTaskVariable:
         assert result.is_ok()
         assert result.unwrap() == 42
 
-    def test_render_execute__preserves_whitespace_in_names_and_values(self) -> None:
-        context = make.template_context(task_context={"answer": "other", " answer ": "  yes\n"})
+    def test_render_execute__preserves_whitespace_in_values(self) -> None:
+        context = make.template_context(task_context={"answer": "other", "Answer": "  yes\n"})
         directive = TaskVariable(analyze_id="task_variable")
 
-        args = directive._prepare_arguments(context, " answer ").unwrap()
+        args = directive._prepare_arguments(context, "Answer").unwrap()
 
         assert directive.render_execute(context, *args).unwrap() == "  yes\n"
 

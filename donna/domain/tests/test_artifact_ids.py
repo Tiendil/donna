@@ -59,6 +59,7 @@ class TestValidateArtifactSectionId:
             "@/workflows/polish.donna.md",
             "@/workflows/polish.donna.md:",
             "@/workflows/polish.donna.md:---",
+            "@/workflows/polish.donna.md:1-review",
             "@/workflows//polish.donna.md:section",
             None,
         ],

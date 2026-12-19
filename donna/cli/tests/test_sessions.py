@@ -52,7 +52,7 @@ class TestRun:
 ```toml donna
 id = "capture"
 kind = "donna.lib.run_script"
-save_stdout_to = " output "
+save_stdout_to = "output-1.0"
 goto_on_success = "ask"
 goto_on_failure = "finish"
 goto_on_code = {"2" = "finish"}
@@ -69,7 +69,7 @@ id = "ask"
 kind = "donna.lib.request_action"
 ```
 ```text
-{{ donna.lib.task_variable(" output ") }}
+{{ donna.lib.task_variable("output-1.0") }}
 ```
 {{ donna.lib.goto("finish") }}
 
@@ -97,6 +97,27 @@ kind = "donna.lib.finish"
             [request] = [r for r in helpers.json_lines(response.stdout) if "action_request_id" in r]
             assert "    answer  \n\n```" in str(request["content"])
             assert str(request["content"]).endswith(" @/workflows/script.donna.md:finish\n")
+
+    @pytest.mark.parametrize("command", ["validate", "run"])
+    @pytest.mark.parametrize("field", ["save_stdout_to", "save_stderr_to"])
+    def test_rejects_padded_capture_name_before_execution(
+        self, tmp_path: pathlib.Path, script_workflow: pathlib.Path, command: str, field: str
+    ) -> None:
+        config_path = helpers.write_config(tmp_path)
+        source = script_workflow.read_text(encoding="utf-8")
+        script_workflow.write_text(
+            source.replace('save_stdout_to = "output-1.0"', f'{field} = " output-1.0 "'), encoding="utf-8"
+        )
+
+        result = helpers.invoke(["--config", str(config_path), "-p", "automation", command, str(script_workflow)])
+
+        assert result.exit_code == 3, result.exception
+        [error] = [record for record in helpers.json_lines(result.stdout) if record.get("type") == "error"]
+        assert error["code"] == "donna.domain.invalid_identifier_format"
+        assert error["id_type"] == "VariableName"
+        assert error["value"] == " output-1.0 "
+        assert f"@/workflows/script.donna.md > Capture > {field}" in str(error["content"])
+        assert "Run script `Capture`" not in result.stdout
 
     @pytest.mark.parametrize("command", ["validate", "run"])
     def test_rejects_padded_exit_code_alongside_valid_key(

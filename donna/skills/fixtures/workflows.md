@@ -156,7 +156,10 @@ Common fields:
 - `kind`: primitive path that tells Donna how to interpret the section. The H1 defaults to `donna.lib.workflow`; H2 sections default to `donna.lib.text`.
 - `fsm_mode` — Optional operation mode. Possible values are `start`, `normal`, and `final`. The default is `normal`. For `kind = "donna.lib.finish"`, the default and only allowed value is `final`.
 
-Section ids may contain ASCII letters, digits, underscores, hyphens, and dots. Use lowercase snake case for readability:
+Section ids and variable names are case-sensitive.
+Start each with an ASCII letter or underscore.
+The remaining characters can be ASCII letters, digits, underscores, hyphens or dots.
+Use lowercase snake case for readability.
 
 ```toml
 id = "review_changes"
@@ -257,8 +260,8 @@ Fields:
 - `goto_on_success`: required operation id for exit code `0`.
 - `goto_on_failure`: required fallback operation id for non-zero exit codes.
 - `goto_on_code`: optional TOML table mapping specific non-zero exit codes to operation ids.
-- `save_stdout_to`: optional task-context key for stdout.
-- `save_stderr_to`: optional task-context key for stderr.
+- `save_stdout_to` names the optional task variable that receives stdout.
+- `save_stderr_to` names the optional task variable that receives stderr.
 - `timeout`: optional timeout in seconds, default `60`.
 - `fsm_mode`: optional, default `normal`.
 
@@ -481,7 +484,8 @@ Example:
 ```
 ````
 
-Use the same key that the earlier operation saved:
+Pass the same variable name as the earlier operation, using a single string argument.
+For example, the directive above reads the value saved by this setting.
 
 ```toml
 save_stdout_to = "test_stdout"

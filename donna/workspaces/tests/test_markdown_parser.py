@@ -1,17 +1,22 @@
 from typing import ClassVar
 
+import pydantic
 import pytest
+import tomli
 from llm_tool_cli.config.tests.fixtures import project_settings
+from llm_tool_cli.core.errors import error_scope
 from llm_tool_cli.core.result import Err, Ok, Result
 from pytest_mock import MockerFixture
 
 from donna.domain.artifact_ids import ArtifactId
+from donna.domain.errors import InvalidIdentifierFormat
 from donna.domain.id_paths import NormalizedRawIdPath
 from donna.domain.ids import SectionId
 from donna.domain.python_path import PythonPath
 from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig
 from donna.machine.primitives import Primitive
 from donna.machine.templates import RENDER_CONTEXT_VIEW
+from donna.primitives.sections.run_script import RunScript
 from donna.primitives.sections.text import Text
 from donna.workspaces import errors as workspace_errors
 from donna.workspaces import markdown_parser
@@ -88,6 +93,41 @@ class TestMarkdownSectionMixin:
         assert section.kind == TEXT_KIND
         assert section.title == "Section"
         assert not section.primary
+
+    def test_markdown_construct_section__preserves_scoped_diagnostics_among_validation_errors(self) -> None:
+        with error_scope("workflow", environment=True):
+            result = RunScript().markdown_construct_section(
+                artifact_id=make.ARTIFACT_ID,
+                source=make.section_source(title="Capture"),
+                config={
+                    "id": "capture",
+                    "kind": "donna.lib.run_script",
+                    "save_stdout_to": "bad{name}",
+                    "goto_on_code": {"2": "42"},
+                    "timeout": "bad",
+                },
+            )
+
+        capture, target, timeout = result.unwrap_err()
+        assert isinstance(timeout, workspace_errors.MarkdownInvalidSectionConfig)
+        assert timeout.scope == ("workflow", make.ARTIFACT_ID, "Capture")
+        assert timeout.artifact_id == make.ARTIFACT_ID
+        assert timeout.section_title == "Capture"
+        assert timeout.field == "timeout"
+        assert "integer" in timeout.reason
+        assert not timeout.ways_to_fix
+        assert isinstance(timeout.cause, pydantic.ValidationError)
+
+        for error, field, expected in (
+            (capture, "save_stdout_to", InvalidIdentifierFormat(id_type="VariableName", value="bad{name}")),
+            (target, "goto_on_code.2", InvalidIdentifierFormat(id_type="SectionId", value="42")),
+        ):
+            assert isinstance(error, InvalidIdentifierFormat)
+            assert error.id_type == expected.id_type
+            assert error.value == expected.value
+            assert error.ways_to_fix == expected.ways_to_fix
+            assert error.scope == ("workflow", make.ARTIFACT_ID, "Capture", field)
+            assert error.cause is timeout.cause
 
 
 @pytest.mark.usefixtures("project_settings", "default_workspace_config")
@@ -192,10 +232,12 @@ class TestConstructArtifactFromMarkdownSource:
 
         [error] = result.unwrap_err()
         assert isinstance(error, workspace_errors.MarkdownInvalidSectionConfig)
+        assert error.scope == (make.ARTIFACT_ID, title)
         assert error.artifact_id == make.ARTIFACT_ID
         assert error.section_title == title
         assert error.field == "config"
         assert error.reason.strip()
+        assert isinstance(error.cause, tomli.TOMLDecodeError)
 
 
 class TestConstructSectionsFromMarkdown:

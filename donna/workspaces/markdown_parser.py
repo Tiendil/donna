@@ -1,9 +1,9 @@
 import uuid
 from typing import ClassVar, Protocol, cast
 
-import pydantic
-from llm_tool_cli.core.errors import EnvironmentErrors
+from llm_tool_cli.core.errors import EnvironmentErrors, error_scope
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
+from llm_tool_cli.core.validation import validate_model
 
 from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import SectionId
@@ -60,27 +60,23 @@ class MarkdownSectionMixin:
         return Ok(ArtifactSectionMeta())
 
     @unwrap_to_error
-    def markdown_construct_section(  # noqa: CCR001
+    def markdown_construct_section(
         self,
         artifact_id: ArtifactId,
         source: markdown.SectionSource,
         config: dict[str, object],
         primary: bool = False,
     ) -> Result[ArtifactSection]:
-        try:
-            section_config = self.config_class.model_validate(config)
-        except pydantic.ValidationError as exc:
-            return Err(
-                [
-                    world_errors.MarkdownInvalidSectionConfig(
-                        artifact_id=artifact_id,
-                        section_title=source.title or "<untitled>",
-                        field=".".join(map(str, error["loc"])) or "config",
-                        reason=error["msg"],
-                    )
-                    for error in exc.errors()
-                ]
-            )
+        section_title = source.title or "<untitled>"
+        with error_scope(artifact_id, environment=True), error_scope(section_title, environment=True):
+            section_config = validate_model(
+                self.config_class,
+                config,
+                root_field="config",
+                fallback=lambda field, reason: world_errors.MarkdownInvalidSectionConfig(
+                    artifact_id=artifact_id, section_title=section_title, field=field, reason=reason
+                ),
+            ).unwrap()
 
         title = self.markdown_build_title(
             artifact_id=artifact_id,

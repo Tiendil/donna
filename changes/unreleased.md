@@ -12,3 +12,4 @@
 - Changed Python string formatting of `SectionLevel.h1` and `SectionLevel.h2` to produce `h1` and `h2`.
 - Fixed `donna.lib.finish` rejecting an explicit `fsm_mode = "final"`.
 - Changed `FsmMode` members to compare equal to their string values and use those values in Python string formatting.
+- Updated `llm-tool-cli` to 0.3.12 and used its validation helper to preserve field paths and suggested fixes for invalid section IDs and task variable names.

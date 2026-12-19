@@ -6,6 +6,7 @@ from llm_tool_cli.config.tests.fixtures import runtime_settings
 from llm_tool_cli.paths import ProjectConfigPath, ProjectRootPath
 from pytest_mock import MockerFixture
 
+from donna.domain.ids import VariableName
 from donna.machine.changes import ChangeAddWorkUnit, ChangeSetTaskContext
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.tests import make as machine_make
@@ -86,8 +87,8 @@ class TestRunScript:
                 goto_on_success=make.section_id("next"),
                 goto_on_failure=make.section_id("done"),
                 goto_on_code={"2": make.section_id("other")},
-                save_stdout_to=" stdout ",
-                save_stderr_to=" stderr ",
+                save_stdout_to=VariableName("stdout"),
+                save_stderr_to=VariableName("stderr"),
                 timeout=5,
             ),
             description="run",
@@ -97,8 +98,8 @@ class TestRunScript:
         meta = result.unwrap()
         assert isinstance(meta, RunScriptMeta)
         assert meta.script == "echo ok"
-        assert meta.save_stdout_to == " stdout "
-        assert meta.save_stderr_to == " stderr "
+        assert meta.save_stdout_to == "stdout"
+        assert meta.save_stderr_to == "stderr"
         assert meta.select_next_operation(2) == make.section_id("other")
         assert meta.timeout == 5
         assert meta.allowed_transitions == {make.section_id("next"), make.section_id("done"), make.section_id("other")}
@@ -166,8 +167,8 @@ class TestRunScript:
                             make.section_id("other"),
                         },
                         script="#!/bin/sh\n  echo ok\n",
-                        save_stdout_to=" stdout_key ",
-                        save_stderr_to=" stderr_key ",
+                        save_stdout_to=VariableName("stdout_key"),
+                        save_stderr_to=VariableName("stderr_key"),
                         goto_on_success=make.section_id("next"),
                         goto_on_failure=make.section_id("done"),
                         goto_on_code={"2": make.section_id("other")},
@@ -203,10 +204,10 @@ class TestRunScript:
             assert cell.current_work_unit_id == machine_make.WORK_UNIT_ID
             assert cell.current_operation_id == make.operation_id("start")
         assert isinstance(changes[0], ChangeSetTaskContext)
-        assert changes[0].key == " stdout_key "
+        assert changes[0].key == "stdout_key"
         assert changes[0].value == "  stdout\n"
         assert isinstance(changes[1], ChangeSetTaskContext)
-        assert changes[1].key == " stderr_key "
+        assert changes[1].key == "stderr_key"
         assert changes[1].value == "\tstderr "
         assert isinstance(changes[2], ChangeAddWorkUnit)
         assert changes[2].operation_id == machine_make.ARTIFACT_ID + ":other"

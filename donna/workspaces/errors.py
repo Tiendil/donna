@@ -140,9 +140,7 @@ class MarkdownArtifactWithoutSections(MarkdownError):
 
 class MarkdownInvalidSectionConfig(MarkdownError):
     code: str = "donna.workspaces.markdown_invalid_section_config"
-    message: str = (
-        "Invalid `{error.field}` in section `{error.section_title}` of `{error.artifact_id}`. {error.reason}"
-    )
+    message: str = "Invalid `{error.field}`. {error.reason}"
     section_title: str
     field: str
     reason: str
