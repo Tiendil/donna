@@ -7,13 +7,13 @@ from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.output import output
 from llm_tool_cli.protocol.cell_shortcuts import operation_succeeded
 
-from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId, split_artifact_section_id
+from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId
 from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId
 from donna.machine import errors as machine_errors
 from donna.machine.caches import caches
 from donna.machine.context import execution_context
-from donna.machine.operations import OperationMeta, prepare_workflow_start
+from donna.machine.operations import prepare_workflow_start
 from donna.machine.state import ConsistentState, MutableState
 from donna.machine.templates import RENDER_CONTEXT_VIEW
 from donna.workspaces import sessions as workspace_sessions
@@ -140,34 +140,19 @@ def start_workflow(artifact_id: ArtifactId, inputs: Mapping[VariableName, str]) 
     return _emit_state()
 
 
-@unwrap_to_error
-def _validate_operation_transition(
-    state: MutableState, request_id: ActionRequestId, next_operation_id: ArtifactSectionId
-) -> Result[None]:
-    operation_id = state.get_action_request(request_id).unwrap().operation_id
-    operation = caches.get().artifacts.load_section_for_view(operation_id).unwrap()
-    assert isinstance(operation.meta, OperationMeta)
-
-    next_operation_parts = split_artifact_section_id(next_operation_id)
-    assert next_operation_parts is not None
-
-    if (
-        next_operation_parts.artifact_id != operation.artifact_id
-        or next_operation_parts.section_id not in operation.meta.allowed_transitions
-    ):
-        return Err(
-            [machine_errors.InvalidOperationTransition(operation_id=operation_id, next_operation_id=next_operation_id)]
-        )
-
-    return Ok(None)
-
-
 @_session_required
 @unwrap_to_error
-def complete_action_request(request_id: ActionRequestId, next_operation_id: ArtifactSectionId) -> Result[None]:
+def complete_action_request(
+    request_id: ActionRequestId, next_operation_id: ArtifactSectionId, inputs: Mapping[VariableName, str]
+) -> Result[None]:
+    """Complete a request with text inputs for the selected operation. Pass {} to omit all inputs.
+
+    Correct rejected inputs and resubmit the same request. Once accepted, the operation
+    and its values are saved before execution. Use continue_() to retry a failed operation
+    when its task is active.
+    """
     mutator = load_state().unwrap().mutator()
-    _validate_operation_transition(mutator, request_id, next_operation_id).unwrap()
-    task_id = mutator.complete_action_request(request_id, next_operation_id).unwrap()
+    task_id = mutator.complete_action_request(request_id, next_operation_id, inputs).unwrap()
     _save_state(mutator.freeze()).unwrap()
     if mutator.is_task_active(task_id):
         _state_run(mutator).unwrap()

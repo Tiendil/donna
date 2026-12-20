@@ -288,8 +288,9 @@ Only the workflow can declare `outputs`.
 
 Each visit has its own local values.
 Reusing a local name in two operations does not pass its value between them.
-Workflow entry and transitions from `run_script` and `output` initialize destination inputs and local defaults.
-Action completion still queues operations without these assignments.
+Every transition initializes the destination's local defaults, including defaults for variables outside `contract.inputs`.
+An explicit assignment overrides the default for this visit.
+Omitting a workflow variable keeps its current value.
 
 ### Automatic Transitions
 
@@ -301,8 +302,6 @@ Only a script can also use its built-in streams as sources.
 Supply a binding for each local input that has no default.
 If the destination lists a workflow variable in `contract.inputs`, you can omit its binding when the variable already has a value or a default.
 Donna reads all sources before assigning any inputs. An explicit binding needs a source value even if the destination has a default.
-When an action queues an operation without initializing its locals, `inputs_from` can still read a local source's declared default.
-Reading that local default alone does not save it for `task_variable`.
 
 ### `request_action`
 
@@ -333,6 +332,19 @@ Rules:
 - `request_action` cannot use `fsm_mode = "final"`.
 - The next operation passed to `complete-action-request` must be one of the operation's declared `goto` targets.
 - Use explicit result-based choices in the text so the agent knows which transition to select.
+
+For each choice, tell the agent which values to append to the command rendered by `goto`.
+The agent can assign only names listed in the selected destination's `contract.inputs`.
+For example, suppose `finish` accepts a workflow variable `x` and a local integer `z` with no default.
+
+```bash
+donna -p llm complete-action-request AR-12-m @/workflows/example.donna.md:finish --var 'x=all done' --var z=42
+```
+
+The agent can omit `x` if it already has a value in this workflow.
+The agent must supply `z` on every visit to `finish`.
+The destination can read both values with `donna.lib.task_variable`.
+Donna checks all assignments before completing the request. A rejected submission leaves the request and variables unchanged.
 
 ### `run_script`
 
@@ -569,8 +581,8 @@ Execution loop:
 3. Donna executes queued work units for the current task.
 4. Deterministic operations can queue the next operation immediately.
 5. `request_action` creates an action request and pauses.
-6. The agent performs the request and calls `complete-action-request` with the chosen next operation id.
-7. Donna validates the transition and queues the next operation for the workflow that issued the request. Execution continues immediately if that workflow is active.
+6. The agent performs the request and calls `complete-action-request` with the chosen next operation id and any input assignments.
+7. Donna validates the transition and its inputs, then queues the next operation for the workflow that issued the request. Execution continues immediately if that workflow is active.
 8. `finish` completes the task.
 
 ## Workflow Stack And Child Workflows

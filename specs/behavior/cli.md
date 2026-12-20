@@ -49,7 +49,7 @@ Donna MUST support the following command forms.
 - `status` — Concise session status.
 - `details` — Detailed session state.
 - `run WORKFLOW` — Start a workflow.
-- `complete-action-request ACTION_REQUEST_ID NEXT_OPERATION` — Complete a request and queue its next operation.
+- `complete-action-request ACTION_REQUEST_ID NEXT_OPERATION [--var NAME=VALUE]...` — Complete a request and queue its next operation.
 - `skill [DOCUMENT]` — Built-in documentation.
 - `version` — Tool version.
 - `--help` — Root help.
@@ -229,16 +229,17 @@ The command MUST:
 - normalize `NEXT_OPERATION` as an artifact-section id.
 - verify that `NEXT_OPERATION` belongs to the same artifact as the operation that issued the request.
 - verify that the issuing operation allows the transition to the selected section.
+- check all assignments against the selected operation's declared inputs and types.
 - complete the request.
-- queue the selected operation for the workflow execution that issued the request.
+- queue the selected operation with its accepted inputs for the workflow execution that issued the request.
 - if that execution is active, immediately continue until finish, failure, or another action request.
 
 Completing a suspended workflow's request MUST return the session details without running any operation.
 Donna MUST run the queued operation when the issuing workflow becomes active again.
 
-If Donna rejects the transition, the action request MUST remain pending and unchanged.
+If Donna rejects the transition or its inputs, the action request MUST remain pending and the session MUST remain unchanged.
 If a subsequent operation fails, the action request MUST remain completed.
-The failed operation MUST remain queued for `donna continue`.
+The failed operation MUST remain queued with its inputs for `donna continue`.
 
 ## `donna skill` command
 

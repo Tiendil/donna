@@ -59,16 +59,16 @@ def parse_variable_assignments(values: Sequence[str]) -> Result[dict[VariableNam
     for index, value in enumerate(values, start=1):
         raw_name, separator, text = value.partition("=")
         if not separator:
-            reason = f"Assignment {index} for `donna run --var` is missing `=`."
+            reason = f"Assignment {index} for `--var` is missing `=`."
             return Err([InvalidArguments(reason=reason, ways_to_fix=["Use `--var NAME=VALUE`."])])
 
         parsed = VariableName.parse(raw_name)
         if parsed.is_err():
-            reason = f"Invalid input name {raw_name!r} in `donna run --var`."
+            reason = f"Invalid input name {raw_name!r} in `--var`."
             return Err([InvalidArguments(reason=reason, ways_to_fix=e.ways_to_fix) for e in parsed.unwrap_err()])
         name = parsed.unwrap()
         if name in assignments:
-            return Err([InvalidArguments(reason=f"`donna run` received `--var` more than once for `{name}`.")])
+            return Err([InvalidArguments(reason=f"Received `--var` more than once for `{name}`.")])
         assignments[name] = text
     return Ok(assignments)
 
@@ -99,6 +99,7 @@ ActionRequestIdArgument = Annotated[
     ActionRequestId,
     typer.Argument(
         parser=_parse_action_request_id,
+        metavar="ACTION_REQUEST_ID",
         help="Use the action_request_id shown for this request by the details command.",
     ),
 ]
@@ -132,10 +133,8 @@ ArtifactSectionIdArgument = Annotated[
     str,
     typer.Argument(
         parser=_parse_raw_artifact_path,
-        help=(
-            "Artifact section path in 'artifact:section' form "
-            "(e.g. '@/.session/donna/plans/artifact_id_filepaths.donna.md:finish')."
-        ),
+        metavar="ARTIFACT:SECTION",
+        help="Use the selected destination, for example '@/workflows/example.donna.md:finish'.",
     ),
 ]
 
@@ -145,7 +144,7 @@ VariableAssignmentsOption = Annotated[
     typer.Option(
         "--var",
         metavar="NAME=VALUE",
-        help="Set a workflow input. Repeat for different inputs. Inputs without defaults are required.",
+        help="Set one declared input. Repeat for different inputs.",
     ),
 ]
 

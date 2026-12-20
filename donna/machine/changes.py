@@ -9,7 +9,7 @@ from donna.domain.entities import VariableValue
 from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.machine.action_requests import ActionRequest
-from donna.machine.tasks import Task, VariableValues, WorkUnit
+from donna.machine.tasks import VariableValues, WorkUnit
 
 if TYPE_CHECKING:
     from donna.machine.state import MutableState
@@ -92,12 +92,4 @@ class ChangeSetTaskVariable(Change):
     value: VariableValue[object]
 
     def apply_to(self, state: "MutableState") -> None:
-        target_task: Task | None = None
-        for task in state.tasks:
-            if task.id == self.task_id:
-                target_task = task
-                break
-
-        assert target_task is not None
-
-        target_task.variables[self.name] = self.value
+        state.get_task(self.task_id).variables[self.name] = self.value

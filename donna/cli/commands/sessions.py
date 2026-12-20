@@ -43,7 +43,7 @@ def details(context: typer.Context) -> None:
         sessions.details().unwrap()
 
 
-@app.command(help="Run a workflow in the current session.")
+@app.command(help="Run a workflow in the current session. Supply each workflow input that has no default.")
 def run(
     context: typer.Context, workflow_path: ArtifactIdArgument, variables: VariableAssignmentsOption = None
 ) -> None:
@@ -55,15 +55,21 @@ def run(
 
 @app.command(
     name="complete-action-request",
-    help="Complete a request. Its next operation runs immediately if the workflow is active or when it resumes.",
+    help=(
+        "Complete a request using its ID and a destination from 'donna details'. "
+        "Use --var for the destination's inputs. Supply each input without a current workflow value or local default. "
+        "The operation runs immediately if the workflow is active or when it resumes."
+    ),
 )
 def complete_action_request(
     context: typer.Context,
     request_id: ActionRequestIdArgument,
     next_operation_path: ArtifactSectionIdArgument,
+    variables: VariableAssignmentsOption = None,
 ) -> None:
     with command_context(context):
         next_operation_id = parse_artifact_section_id_argument(
             next_operation_path, PathInput(project_config.get().project_dir)
         ).unwrap()
-        sessions.complete_action_request(request_id, next_operation_id).unwrap()
+        inputs = parse_variable_assignments(variables or []).unwrap()
+        sessions.complete_action_request(request_id, next_operation_id, inputs).unwrap()

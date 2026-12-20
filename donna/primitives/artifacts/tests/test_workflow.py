@@ -14,7 +14,9 @@ from donna.machine.errors import (
     DuplicateVariableReference,
     InvalidTransitionBinding,
     InvalidTransitionDestination,
+    LocalVariableShadowsWorkflowVariable,
     UnassignedTransitionSource,
+    UndeclaredOperationInput,
     UnknownVariableType,
     WorkflowSectionNotWorkflow,
 )
@@ -22,11 +24,9 @@ from donna.machine.operations import AutomaticTransition, FsmMode, OperationMeta
 from donna.machine.tests import make as machine_make
 from donna.primitives.artifacts.workflow import (
     FinalOperationHasTransitions,
-    LocalVariableShadowsWorkflowVariable,
     NoOutgoingTransitions,
     SectionIsNotAnOperation,
     StartOperationMissing,
-    UndeclaredOperationInput,
     UndeclaredWorkflowVariable,
     Workflow,
     WorkflowOutsideH1,

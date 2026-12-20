@@ -329,6 +329,9 @@ Complete an action request with the id and next operation printed by Donna:
 donna complete-action-request AR-11-l @/workflows/examples/time_to_drink_tea.donna.md:finish
 ```
 
+If the selected operation accepts inputs, append `--var NAME=VALUE` for each one you supply.
+You can omit an input when the workflow already has a value for it or the operation declares a local default.
+
 Use `donna details` to see pending requests and their IDs.
 Completing a suspended workflow's request queues its next operation without advancing the active workflow.
 Donna runs that operation automatically when its workflow resumes.

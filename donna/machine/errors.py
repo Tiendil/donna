@@ -111,6 +111,38 @@ class InvalidOperationTransition(EnvironmentError):
     next_operation_id: ArtifactSectionId
 
 
+class UnexpectedOperationInput(EnvironmentError):
+    code: str = "donna.workflows.unexpected_operation_input"
+    message: str = "Operation `{error.operation_id}` does not list `{error.variable_name}` in its `contract.inputs`."
+    ways_to_fix: list[str] = ["Omit `--var {error.variable_name}=VALUE` from `donna complete-action-request`."]
+    operation_id: ArtifactSectionId
+    variable_name: VariableName
+
+
+class MissingOperationInput(EnvironmentError):
+    code: str = "donna.workflows.missing_operation_input"
+    message: str = (
+        "Operation `{error.operation_id}` requires input `{error.variable_name}` of type `{error.variable_type}`."
+    )
+    ways_to_fix: list[str] = ["Add `--var {error.variable_name}=VALUE` to `donna complete-action-request`."]
+    operation_id: ArtifactSectionId
+    variable_name: VariableName
+    variable_type: VariableTypeName
+
+
+class InvalidOperationInputValue(EnvironmentError):
+    code: str = "donna.workflows.invalid_operation_input_value"
+    message: str = (
+        "Input `{error.variable_name}` of type `{error.variable_type}` for operation `{error.operation_id}` "
+        "expects {error.expected}."
+    )
+    ways_to_fix: list[str] = ["Correct `--var {error.variable_name}=VALUE` in `donna complete-action-request`."]
+    operation_id: ArtifactSectionId
+    variable_name: VariableName
+    variable_type: VariableTypeName
+    expected: str
+
+
 class PrimitiveInvalidImportPath(EnvironmentError):
     code: str = "donna.machine.primitive_invalid_import_path"
     message: str = "Primitive `{error.import_path}` is not a valid import path."
@@ -159,6 +191,25 @@ class PrimitiveNotPrimitive(EnvironmentError):
 class ArtifactValidationError(EnvironmentError):
     artifact_id: ArtifactId
     section_id: SectionId | None = None
+
+
+class LocalVariableShadowsWorkflowVariable(ArtifactValidationError):
+    code: str = "donna.workflows.local_variable_shadows_workflow_variable"
+    message: str = "Operation `{error.section_id}` and the workflow both declare `{error.variable_name}`."
+    ways_to_fix: list[str] = ["Rename the local variable or remove its declaration from the operation."]
+    variable_name: VariableName
+
+
+class UndeclaredOperationInput(ArtifactValidationError):
+    code: str = "donna.workflows.undeclared_operation_input"
+    message: str = (
+        "Undeclared variable `{error.variable_name}` in `contract.inputs` of operation `{error.section_id}`."
+    )
+    ways_to_fix: list[str] = [
+        "Check the name or remove the input from `contract.inputs`.",
+        'If the name is not reserved, declare `[vars."{error.variable_name}"]` in the operation or workflow.',
+    ]
+    variable_name: VariableName
 
 
 class WorkflowSectionNotWorkflow(ArtifactValidationError):

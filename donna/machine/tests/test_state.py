@@ -6,12 +6,14 @@ from llm_tool_cli.core.errors import EnvironmentError
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from pytest_mock import MockerFixture
 
+from donna.domain.artifact_ids import artifact_section_id
 from donna.domain.entities import VariableValue
-from donna.domain.ids import VariableName
+from donna.domain.ids import SectionId, VariableName
 from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
-from donna.domain.variable_types import DecimalType, StringType
+from donna.domain.variable_types import DecimalType, IntegerType, StringType
 from donna.machine import errors as machine_errors
-from donna.machine.artifacts import ArtifactSection
+from donna.machine.action_requests import ActionRequest
+from donna.machine.artifacts import ArtifactSection, VariableConfig
 from donna.machine.changes import Change, ChangeFinishTask, ChangeSetTaskVariable, ChangeStartWorkflow
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
@@ -64,6 +66,14 @@ class TestBaseState:
         assert state.is_task_active(child.id)
         assert not state.is_task_active(parent.id)
         assert not MutableState.build().is_task_active(parent.id)
+
+    def test_get_task__resolves_active_and_suspended_tasks_by_id(self) -> None:
+        parent = make.task()
+        child = make.task(id=TaskId("T-2-c"))
+        state = make.mutable_state(tasks=[parent, child])
+
+        assert state.get_task(parent.id) == parent
+        assert state.get_task(child.id) == child
 
     def test_get_action_request__returns_matching_request(self) -> None:
         request = make.action_request()
@@ -212,14 +222,39 @@ class TestMutableState:
 
         assert native_values(state.tasks[0].variables) == {"count": 2}
 
-    def test_complete_action_request__queues_next_work_unit_and_removes_request(self) -> None:
-        task = make.task()
-        request = make.action_request()
-        state = make.mutable_state(tasks=[task], action_requests=[request], last_id=2)
-        machine_context = MachineServices(state=state.freeze())
+    @pytest.fixture
+    def completion_context(self) -> MachineServices:
+        primary = make.artifact_section(
+            primary=True, meta=WorkflowMeta(vars={VariableName("result"): VariableConfig()})
+        )
+        source = make.artifact_section(
+            id=SectionId("ask"), meta=OperationMeta(allowed_transitions={make.SECONDARY_SECTION_ID})
+        )
+        destination = make.artifact_section(
+            id=make.SECONDARY_SECTION_ID,
+            meta=OperationMeta(
+                allowed_transitions=set(),
+                inputs=[VariableName("result"), VariableName("attempt")],
+                vars={
+                    VariableName("attempt"): VariableConfig.model_validate({"type": "integer", "default": 0}),
+                    VariableName("label"): VariableConfig(default="private"),
+                },
+            ),
+        )
+        return MachineServices(artifact=make.artifact([primary, source, destination]))
 
-        with services_scope(machine_context):
-            result = state.complete_action_request(make.ACTION_REQUEST_ID, make.SECONDARY_OPERATION_ID)
+    @pytest.fixture
+    def pending(self) -> ActionRequest:
+        return make.action_request(operation_id=artifact_section_id(make.ARTIFACT_ID, "ask"))
+
+    def test_complete_action_request__queues_next_work_unit_and_removes_request(
+        self, completion_context: MachineServices, pending: ActionRequest
+    ) -> None:
+        task = make.task().replace(variables=make.variables(result=""))
+        state = make.mutable_state(tasks=[task], action_requests=[pending], last_id=2)
+
+        with services_scope(completion_context):
+            result = state.complete_action_request(make.ACTION_REQUEST_ID, make.SECONDARY_OPERATION_ID, {})
 
         assert result.unwrap() == task.id
         assert state.action_requests == []
@@ -227,37 +262,78 @@ class TestMutableState:
         assert state.work_units[0].id == "WU-3-d"
         assert state.work_units[0].task_id == task.id
         assert state.work_units[0].operation_id == make.SECONDARY_OPERATION_ID
+        assert state.work_units[0].variables == make.variables(attempt=0, label="private")
+        assert task.variables == make.variables(result="")
         assert [
-            cell.model_dump(include={"message", "actor_id"}) for cell in machine_context.output.journal_records
+            cell.model_dump(include={"message", "actor_id"}) for cell in completion_context.output.journal_records
         ] == [{"message": "Complete agent action `Action title`", "actor_id": "human"}]
 
-    def test_complete_action_request__queues_and_journals_for_the_suspended_owner(self) -> None:
+    def test_complete_action_request__queues_and_journals_for_the_suspended_owner(
+        self, completion_context: MachineServices, pending: ActionRequest
+    ) -> None:
         parent = make.task()
         child = make.task(id=TaskId("T-4-e"))
-        parent_request = make.action_request(task_id=parent.id)
-        child_request = make.action_request(id=ActionRequestId("AR-5-f"), task_id=child.id)
-        state = make.mutable_state(tasks=[parent, child], action_requests=[parent_request, child_request], last_id=5)
-        context = MachineServices(state=state.freeze())
+        child_request = pending.replace(id=ActionRequestId("AR-5-f"), task_id=child.id)
+        state = make.mutable_state(tasks=[parent, child], action_requests=[pending, child_request], last_id=5)
+        inputs = {VariableName("result"): " a=b ", VariableName("attempt"): " +0002 "}
         outer = ExecutionContext(
             current_task_id=child.id,
             current_work_unit_id=make.WORK_UNIT_ID,
             current_operation_id=make.PRIMARY_OPERATION_ID,
         )
 
-        with services_scope(context), execution_context.scope(outer):
-            owner = state.complete_action_request(make.ACTION_REQUEST_ID, make.SECONDARY_OPERATION_ID).unwrap()
+        with services_scope(completion_context), execution_context.scope(outer):
+            result = state.complete_action_request(make.ACTION_REQUEST_ID, make.SECONDARY_OPERATION_ID, inputs)
             assert execution_context.get() == outer
 
-        assert owner == parent.id
+        assert result.unwrap() == parent.id
         assert state.current_task == child
+        assert state.tasks[0].variables == make.variables(result=" a=b ")
+        assert state.tasks[1].variables == {}
         assert state.action_requests == [child_request]
         [unit] = state.work_units
         assert unit.task_id == parent.id
         assert unit.operation_id == make.SECONDARY_OPERATION_ID
-        [record] = context.output.journal_records
+        assert unit.variables == make.variables(attempt=2, label="private")
+        [record] = completion_context.output.journal_records
         assert record.current_task_id == parent.id
         assert record.current_work_unit_id == outer.current_work_unit_id
         assert record.current_operation_id == outer.current_operation_id
+
+    def test_complete_action_request__active_value_cannot_satisfy_suspended_input(
+        self, completion_context: MachineServices, pending: ActionRequest
+    ) -> None:
+        child = make.task(id=TaskId("T-4-e")).replace(variables=make.variables(result="child"))
+        state = make.mutable_state(tasks=[make.task(), child], action_requests=[pending], last_id=4)
+        before = state.freeze()
+
+        with services_scope(completion_context):
+            result = state.complete_action_request(make.ACTION_REQUEST_ID, make.SECONDARY_OPERATION_ID, {})
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, machine_errors.MissingOperationInput)
+        assert error.variable_name == VariableName("result")
+        assert error.variable_type == StringType.name
+        assert state.freeze() == before
+        assert completion_context.output.journal_records == []
+
+    def test_complete_action_request__invalid_override_does_not_fall_back_to_default(
+        self, completion_context: MachineServices, pending: ActionRequest
+    ) -> None:
+        state = make.mutable_state(tasks=[make.task()], action_requests=[pending])
+        before = state.freeze()
+        inputs = {VariableName("result"): "changed", VariableName("attempt"): "bad"}
+
+        with services_scope(completion_context):
+            result = state.complete_action_request(make.ACTION_REQUEST_ID, make.SECONDARY_OPERATION_ID, inputs)
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, machine_errors.InvalidOperationInputValue)
+        assert error.variable_name == VariableName("attempt")
+        assert error.variable_type == IntegerType.name
+        assert error.expected
+        assert state.freeze() == before
+        assert completion_context.output.journal_records == []
 
     def test_start_workflow__journals_and_creates_task_and_initial_work_unit(self) -> None:
         state = MutableState.build()

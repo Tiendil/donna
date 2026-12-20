@@ -6,10 +6,17 @@ from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.core.errors import EnvironmentErrors, FieldValidationError
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 
-from donna.domain.artifact_ids import artifact_section_id, split_artifact_section_id
+from donna.domain.artifact_ids import (
+    ArtifactId,
+    ArtifactSectionId,
+    ArtifactSectionParts,
+    artifact_section_id,
+    split_artifact_section_id,
+)
 from donna.domain.entities import VariableDeclaration, VariableType, VariableTypeName, VariableValue
 from donna.domain.errors import InvalidVariableText
 from donna.domain.ids import SectionId, VariableName
+from donna.domain.internal_ids import TaskId
 from donna.machine.artifacts import (
     Artifact,
     ArtifactSection,
@@ -18,13 +25,20 @@ from donna.machine.artifacts import (
     InputContractConfig,
     VariableConfig,
 )
+from donna.machine.caches import caches
 from donna.machine.changes import Change, ChangeAddWorkUnit, ChangeSetTaskVariable, ChangeStartWorkflow
 from donna.machine.errors import (
+    InvalidOperationInputValue,
+    InvalidOperationTransition,
     InvalidTransitionBinding,
     InvalidTransitionDestination,
     InvalidWorkflowInputValue,
+    LocalVariableShadowsWorkflowVariable,
+    MissingOperationInput,
     MissingWorkflowInput,
     UnassignedTransitionSource,
+    UndeclaredOperationInput,
+    UnexpectedOperationInput,
     UnexpectedWorkflowInput,
     WorkflowInputTypeMismatch,
     WorkflowSectionNotWorkflow,
@@ -108,8 +122,43 @@ class OperationMeta(VariableScopeMeta):
     fsm_mode: FsmMode = FsmMode.normal
     allowed_transitions: set[SectionId]
 
+    @unwrap_to_error
+    def validate_variables(
+        self, artifact_id: ArtifactId, section_id: SectionId, workflow_vars: VariableDeclarations
+    ) -> Result[None]:
+        """Check that local names are distinct from workflow names and every input is declared."""
+        self._validate_no_variable_shadowing(artifact_id, section_id, workflow_vars).unwrap()
+        self._validate_input_declarations(artifact_id, section_id, workflow_vars).unwrap()
+        return Ok(None)
+
+    def _validate_no_variable_shadowing(
+        self, artifact_id: ArtifactId, section_id: SectionId, workflow_vars: VariableDeclarations
+    ) -> Result[None]:
+        for name in self.vars:
+            if name in workflow_vars:
+                conflict = LocalVariableShadowsWorkflowVariable(
+                    artifact_id=artifact_id, section_id=section_id, variable_name=name
+                )
+                return Err([conflict])
+        return Ok(None)
+
+    def _validate_input_declarations(
+        self, artifact_id: ArtifactId, section_id: SectionId, workflow_vars: VariableDeclarations
+    ) -> Result[None]:
+        for name in self.inputs:
+            if name not in self.vars and name not in workflow_vars:
+                missing = UndeclaredOperationInput(artifact_id=artifact_id, section_id=section_id, variable_name=name)
+                return Err([missing])
+        return Ok(None)
+
     def local_values(self, visit_values: VariableValues) -> VariableValues:
         return variable_defaults(self.vars) | visit_values
+
+    def requires_assignment(self, name: VariableName, assigned_workflow_vars: Set[VariableName]) -> bool:
+        """A new visit starts with fresh local defaults and the workflow's current values."""
+        if name in self.vars:
+            return self.vars[name].default is None
+        return name not in assigned_workflow_vars
 
 
 @unwrap_to_error
@@ -204,8 +253,12 @@ def variable_defaults(declarations: VariableDeclarations) -> VariableValues:
     }
 
 
-def _parse_workflow_input(
-    name: VariableName, variable_type: VariableType[object], text: str
+def _parse_input(
+    name: VariableName,
+    variable_type: VariableType[object],
+    text: str,
+    *,
+    operation_id: ArtifactSectionId | None = None,
 ) -> Result[VariableValue[object]]:
     parsed = variable_type.parse_text(text)
     if parsed.is_ok():
@@ -213,11 +266,23 @@ def _parse_workflow_input(
 
     errors: EnvironmentErrors = []
     for error in parsed.unwrap_err():
-        if isinstance(error, InvalidVariableText):
-            error = InvalidWorkflowInputValue(
-                variable_name=name, variable_type=error.variable_type, expected=error.expected
+        if not isinstance(error, InvalidVariableText):
+            errors.append(error)
+        elif operation_id is None:
+            errors.append(
+                InvalidWorkflowInputValue(
+                    variable_name=name, variable_type=error.variable_type, expected=error.expected
+                )
             )
-        errors.append(error)
+        else:
+            errors.append(
+                InvalidOperationInputValue(
+                    operation_id=operation_id,
+                    variable_name=name,
+                    variable_type=error.variable_type,
+                    expected=error.expected,
+                )
+            )
     return Err(errors)
 
 
@@ -258,7 +323,7 @@ def prepare_workflow_start(
     for name, value in inputs.items():
         variable_type = meta.vars[name].type
         if isinstance(value, str):
-            value = _parse_workflow_input(name, variable_type, value).unwrap()
+            value = _parse_input(name, variable_type, value).unwrap()
         elif value.type != variable_type:
             mismatch = WorkflowInputTypeMismatch(
                 variable_name=name, variable_type=variable_type.name, actual_type=value.type.name
@@ -270,18 +335,111 @@ def prepare_workflow_start(
     return Ok(ChangeStartWorkflow(primary_section_id=primary_section_id, inputs=typed_inputs))
 
 
+def _operation_entry_changes(
+    task_id: TaskId, operation_id: ArtifactSectionId, destination: OperationMeta, assignments: VariableValues
+) -> list[Change]:
+    """Apply validated assignments to their owners and initialize every local default for the new visit."""
+    local_values = variable_defaults(destination.vars)
+    changes: list[Change] = []
+    for name, value in assignments.items():
+        if name in destination.vars:
+            local_values[name] = value
+        else:
+            changes.append(ChangeSetTaskVariable(task_id=task_id, name=name, value=value))
+
+    changes.append(ChangeAddWorkUnit(task_id=task_id, operation_id=operation_id, variables=local_values))
+    return changes
+
+
+@unwrap_to_error
+def _resolve_action_destination(
+    artifact: Artifact, source: ArtifactSectionParts, target: ArtifactSectionParts
+) -> Result[OperationMeta]:
+    operation = artifact.get_section(source.section_id).unwrap().meta
+    if (
+        target.artifact_id != source.artifact_id
+        or not isinstance(operation, OperationMeta)
+        or target.section_id not in operation.allowed_transitions
+    ):
+        return Err([InvalidOperationTransition(operation_id=source.full_id, next_operation_id=target.full_id)])
+
+    destination = artifact.get_section(target.section_id).unwrap().meta
+    if not isinstance(destination, OperationMeta):
+        error = InvalidTransitionDestination(
+            artifact_id=artifact.id, section_id=source.section_id, field="goto", destination_id=target.section_id
+        )
+        return Err([error])
+    return Ok(destination)
+
+
+@unwrap_to_error
+def _parse_operation_inputs(
+    target: ArtifactSectionParts,
+    destination: OperationMeta,
+    inputs: Mapping[VariableName, str],
+    *,
+    workflow_vars: VariableDeclarations,
+    assigned_workflow_vars: Set[VariableName],
+) -> Result[VariableValues]:
+    destination.validate_variables(target.artifact_id, target.section_id, workflow_vars).unwrap()
+    declarations = {**workflow_vars, **destination.vars}
+    errors: EnvironmentErrors = [
+        UnexpectedOperationInput(operation_id=target.full_id, variable_name=name)
+        for name in inputs
+        if name not in destination.inputs
+    ]
+    errors.extend(
+        MissingOperationInput(
+            operation_id=target.full_id, variable_name=name, variable_type=declarations[name].type.name
+        )
+        for name in destination.inputs
+        if name not in inputs and destination.requires_assignment(name, assigned_workflow_vars)
+    )
+    if errors:
+        return Err(errors)
+
+    assignments = {
+        name: _parse_input(name, declarations[name].type, text, operation_id=target.full_id).unwrap()
+        for name, text in inputs.items()
+    }
+    return Ok(assignments)
+
+
+@unwrap_to_error
+def prepare_action_transition(
+    task: Task,
+    operation_id: ArtifactSectionId,
+    next_operation_id: ArtifactSectionId,
+    inputs: Mapping[VariableName, str],
+) -> Result[list[Change]]:
+    """Prepare a pending request's selected transition using its issuing task and the workflow in view mode."""
+    source = split_artifact_section_id(operation_id)
+    target = split_artifact_section_id(next_operation_id)
+    assert source is not None and target is not None
+    artifact = caches.get().artifacts.load_for_view(source.artifact_id).unwrap()
+    destination = _resolve_action_destination(artifact, source, target).unwrap()
+    assignments = _parse_operation_inputs(
+        target,
+        destination,
+        inputs,
+        workflow_vars=_workflow_variables(artifact).unwrap(),
+        assigned_workflow_vars=task.variables.keys(),
+    ).unwrap()
+    return Ok(_operation_entry_changes(task.id, next_operation_id, destination, assignments))
+
+
 def _validate_input_values(
     source: ArtifactSection,
     destination: OperationMeta,
     transition: NamedTransition,
     sources: Mapping[VariableName, VariableValue[object]],
-    assigned: Set[VariableName],
+    assigned_workflow_vars: Set[VariableName],
 ) -> Result[None]:
     field, route = transition
     for name in destination.inputs:
         variable = route.inputs_from.get(name)
         if variable is None:
-            if name in assigned:
+            if not destination.requires_assignment(name, assigned_workflow_vars):
                 continue
             variable = name
         elif variable in sources:
@@ -331,18 +489,10 @@ def prepare_transition(
     sources.update(extra_sources)
     sources.update(workflow_updates)
 
-    local_values = variable_defaults(destination.vars)
-    updates = dict(workflow_updates)
-    assigned = local_values.keys() | task.variables.keys() | updates.keys()
+    assigned = task.variables.keys() | workflow_updates.keys()
     _validate_input_values(source, destination, transition, sources, assigned).unwrap()
 
-    for name, variable in route.inputs_from.items():
-        target = local_values if name in destination.vars else updates
-        target[name] = sources[variable]
-
-    changes: list[Change] = [
-        ChangeSetTaskVariable(task_id=task.id, name=name, value=value) for name, value in updates.items()
-    ]
+    assignments = dict(workflow_updates)
+    assignments.update({name: sources[variable] for name, variable in route.inputs_from.items()})
     operation_id = artifact_section_id(artifact.id, route.id)
-    changes.append(ChangeAddWorkUnit(task_id=task.id, operation_id=operation_id, variables=local_values))
-    return Ok(changes)
+    return Ok(_operation_entry_changes(task.id, operation_id, destination, assignments))

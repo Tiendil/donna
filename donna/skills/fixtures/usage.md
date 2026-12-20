@@ -135,8 +135,20 @@ When Donna emits an action request, perform the requested work exactly. Action r
 donna -p llm complete-action-request AR-12-m @/.session/donna/workflow.donna.md:next_step
 ```
 
-`complete-action-request` removes the request and queues the selected operation for the workflow that issued it.
+Check `contract.inputs` in the H2 section of the operation you selected. Append `--var NAME=VALUE` once for each input you supply.
+For example, if `next_step` accepts a string `x` and an integer `y`, you can complete the request with this command.
+
+```bash
+donna -p llm complete-action-request AR-12-m @/.session/donna/workflow.donna.md:next_step --var 'x=one = two' --var y=42
+```
+
+Omit a workflow input to keep its current value. Supply it if it has no value yet.
+Supply each local input that has no default, even when returning to the same operation.
+If Donna rejects the assignments, correct them and retry the same request id.
+
+On acceptance, `complete-action-request` removes the request and queues the selected operation with its inputs for the workflow that issued it.
 If that workflow is active, Donna continues immediately. It may finish the workflow, emit another action request, or run more deterministic operations before returning.
+If the operation fails, use `donna -p llm continue` to retry it with the saved values. The request remains complete.
 
 The workflow is finished when Donna emits the workflow's finish message, when `status` says the session is idle with no active tasks, or when Donna explicitly tells you to report back:
 
@@ -153,7 +165,7 @@ Keep the parent's request id when starting a child, especially when both runs us
 `donna -p llm details` lists all pending requests with their ids.
 
 If you have finished the work for a suspended request, you can report completion while the child is active.
-Donna saves the parent's next operation and returns the session details without running any operation or retrying a failed child script.
+Donna applies the assignments to the parent, saves its next operation and returns the session details without running any operation or retrying a failed child script.
 The command that finishes the child automatically runs the parent's queued operation, which may run a script.
 
 If the parent request depends on a child's result, wait for the child to finish before completing the parent request.
@@ -285,6 +297,7 @@ donna -p llm complete-action-request AR-12-m @/.session/donna/workflow.donna.md:
 
 The first argument is the action request id. The second argument is an artifact section id in `artifact:section` form.
 Copy the command for your chosen transition and replace `<action-request-id>` with the `action_request_id` from the same request. Keep the shell quoting intact.
+Append any `--var NAME=VALUE` assignments for the selected operation as described in [Workflow Execution](#workflow-execution).
 
 ## Workflow Commands
 
@@ -353,5 +366,5 @@ Donna writes results, journal records, errors and warnings to stdout. Warnings a
 In LLM and automation output, error cells contain `type = error`, a diagnostic `code`, context fields, and the formatted message in `content`. Human output shows the message and corrective guidance first, followed by diagnostic fields. Read the message and any corrective guidance before continuing.
 
 Success exits with `0`. Explicit invalid arguments, such as malformed or duplicate `--var` assignments, use `1`.
-Configuration errors use `2`. Other environment errors use `3`, including workflow validation failures and missing, unexpected or incorrectly typed workflow inputs.
+Configuration errors use `2`. Other environment errors use `3`, including workflow validation failures and missing, unexpected or incorrectly typed workflow or operation inputs.
 When several errors occur, the highest status wins. Framework argument-parsing errors retain status `2` and may use plain-text stderr diagnostics.

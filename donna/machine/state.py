@@ -1,4 +1,5 @@
 import copy
+from collections.abc import Mapping
 from typing import Sequence, cast
 
 import pydantic
@@ -8,19 +9,19 @@ from llm_tool_cli.output import output
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
 
 from donna.domain.artifact_ids import ArtifactSectionId
+from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId, InternalId, TaskId, WorkUnitId
 from donna.machine import errors as machine_errors
 from donna.machine.action_requests import ActionRequest
 from donna.machine.caches import caches
 from donna.machine.changes import (
     Change,
-    ChangeAddWorkUnit,
     ChangeRemoveActionRequest,
     ChangeRemoveTask,
     ChangeRemoveWorkUnit,
 )
 from donna.machine.context import execution_context
-from donna.machine.operations import get_workflow_meta, variable_defaults
+from donna.machine.operations import get_workflow_meta, prepare_action_transition, variable_defaults
 from donna.machine.tasks import Task, VariableValues, WorkUnit
 from donna.protocol import SessionStateCell
 
@@ -62,6 +63,12 @@ class BaseState(BaseEntity):
     def is_task_active(self, task_id: TaskId) -> bool:
         task = self.current_task
         return task is not None and task.id == task_id
+
+    def get_task(self, task_id: TaskId) -> Task:
+        """Resolve a task known to belong to this session, including a suspended task."""
+        task = next((task for task in self.tasks if task.id == task_id), None)
+        assert task is not None
+        return task
 
     def get_action_request(self, request_id: ActionRequestId) -> Result[ActionRequest]:
         for request in self.action_requests:
@@ -158,23 +165,22 @@ class MutableState(BaseState):
 
     @unwrap_to_error
     def complete_action_request(
-        self, request_id: ActionRequestId, next_operation_id: ArtifactSectionId
+        self, request_id: ActionRequestId, next_operation_id: ArtifactSectionId, inputs: Mapping[VariableName, str]
     ) -> Result[TaskId]:
-        """Queue the next operation for the issuing task and return its ID.
+        """Check the selected operation and its text inputs, then queue it for the issuing task.
 
-        The caller must bind the execution context and validate the transition
-        for a request unchanged since the last save.
+        Bind the machine caches, output and execution context. Save the resulting state
+        before running any work. The returned ID identifies the task to resume.
         """
         action_request = self.get_action_request(request_id).unwrap()
-        with execution_context.scope(execution_context.get().replace(current_task_id=action_request.task_id)):
-            output.get().journal(f"Complete agent action `{action_request.title}`").unwrap()
+        task = self.get_task(action_request.task_id)
+        changes = prepare_action_transition(task, action_request.operation_id, next_operation_id, inputs).unwrap()
+        changes.append(ChangeRemoveActionRequest(action_request_id=request_id))
 
-            changes = [
-                ChangeAddWorkUnit(task_id=action_request.task_id, operation_id=next_operation_id),
-                ChangeRemoveActionRequest(action_request_id=request_id),
-            ]
+        with execution_context.scope(execution_context.get().replace(current_task_id=task.id)):
+            output.get().journal(f"Complete agent action `{action_request.title}`").unwrap()
             self.apply_changes(changes)
-        return Ok(action_request.task_id)
+        return Ok(task.id)
 
     def start_workflow(self, primary_section_id: ArtifactSectionId, inputs: VariableValues) -> None:
         """Start a validated workflow by its primary section ID with valid typed inputs."""

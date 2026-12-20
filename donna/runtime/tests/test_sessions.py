@@ -402,43 +402,6 @@ class TestStartWorkflow:
         ]
 
 
-class TestValidateOperationTransition:
-    def test_accepts_allowed_transition(self) -> None:
-        state = MutableState(
-            tasks=[_task()],
-            work_units=[],
-            action_requests=[_action_request()],
-            started=True,
-            last_id=3,
-        )
-        runtime_context = _context()
-
-        with make.services_scope(runtime_context):
-            result = sessions._validate_operation_transition(state, ACTION_REQUEST_ID, NEXT_OPERATION_ID)
-
-        assert result.is_ok()
-
-    @pytest.mark.parametrize("destination", DISALLOWED_DESTINATIONS)
-    def test_rejects_disallowed_transition(self, destination: ArtifactSectionId) -> None:
-        state = MutableState(
-            tasks=[_task()],
-            work_units=[],
-            action_requests=[_action_request()],
-            started=True,
-            last_id=3,
-        )
-        runtime_context = _context()
-
-        with make.services_scope(runtime_context):
-            result = sessions._validate_operation_transition(state, ACTION_REQUEST_ID, destination)
-
-        assert result.is_err()
-        error = result.unwrap_err()[0]
-        assert isinstance(error, machine_errors.InvalidOperationTransition)
-        assert error.operation_id == START_OPERATION_ID
-        assert error.next_operation_id == destination
-
-
 class TestCompleteActionRequest:
     def test_journal_follows_the_finishing_child_then_the_resumed_parent(self) -> None:
         parent = _task()
@@ -454,7 +417,7 @@ class TestCompleteActionRequest:
         services = _context(state=state.freeze(), primitive=FinishWorkflow())
 
         with make.services_scope(services):
-            sessions.complete_action_request(ACTION_REQUEST_ID, NEXT_OPERATION_ID).unwrap()
+            sessions.complete_action_request(ACTION_REQUEST_ID, NEXT_OPERATION_ID, {}).unwrap()
             assert execution_context.get() == ExecutionContext()
 
         child_unit = services.state.saved[0].work_units[1]
@@ -478,7 +441,7 @@ class TestCompleteActionRequest:
         runtime_context = _context(state=state.freeze())
 
         with make.services_scope(runtime_context):
-            sessions.complete_action_request(ACTION_REQUEST_ID, NEXT_OPERATION_ID).unwrap()
+            sessions.complete_action_request(ACTION_REQUEST_ID, NEXT_OPERATION_ID, {}).unwrap()
 
         assert runtime_context.artifacts.executed == []
         [completion] = runtime_context.output.journal_records
@@ -501,7 +464,7 @@ class TestCompleteActionRequest:
         runtime_context = _context(state=state.freeze())
 
         with make.services_scope(runtime_context):
-            result = sessions.complete_action_request(ACTION_REQUEST_ID, NEXT_OPERATION_ID)
+            result = sessions.complete_action_request(ACTION_REQUEST_ID, NEXT_OPERATION_ID, {})
 
         assert result.is_ok()
         final_state = runtime_context.state.state
@@ -526,8 +489,28 @@ class TestCompleteActionRequest:
         runtime_context = _context(state=state.freeze())
 
         with make.services_scope(runtime_context):
-            result = sessions.complete_action_request(ACTION_REQUEST_ID, destination)
+            result = sessions.complete_action_request(ACTION_REQUEST_ID, destination, {})
 
-        assert result.is_err()
-        assert isinstance(result.unwrap_err()[0], machine_errors.InvalidOperationTransition)
+        [error] = result.unwrap_err()
+        assert isinstance(error, machine_errors.InvalidOperationTransition)
+        assert error.operation_id == START_OPERATION_ID
+        assert error.next_operation_id == destination
         assert runtime_context.state.saved == []
+
+    def test_rejected_input_does_not_save_journal_or_execute(self) -> None:
+        state = MutableState(
+            tasks=[_task()], work_units=[], action_requests=[_action_request()], started=True, last_id=3
+        )
+        runtime_context = _context(state=state.freeze())
+        name = VariableName("x")
+
+        with make.services_scope(runtime_context):
+            result = sessions.complete_action_request(ACTION_REQUEST_ID, NEXT_OPERATION_ID, {name: "value"})
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, machine_errors.UnexpectedOperationInput)
+        assert error.operation_id == NEXT_OPERATION_ID
+        assert error.variable_name == name
+        assert runtime_context.state.saved == []
+        assert runtime_context.output.journal_records == []
+        assert runtime_context.artifacts.executed == []

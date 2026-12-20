@@ -41,29 +41,10 @@ class InternalError(core_errors.InternalError):
     """Base class for internal errors in donna.primitives.artifacts.workflow."""
 
 
-class LocalVariableShadowsWorkflowVariable(ArtifactValidationError):
-    code: str = "donna.workflows.local_variable_shadows_workflow_variable"
-    message: str = "Operation `{error.section_id}` and the workflow both declare `{error.variable_name}`."
-    ways_to_fix: list[str] = ["Rename the local variable or remove its declaration from the operation."]
-    variable_name: VariableName
-
-
 class UndeclaredWorkflowVariable(core_errors.EnvironmentError):
     code: str = "donna.workflows.undeclared_variable"
     message: str = "The workflow does not declare the variable `{error.variable_name}`."
     ways_to_fix: list[str] = ['Check the name or add `[vars."{error.variable_name}"]` to the H1 config block.']
-    variable_name: VariableName
-
-
-class UndeclaredOperationInput(ArtifactValidationError):
-    code: str = "donna.workflows.undeclared_operation_input"
-    message: str = (
-        "Undeclared variable `{error.variable_name}` in `contract.inputs` of operation `{error.section_id}`."
-    )
-    ways_to_fix: list[str] = [
-        "Check the name or remove the input from `contract.inputs`.",
-        'If the name is not reserved, declare `[vars."{error.variable_name}"]` in the operation or workflow.',
-    ]
     variable_name: VariableName
 
 
@@ -254,25 +235,11 @@ class Workflow(MarkdownSectionMixin, Primitive):
         return self._validate_transitions(artifact, section_id, route.id)
 
     @staticmethod
-    def _validate_variables(artifact: Artifact, workflow_meta: WorkflowMeta) -> Result[None]:  # noqa: CCR001
+    @unwrap_to_error
+    def _validate_variables(artifact: Artifact, workflow_meta: WorkflowMeta) -> Result[None]:
         for operation in artifact.sections:
-            if not isinstance(operation.meta, OperationMeta):
-                continue
-
-            for name in operation.meta.vars:
-                if name in workflow_meta.vars:
-                    conflict = LocalVariableShadowsWorkflowVariable(
-                        artifact_id=artifact.id, section_id=operation.id, variable_name=name
-                    )
-                    return Err([conflict])
-
-            for name in operation.meta.inputs:
-                if name not in operation.meta.vars and name not in workflow_meta.vars:
-                    missing = UndeclaredOperationInput(
-                        artifact_id=artifact.id, section_id=operation.id, variable_name=name
-                    )
-                    return Err([missing])
-
+            if isinstance(operation.meta, OperationMeta):
+                operation.meta.validate_variables(artifact.id, operation.id, workflow_meta.vars).unwrap()
         return Ok(None)
 
     @staticmethod

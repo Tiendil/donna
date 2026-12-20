@@ -1,20 +1,31 @@
 from collections.abc import Iterator
 
 import pytest
+from llm_tool_cli.core.errors import EnvironmentError
+from llm_tool_cli.core.result import Err
 from pydantic import ValidationError
+from pytest_mock import MockerFixture
 
-from donna.domain.artifact_ids import artifact_section_id
+from donna.domain.artifact_ids import ArtifactId, ArtifactSectionParts, artifact_section_id, split_artifact_section_id
 from donna.domain.entities import VariableValue
+from donna.domain.errors import InvalidVariableText
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import IntegerType, StringType
 from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
 from donna.machine.errors import (
+    ArtifactSectionNotFound,
+    InvalidOperationInputValue,
+    InvalidOperationTransition,
     InvalidTransitionBinding,
     InvalidTransitionDestination,
     InvalidWorkflowInputValue,
+    LocalVariableShadowsWorkflowVariable,
+    MissingOperationInput,
     MissingWorkflowInput,
     PrimitiveNotAvailable,
     UnassignedTransitionSource,
+    UndeclaredOperationInput,
+    UnexpectedOperationInput,
     UnexpectedWorkflowInput,
     WorkflowInputTypeMismatch,
     WorkflowSectionNotWorkflow,
@@ -26,7 +37,12 @@ from donna.machine.operations import (
     OperationMeta,
     VariableScopeMeta,
     WorkflowMeta,
+    _operation_entry_changes,
+    _parse_input,
+    _parse_operation_inputs,
+    _resolve_action_destination,
     get_workflow_meta,
+    prepare_action_transition,
     prepare_transition,
     prepare_workflow_start,
     validate_transition,
@@ -40,6 +56,12 @@ from donna.machine.tests.helpers import MachineServices, native_values, services
 
 def workflow_artifact(meta: WorkflowMeta) -> Artifact:
     return make.artifact([make.artifact_section(primary=True, meta=meta)])
+
+
+def section_parts(section: str, artifact_id: ArtifactId = make.ARTIFACT_ID) -> ArtifactSectionParts:
+    parts = split_artifact_section_id(artifact_section_id(artifact_id, section))
+    assert parts is not None
+    return parts
 
 
 def transition_artifact(*inputs: str) -> Artifact:
@@ -140,6 +162,74 @@ class TestWorkflowMeta:
 
 
 class TestOperationMeta:
+    def test_validate_variables__accepts_inputs_from_both_scopes(self) -> None:
+        x, y = VariableName("x"), VariableName("y")
+        operation = OperationMeta(allowed_transitions=set(), vars={x: VariableConfig()}, inputs=[x, y])
+
+        assert operation.validate_variables(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {y: VariableConfig()}).is_ok()
+
+    def test_validate_variables__reports_shadowing_before_undeclared_inputs(self) -> None:
+        x, y = VariableName("x"), VariableName("y")
+        operation = OperationMeta(allowed_transitions=set(), vars={x: VariableConfig()}, inputs=[y])
+
+        result = operation.validate_variables(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {x: VariableConfig()})
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, LocalVariableShadowsWorkflowVariable)
+        assert error.variable_name == x
+
+    def test_validate_variables__propagates_the_input_error(self) -> None:
+        x = VariableName("x")
+        operation = OperationMeta(allowed_transitions=set(), inputs=[x])
+
+        [error] = operation.validate_variables(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {}).unwrap_err()
+
+        assert isinstance(error, UndeclaredOperationInput)
+        assert error.variable_name == x
+
+    def test_validate_no_variable_shadowing__accepts_distinct_names_without_checking_inputs(self) -> None:
+        x, y = VariableName("x"), VariableName("y")
+        operation = OperationMeta(allowed_transitions=set(), vars={x: VariableConfig()}, inputs=[VariableName("z")])
+        workflow_vars = {y: VariableConfig()}
+
+        result = operation._validate_no_variable_shadowing(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, workflow_vars)
+
+        assert result.is_ok()
+
+    def test_validate_no_variable_shadowing__rejects_shadowing_even_for_private_locals(self) -> None:
+        x = VariableName("x")
+        operation = OperationMeta(allowed_transitions=set(), vars={x: VariableConfig()})
+        workflow_vars = {x: VariableConfig()}
+
+        result = operation._validate_no_variable_shadowing(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, workflow_vars)
+
+        assert result.unwrap_err() == [
+            LocalVariableShadowsWorkflowVariable(
+                artifact_id=make.ARTIFACT_ID, section_id=make.SECONDARY_SECTION_ID, variable_name=x
+            )
+        ]
+
+    def test_validate_input_declarations__accepts_inputs_from_both_scopes(self) -> None:
+        x, y = VariableName("x"), VariableName("y")
+        operation = OperationMeta(allowed_transitions=set(), vars={x: VariableConfig()}, inputs=[x, y])
+        workflow_vars = {y: VariableConfig()}
+
+        result = operation._validate_input_declarations(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, workflow_vars)
+
+        assert result.is_ok()
+
+    def test_validate_input_declarations__reports_the_first_undeclared_input(self) -> None:
+        x = VariableName("x")
+        operation = OperationMeta(allowed_transitions=set(), inputs=[x, VariableName("y")])
+
+        result = operation._validate_input_declarations(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {})
+
+        assert result.unwrap_err() == [
+            UndeclaredOperationInput(
+                artifact_id=make.ARTIFACT_ID, section_id=make.SECONDARY_SECTION_ID, variable_name=x
+            )
+        ]
+
     def test_local_values__visit_overrides_defaults_without_changing_the_visit(self) -> None:
         operation = OperationMeta(
             allowed_transitions=set(),
@@ -152,6 +242,17 @@ class TestOperationMeta:
 
         assert operation.local_values(visit) == make.variables(label="", suffix="!")
         assert visit == make.variables(label="")
+
+    def test_requires_assignment__uses_only_local_defaults_and_assigned_workflow_values(self) -> None:
+        artifact = transition_artifact("message", "attempt", "pending", "requested")
+        destination = artifact.get_section(make.SECONDARY_SECTION_ID).unwrap().meta
+        assert isinstance(destination, OperationMeta)
+        assigned = {VariableName("requested")}
+
+        assert destination.requires_assignment(VariableName("message"), assigned)
+        assert not destination.requires_assignment(VariableName("attempt"), assigned)
+        assert destination.requires_assignment(VariableName("pending"), assigned)
+        assert not destination.requires_assignment(VariableName("requested"), assigned)
 
 
 class TestOperationConfig:
@@ -186,6 +287,30 @@ class TestVariableDefaults:
         )
 
         assert defaults == make.variables(label="", attempt=0)
+
+
+class TestParseInput:
+    def test_pairs_the_native_value_with_its_type(self) -> None:
+        assert _parse_input(VariableName("x"), make.variable(0).type, " +0051 ").unwrap() == make.variable(51)
+
+    def test_translates_only_invalid_text_in_a_mixed_failure(self, mocker: MockerFixture) -> None:
+        name = VariableName("x")
+        invalid = InvalidVariableText(variable_type=IntegerType.name, expected="digits")
+        other = EnvironmentError(code="other", message="Other error")
+        mocker.patch.object(IntegerType, "parse_text", return_value=Err([invalid, other]))
+        variable_type = make.variable(0).type
+        operation_id = make.SECONDARY_OPERATION_ID
+
+        assert _parse_input(name, variable_type, "bad").unwrap_err() == [
+            InvalidWorkflowInputValue(variable_name=name, variable_type=IntegerType.name, expected="digits"),
+            other,
+        ]
+        assert _parse_input(name, variable_type, "bad", operation_id=operation_id).unwrap_err() == [
+            InvalidOperationInputValue(
+                operation_id=operation_id, variable_name=name, variable_type=IntegerType.name, expected="digits"
+            ),
+            other,
+        ]
 
 
 class TestGetWorkflowMeta:
@@ -426,6 +551,166 @@ class TestValidateTransition:
         assert error.field == "goto"
         assert error.input_name == VariableName(invalid)
         assert error.reason
+
+
+class TestOperationEntryChanges:
+    def test_splits_assignments_by_owner_and_adds_defaults_for_other_locals(self) -> None:
+        artifact = transition_artifact("message", "pending")
+        destination = artifact.get_section(make.SECONDARY_SECTION_ID).unwrap().meta
+        assert isinstance(destination, OperationMeta)
+        state = make.mutable_state(tasks=[make.task()])
+        assignments = make.variables(message="local", pending="workflow")
+
+        changes = _operation_entry_changes(make.TASK_ID, make.SECONDARY_OPERATION_ID, destination, assignments)
+        state.apply_changes(changes)
+
+        assert state.tasks[0].variables == make.variables(pending="workflow")
+        [visit] = state.work_units
+        assert visit.variables == make.variables(message="local", attempt=0)
+
+
+class TestPrepareActionTransition:
+    def test_prepares_typed_inputs_without_mutating_the_task(self) -> None:
+        artifact = transition_artifact("report", "attempt")
+        source = artifact_section_id(artifact.id, "start")
+        task = make.task().replace(variables=make.variables(report="old"))
+        inputs = {VariableName("report"): "new", VariableName("attempt"): "+0051"}
+
+        with services_scope(MachineServices(artifact=artifact)):
+            changes = prepare_action_transition(task, source, make.SECONDARY_OPERATION_ID, inputs).unwrap()
+
+        assert task.variables == make.variables(report="old")
+        state = make.mutable_state(tasks=[task])
+        state.apply_changes(changes)
+        assert state.tasks[0].variables == make.variables(report="new")
+        assert state.work_units[0].variables == make.variables(attempt=51)
+
+    def test_propagates_artifact_lookup_failure(self) -> None:
+        failure = EnvironmentError(code="unavailable", message="Cannot load workflow")
+        source = artifact_section_id(make.ARTIFACT_ID, "start")
+        with services_scope(MachineServices(artifact_error=[failure])):
+            result = prepare_action_transition(make.task(), source, make.SECONDARY_OPERATION_ID, {})
+
+        assert result.unwrap_err() == [failure]
+
+
+class TestResolveActionDestination:
+    def test_returns_the_allowed_operation_metadata(self) -> None:
+        artifact = transition_artifact("message")
+        target = section_parts("next")
+
+        result = _resolve_action_destination(artifact, section_parts("start"), target)
+
+        assert result.unwrap() == artifact.get_section(target.section_id).unwrap().meta
+
+    @pytest.mark.parametrize(
+        ("source", "target"),
+        [
+            (section_parts("start"), section_parts("next", ArtifactId("@/workflows/other.donna.md"))),
+            (section_parts("workflow"), section_parts("next")),
+            (section_parts("start"), section_parts("start")),
+        ],
+        ids=["other-artifact", "non-operation-source", "disallowed-target"],
+    )
+    def test_rejects_an_invalid_transition(self, source: ArtifactSectionParts, target: ArtifactSectionParts) -> None:
+        result = _resolve_action_destination(transition_artifact(), source, target)
+
+        assert result.unwrap_err() == [
+            InvalidOperationTransition(operation_id=source.full_id, next_operation_id=target.full_id)
+        ]
+
+    @pytest.mark.parametrize("missing", ["start", "next"])
+    def test_propagates_missing_section(self, missing: str) -> None:
+        artifact = transition_artifact()
+        remaining = [section for section in artifact.sections if section.id != missing]
+
+        result = _resolve_action_destination(make.artifact(remaining), section_parts("start"), section_parts("next"))
+
+        assert result.unwrap_err() == [ArtifactSectionNotFound(artifact_id=artifact.id, section_id=SectionId(missing))]
+
+    def test_rejects_an_allowed_destination_that_is_not_an_operation(self) -> None:
+        source = make.artifact_section(
+            primary=True, meta=OperationMeta(allowed_transitions={make.SECONDARY_SECTION_ID})
+        )
+        target = make.artifact_section(id=make.SECONDARY_SECTION_ID)
+
+        artifact = make.artifact([source, target])
+        result = _resolve_action_destination(artifact, section_parts(source.id), section_parts(target.id))
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, InvalidTransitionDestination)
+        assert error.artifact_id == make.ARTIFACT_ID
+        assert error.section_id == source.id
+        assert error.destination_id == target.id
+        assert error.field == "goto"
+
+
+class TestParseOperationInputs:
+    @pytest.fixture
+    def destination(self) -> OperationMeta:
+        artifact = transition_artifact("pending", "message", "attempt")
+        destination = artifact.get_section(make.SECONDARY_SECTION_ID).unwrap().meta
+        assert isinstance(destination, OperationMeta)
+        return destination
+
+    def test_only_parses_explicit_inputs(self, destination: OperationMeta) -> None:
+        pending = VariableName("pending")
+        inputs = {VariableName("message"): " a=b ", VariableName("attempt"): "+0051"}
+        workflow_vars = {pending: VariableConfig()}
+
+        result = _parse_operation_inputs(
+            section_parts("next"), destination, inputs, workflow_vars=workflow_vars, assigned_workflow_vars={pending}
+        )
+
+        assert result.unwrap() == make.variables(message=" a=b ", attempt=51)
+
+    def test_reports_unexpected_names_in_caller_order_then_missing_inputs_in_contract_order(
+        self, destination: OperationMeta
+    ) -> None:
+        target = make.SECONDARY_OPERATION_ID
+        inputs = {VariableName("report"): "ignored", VariableName("copy"): "1"}
+        workflow_vars = {VariableName("pending"): VariableConfig(), VariableName("report"): VariableConfig()}
+
+        errors = _parse_operation_inputs(
+            section_parts("next"), destination, inputs, workflow_vars=workflow_vars, assigned_workflow_vars=set()
+        ).unwrap_err()
+
+        assert errors == [
+            UnexpectedOperationInput(operation_id=target, variable_name=VariableName("report")),
+            UnexpectedOperationInput(operation_id=target, variable_name=VariableName("copy")),
+            MissingOperationInput(
+                operation_id=target, variable_name=VariableName("pending"), variable_type=StringType.name
+            ),
+            MissingOperationInput(
+                operation_id=target, variable_name=VariableName("message"), variable_type=StringType.name
+            ),
+        ]
+
+    def test_checks_declarations_before_input_values(self, destination: OperationMeta) -> None:
+        result = _parse_operation_inputs(
+            section_parts("next"), destination, {}, workflow_vars={}, assigned_workflow_vars=set()
+        )
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, UndeclaredOperationInput)
+        assert error.artifact_id == make.ARTIFACT_ID
+        assert error.section_id == make.SECONDARY_SECTION_ID
+        assert error.variable_name == VariableName("pending")
+
+    def test_reports_invalid_workflow_input_at_the_destination(self, destination: OperationMeta) -> None:
+        pending = VariableName("pending")
+        workflow_vars = {pending: VariableConfig.model_validate({"type": "integer"})}
+        inputs = {pending: "bad", VariableName("message"): ""}
+
+        result = _parse_operation_inputs(
+            section_parts("next"), destination, inputs, workflow_vars=workflow_vars, assigned_workflow_vars=set()
+        )
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, InvalidOperationInputValue)
+        assert error.operation_id == make.SECONDARY_OPERATION_ID
+        assert error.variable_name == pending
+        assert error.variable_type == IntegerType.name
 
 
 class TestPrepareTransition:
