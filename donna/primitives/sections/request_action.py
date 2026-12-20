@@ -10,7 +10,7 @@ from donna.domain.ids import SectionId
 from donna.machine.action_requests import ActionRequest
 from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta
 from donna.machine.operations import FsmMode, OperationConfig, OperationKind, OperationMeta
-from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, extract_task_variables
 from donna.workspaces import markdown
 
 if TYPE_CHECKING:
@@ -63,6 +63,7 @@ class RequestAction(MarkdownTailSectionMixin, OperationKind):
                 fsm_mode=request_config.fsm_mode,
                 vars=request_config.vars,
                 inputs=request_config.contract.inputs,
+                referenced_variables=extract_task_variables(source),
                 allowed_transitions=extract_transitions(analysis),
             )
         )

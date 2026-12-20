@@ -417,7 +417,8 @@ Common built-in operation kinds:
 - `donna.lib.output` prints information and continues.
 - `donna.lib.finish` finishes the workflow task.
 
-Workflow text can use directives such as `donna.lib.goto(...)` for transitions, `donna.lib.task_variable(...)` for captured script output, and `donna.lib.path(...)` for normalized project paths.
+Workflow text can use directives such as `donna.lib.goto(...)` for transitions, `donna.lib.task_variable(...)` for workflow and local values, and `donna.lib.path(...)` for normalized project paths.
+Before execution, Donna checks that each direct `task_variable` reference in an operation body names a variable declared by the workflow or that operation.
 
 ## Specifications
 

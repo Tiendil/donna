@@ -38,7 +38,7 @@ from donna.machine.operations import (
     validate_transition,
 )
 from donna.machine.tasks import VariableValues
-from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, extract_task_variables
 from donna.workspaces import markdown
 
 if TYPE_CHECKING:
@@ -312,6 +312,7 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
                 fsm_mode=run_config.fsm_mode,
                 vars=run_config.vars,
                 inputs=run_config.contract.inputs,
+                referenced_variables=extract_task_variables(source),
                 allowed_transitions=list(dict.fromkeys(route.id for route in routes if route is not None)),
                 script=script,
                 arguments_from=run_config.arguments_from,

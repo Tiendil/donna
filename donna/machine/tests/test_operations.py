@@ -33,6 +33,7 @@ from donna.machine.errors import (
     UnassignedTransitionSource,
     UndeclaredOperationInput,
     UndeclaredRetryVariable,
+    UndeclaredTaskVariable,
     UnexpectedOperationInput,
     UnexpectedWorkflowInput,
     WorkflowInputTypeMismatch,
@@ -246,6 +247,11 @@ class TestOperationMeta:
         assert isinstance(error, UndeclaredOperationInput)
         assert error.variable_name == x
 
+    def test_validate_variables__does_not_check_the_operation_body(self) -> None:
+        operation = OperationMeta(allowed_transitions=[], referenced_variables=[VariableName("missing")])
+
+        assert operation.validate_variables(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {}).is_ok()
+
     def test_validate_no_variable_shadowing__accepts_distinct_names_without_checking_inputs(self) -> None:
         x, y = VariableName("x"), VariableName("y")
         operation = OperationMeta(allowed_transitions=[], vars={x: VariableConfig()}, inputs=[VariableName("z")])
@@ -286,6 +292,29 @@ class TestOperationMeta:
         assert result.unwrap_err() == [
             UndeclaredOperationInput(
                 artifact_id=make.ARTIFACT_ID, section_id=make.SECONDARY_SECTION_ID, variable_name=x
+            )
+        ]
+
+    def test_validate_body_references__accepts_unassigned_names_outside_inputs(self) -> None:
+        x, y = VariableName("x"), VariableName("y")
+        operation = OperationMeta(allowed_transitions=[], vars={x: VariableConfig()}, referenced_variables=[x, y])
+        workflow_vars = {y: VariableConfig()}
+
+        result = operation.validate_body_references(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, workflow_vars)
+
+        assert result.is_ok()
+
+    def test_validate_body_references__reports_the_first_undeclared_name_case_sensitively(self) -> None:
+        x, other = VariableName("x"), VariableName("X")
+        operation = OperationMeta(
+            allowed_transitions=[], vars={x: VariableConfig()}, referenced_variables=[x, other, VariableName("y")]
+        )
+
+        result = operation.validate_body_references(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {})
+
+        assert result.unwrap_err() == [
+            UndeclaredTaskVariable(
+                artifact_id=make.ARTIFACT_ID, section_id=make.SECONDARY_SECTION_ID, variable_name=other
             )
         ]
 

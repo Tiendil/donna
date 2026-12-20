@@ -52,6 +52,7 @@ from donna.machine.errors import (
     UnassignedTransitionSource,
     UndeclaredOperationInput,
     UndeclaredRetryVariable,
+    UndeclaredTaskVariable,
     UnexpectedOperationInput,
     UnexpectedWorkflowInput,
     WorkflowInputTypeMismatch,
@@ -166,10 +167,15 @@ class OperationConfig(ArtifactSectionConfig):
 
 
 class OperationMeta(VariableScopeMeta):
-    """Pass vars=config.vars and inputs=config.contract.inputs when building metadata for workflow validation."""
+    """Pass vars=config.vars and inputs=config.contract.inputs when building metadata for workflow validation.
+
+    List each variable referenced by task_variable in the operation body once, in order of first use.
+    Omit referenced_variables for operations without such references.
+    """
 
     fsm_mode: FsmMode = FsmMode.normal
     allowed_transitions: list[SectionId]
+    referenced_variables: list[VariableName] = pydantic.Field(default_factory=list)
 
     @unwrap_to_error
     def validate_variables(
@@ -197,6 +203,16 @@ class OperationMeta(VariableScopeMeta):
         for name in self.inputs:
             if name not in self.vars and name not in workflow_vars:
                 missing = UndeclaredOperationInput(artifact_id=artifact_id, section_id=section_id, variable_name=name)
+                return Err([missing])
+        return Ok(None)
+
+    def validate_body_references(
+        self, artifact_id: ArtifactId, section_id: SectionId, workflow_vars: VariableDeclarations
+    ) -> Result[None]:
+        """Check task_variable names during workflow validation without requiring assigned values."""
+        for name in self.referenced_variables:
+            if name not in self.vars and name not in workflow_vars:
+                missing = UndeclaredTaskVariable(artifact_id=artifact_id, section_id=section_id, variable_name=name)
                 return Err([missing])
         return Ok(None)
 

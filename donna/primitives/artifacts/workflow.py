@@ -240,6 +240,7 @@ class Workflow(MarkdownSectionMixin, Primitive):
         for operation in artifact.sections:
             if isinstance(operation.meta, OperationMeta):
                 operation.meta.validate_variables(artifact.id, operation.id, workflow_meta.vars).unwrap()
+                operation.meta.validate_body_references(artifact.id, operation.id, workflow_meta.vars).unwrap()
         return Ok(None)
 
     @staticmethod

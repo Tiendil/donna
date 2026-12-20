@@ -277,6 +277,21 @@ class UndeclaredOperationInput(ArtifactValidationError):
     variable_name: VariableName
 
 
+class UndeclaredTaskVariable(ArtifactValidationError):
+    code: str = "donna.workflows.undeclared_task_variable"
+    message: str = (
+        'Operation `{error.artifact_id}:{error.section_id}` uses `task_variable("{error.variable_name}")`, '
+        "but neither this operation nor its workflow declares the variable."
+    )
+    ways_to_fix: list[str] = [
+        "Check the name. Scripts reserve `stdout` and `stderr` for output bindings.",
+        'For a new variable, declare `[vars."{error.variable_name}"]` in this operation (H2) or the workflow (H1).',
+        "To share another operation's local value, move its declaration to the workflow "
+        "or pass the value to an input of this operation.",
+    ]
+    variable_name: VariableName
+
+
 class WorkflowSectionNotWorkflow(ArtifactValidationError):
     code: str = "donna.workflows.section_not_workflow"
     message: str = "Section `{error.section_id}` is not a workflow section."

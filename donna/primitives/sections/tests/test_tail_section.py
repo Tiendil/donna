@@ -1,13 +1,18 @@
 import pytest
 from llm_tool_cli.config.tests.fixtures import project_settings
 
+from donna.domain.ids import VariableName
 from donna.machine.operations import OperationMeta
 from donna.machine.templates import RENDER_CONTEXT_VIEW
 from donna.primitives.sections.finish_workflow import FinishWorkflow
-from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TailSectionOutsideH2
+from donna.primitives.sections.tail_section import (
+    MarkdownTailSectionMixin,
+    TailSectionOutsideH2,
+    extract_task_variables,
+)
 from donna.primitives.tests import make
 from donna.workspaces.markdown import SectionLevel
-from donna.workspaces.markdown_parser import construct_artifact_from_markdown_source
+from donna.workspaces.markdown_parser import construct_artifact_from_markdown_source, parse_artifact_content
 from donna.workspaces.tests import make as workspace_make
 from donna.workspaces.tests.fixtures import default_workspace_config
 
@@ -66,3 +71,75 @@ class TestMarkdownTailSectionMixin:
         assert section.id == make.section_id("done")
         assert isinstance(section.meta, OperationMeta)
         assert section.meta.vars == {}
+        assert section.meta.referenced_variables == []
+
+    @pytest.mark.usefixtures("project_settings", "default_workspace_config")
+    @pytest.mark.parametrize(
+        ("kind", "config"),
+        [
+            ("finish", ""),
+            ("request_action", ""),
+            ("output", 'next_operation_id = "next"'),
+            ("run_script", 'goto_on_success = "next"\ngoto_on_failure = "next"'),
+            ("run_workflow", 'workflow = "child.donna.md"\nnext_operation_id = "next"'),
+        ],
+    )
+    def test_markdown_construct_section__retains_body_references_for_validation(self, kind: str, config: str) -> None:
+        markdown = f'# Workflow\n\n## Step\n\n```toml donna\nid = "step"\nkind = "donna.lib.{kind}"\n{config}\n```\n'
+        if kind == "run_script":
+            markdown += "\n```sh donna script\n#!/bin/sh\nexit 0\n```\n"
+        markdown += '\nRead {{ donna.lib.task_variable("x") }}.\n'
+
+        result = construct_artifact_from_markdown_source(
+            workspace_make.ARTIFACT_ID,
+            markdown,
+            RENDER_CONTEXT_VIEW,
+            default_section_kind=make.primitive_kind("donna.lib.text"),
+            default_primary_section_kind=make.primitive_kind("donna.lib.workflow"),
+            default_primary_section_id=make.section_id("primary"),
+        )
+
+        _, operation = result.unwrap().sections
+        assert isinstance(operation.meta, OperationMeta)
+        assert operation.meta.referenced_variables == [VariableName("x")]
+
+
+class TestExtractTaskVariables:
+    @pytest.mark.usefixtures("project_settings", "default_workspace_config")
+    def test_records_each_body_reference_once_in_first_use_order(self) -> None:
+        markdown = """# Workflow
+
+## Finish
+
+Use {{ donna.lib.task_variable("_x") }} and `{{ donna.lib.task_variable("a.b-2") }}`.
+
+```text
+{{ donna.lib.task_variable("x_") }}
+{{ donna.lib.task_variable("_x") }}
+```
+"""
+        _, source = parse_artifact_content(workspace_make.ARTIFACT_ID, markdown, RENDER_CONTEXT_VIEW).unwrap()
+
+        assert extract_task_variables(source) == [VariableName("_x"), VariableName("a.b-2"), VariableName("x_")]
+
+    def test_ignores_other_directives_and_non_body_text(self) -> None:
+        source = workspace_make.section_source_from_markdown(
+            """# Workflow
+
+## Step
+
+```toml donna
+description = "$$donna task_variable config donna$$"
+```
+
+```sh donna script
+echo "$$donna task_variable script donna$$"
+```
+
+Choose $$donna goto done donna$$.
+Ignore $$donna task_variable 42 donna$$.
+""",
+            section_index=1,
+        )
+
+        assert extract_task_variables(source) == []

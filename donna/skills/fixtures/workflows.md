@@ -799,7 +799,11 @@ Example:
 ```
 ````
 
-Pass a single string with the variable name visible in the receiving operation.
+Pass a single string with the variable name.
+For direct references in an operation body, `donna validate` and `donna run` check that the workflow (H1) or that operation (H2) declares the name.
+A local declaration in another operation is outside this scope.
+The variable can still be unassigned during validation. Reading it does not require listing it in `contract.inputs`.
+
 For a local input, use the key from `inputs_from`, such as `output` in the `fix_tests` example.
 For a workflow variable declared in H1, the directive above reads the value saved by this setting.
 

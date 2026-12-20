@@ -5,6 +5,9 @@ import pytest
 from llm_tool_cli.protocol.tests.helpers import cell_payloads
 
 from donna.cli.tests import helpers
+from donna.domain.artifact_ids import ArtifactId
+from donna.domain.ids import SectionId, VariableName
+from donna.machine.errors import UndeclaredTaskVariable
 
 
 def _session_cells(stdout: str) -> list[dict[str, object]]:
@@ -1311,6 +1314,36 @@ inputs = ["message", "attempt"]
         }
 
     @pytest.mark.parametrize("command", ["validate", "run"])
+    @pytest.mark.parametrize("name", ["missing", "success"], ids=["undeclared", "another-operation"])
+    def test_rejects_out_of_scope_task_variable_in_a_later_action_before_script_execution(
+        self, tmp_path: pathlib.Path, stream_workflow: pathlib.Path, command: str, name: str
+    ) -> None:
+        config = helpers.write_config(tmp_path)
+        source = stream_workflow.read_text(encoding="utf-8")
+        # Only the script declares success. The action receives its value as message.
+        source = source.replace('task_variable("message")', f'task_variable("{name}")')
+        stream_workflow.write_text(source, encoding="utf-8")
+
+        result = helpers.invoke(["--config", str(config), "-p", "automation", command, str(stream_workflow)])
+
+        assert result.exit_code == 3, result.exception
+        assert not result.stderr
+        expected = UndeclaredTaskVariable(
+            artifact_id=ArtifactId("@/workflows/checks.donna.md"),
+            section_id=SectionId("review"),
+            variable_name=VariableName(name),
+        )
+        [error] = _session_cells(result.stdout)
+        assert error["type"] == "error"
+        assert error["code"] == expected.code
+        assert error["artifact_id"] == expected.artifact_id
+        assert error["section_id"] == expected.section_id
+        assert error["variable_name"] == expected.variable_name
+        assert expected.format_message() in str(error["content"])
+        assert not (tmp_path / "script_started").exists()
+        assert not (tmp_path / ".session/donna/state.json").exists()
+
+    @pytest.mark.parametrize("command", ["validate", "run"])
     @pytest.mark.parametrize(
         ("transition", "input_name"),
         [
@@ -1613,6 +1646,19 @@ inputs = ["result", "suffix"]
         assert block.count("[--var 'result=<string>']") == 2
         assert "--var 'attempt=<integer>'" in block
         assert "[--var 'suffix=<string>']" in block
+
+    def test_details_still_shows_pending_request_after_an_invalid_destination_body_edit(
+        self, tmp_path: pathlib.Path, options: list[str], pending_request: dict[str, object]
+    ) -> None:
+        path = tmp_path / "workflows/retry.donna.md"
+        with path.open("a", encoding="utf-8") as workflow:
+            workflow.write('\n{{ donna.lib.task_variable("missing") }}\n')
+
+        details = helpers.invoke([*options, "details"])
+
+        assert details.exit_code == 0, details.exception
+        _, request = _session_cells(details.stdout)
+        assert request == cell_payloads([pending_request])[0]
 
     def test_details_reads_current_contract_without_replacing_saved_instructions(
         self, tmp_path: pathlib.Path, options: list[str], pending_request: dict[str, object]

@@ -1,6 +1,9 @@
+import re
+
 from llm_tool_cli.core.result import Err, Result
 
 from donna.domain.artifact_ids import ArtifactId
+from donna.domain.ids import VariableName
 from donna.machine.artifacts import ArtifactSection
 from donna.machine.errors import ArtifactValidationError
 from donna.workspaces import markdown
@@ -15,6 +18,17 @@ class TailSectionOutsideH2(ArtifactValidationError):
         "If the H1 inherits its kind, check `defaults.primary_section_kind` in `donna.toml`.",
     ]
     section_title: str
+
+
+def extract_task_variables(source: markdown.SectionSource) -> list[VariableName]:
+    """Return distinct task_variable names in order of first use in the operation body."""
+    # Formatting analysis Markdown can escape underscores in names such as _x.
+    names = (
+        name
+        for token in source.analysis_tokens
+        for name in re.findall(r"\$\$donna task_variable (\S+) donna\$\$", token.content)
+    )
+    return [VariableName(name) for name in dict.fromkeys(names) if VariableName.validate(name)]
 
 
 class MarkdownTailSectionMixin(MarkdownSectionMixin):

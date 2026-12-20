@@ -3,7 +3,16 @@ from donna.primitives.sections.output import Output
 from donna.primitives.sections.request_action import RequestAction
 from donna.primitives.sections.run_script import RunScript
 from donna.primitives.sections.run_workflow import RunWorkflow
-from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, extract_task_variables
 from donna.primitives.sections.text import Text
 
-__all__ = ("FinishWorkflow", "MarkdownTailSectionMixin", "Output", "RequestAction", "RunScript", "RunWorkflow", "Text")
+__all__ = (
+    "FinishWorkflow",
+    "MarkdownTailSectionMixin",
+    "Output",
+    "RequestAction",
+    "RunScript",
+    "RunWorkflow",
+    "Text",
+    "extract_task_variables",
+)
