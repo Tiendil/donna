@@ -409,7 +409,7 @@ A workflow file has one H1 section for the workflow and H2 sections for operatio
 Common built-in operation kinds:
 
 - `donna.lib.request_action` pauses and asks the agent to perform work.
-- `donna.lib.run_script` runs a deterministic shell script from the project root.
+- `donna.lib.run_script` runs a script from the project root. Use `arguments_from` and `environment_from` to pass workflow or local values as arguments and environment variables.
 - `donna.lib.output` prints information and continues.
 - `donna.lib.finish` finishes the workflow task.
 

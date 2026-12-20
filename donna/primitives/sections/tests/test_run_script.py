@@ -1,5 +1,9 @@
+import json
+import os
+import sys
 from pathlib import Path
 
+import pydantic
 import pytest
 from llm_tool_cli.config.project import ProjectConfig, project_config
 from llm_tool_cli.config.tests.fixtures import runtime_settings
@@ -13,7 +17,7 @@ from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
 from donna.machine.changes import Change, ChangeAddWorkUnit, ChangeSetTaskVariable
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.errors import UnassignedTransitionSource
-from donna.machine.operations import AutomaticTransition, FsmMode, OperationMeta, WorkflowMeta
+from donna.machine.operations import AutomaticTransition, FsmMode, OperationMeta, WorkflowMeta, variable_defaults
 from donna.machine.tasks import Task
 from donna.machine.tests import make as machine_make
 from donna.machine.tests.helpers import MachineServices, native_values, services_scope
@@ -23,6 +27,7 @@ from donna.primitives.sections.run_script import (
     RunScriptConfig,
     RunScriptDuplicateOutputTarget,
     RunScriptGotoOnCodeIncludesZero,
+    RunScriptInputContainsNul,
     RunScriptInvalidExitCode,
     RunScriptInvalidOutput,
     RunScriptMeta,
@@ -31,6 +36,9 @@ from donna.primitives.sections.run_script import (
     RunScriptMissingScriptBlock,
     RunScriptOutputDecodeFailed,
     RunScriptReservedStreamName,
+    RunScriptUnassignedInput,
+    RunScriptUndeclaredInput,
+    ScriptArgument,
     ScriptStream,
 )
 from donna.primitives.tests import make
@@ -78,6 +86,44 @@ def output_artifact(stdout: str, stderr: str) -> Artifact:
         ),
     )
     return machine_make.artifact([workflow, script, finish])
+
+
+def input_artifact(**bindings: object) -> Artifact:
+    workflow = machine_make.artifact_section(
+        primary=True, meta=WorkflowMeta(vars={VariableName("x"): VariableConfig()})
+    )
+    config = RunScriptConfig.model_validate(
+        {
+            "id": "start",
+            "kind": "donna.lib.run_script",
+            "goto_on_success": "done",
+            "goto_on_failure": "done",
+            "vars": {"when": {"type": "datetime", "default": 0.5}, "empty": {"default": ""}},
+            **bindings,
+        }
+    )
+    script = f"""#!{sys.executable}
+import json, os, sys
+with open("received", "w") as data:
+    json.dump([sys.argv[1:], os.getenv("INHERIT"), os.getenv("LABEL"), os.getenv(" EMPTY ")], data)
+"""
+    source = workspace_make.section_source(
+        configs=[workspace_make.code_source("python", script, donna=True, script=True)]
+    )
+    meta = RunScript().markdown_construct_meta(machine_make.ARTIFACT_ID, source, config, "").unwrap()
+    start = machine_make.artifact_section(id=config.id, kind=config.kind, meta=meta)
+    return machine_make.artifact([workflow, start, finish_section("done")])
+
+
+def execute_inputs(tmp_path: Path, artifact: Artifact, task: Task) -> Result[list[Change]]:
+    meta = artifact.get_section(make.section_id("start")).unwrap().meta
+    assert isinstance(meta, RunScriptMeta)
+    unit = machine_make.work_unit(operation_id=make.operation_id("start"), variables=variable_defaults(meta.vars))
+    with (
+        project_config.scope(ProjectConfig(config_path=ProjectConfigPath(tmp_path / "donna.toml"))),
+        services_scope(MachineServices()),
+    ):
+        return RunScript().execute_section(task, unit, artifact, make.section_id("start"))
 
 
 def execute_transfer(
@@ -134,7 +180,76 @@ def execute_transfer(
         return RunScript().execute_section(task, unit, artifact, script.id)
 
 
+class TestScriptArgument:
+    @pytest.mark.parametrize("option", ["label", "-", "--", "---label", "-a ", "--a\tb", "--a=b", "--a\0b"])
+    def test_validate_option__rejects_invalid_option(self, option: str) -> None:
+        with pytest.raises(pydantic.ValidationError) as raised:
+            ScriptArgument(variable_name=VariableName("x"), option=option)
+
+        assert raised.value.errors()[0]["loc"] == ("option",)
+
+
+class TestExpandArgument:
+    @pytest.mark.parametrize("argument", [42, {}, {"-a": "x", "-b": "y"}])
+    def test_rejects_malformed_argument_at_its_index(self, argument: object) -> None:
+        with pytest.raises(pydantic.ValidationError) as raised:
+            RunScriptConfig.model_validate(
+                {"id": "start", "kind": "donna.lib.run_script", "arguments_from": [argument]}
+            )
+
+        assert raised.value.errors()[0]["loc"][:2] == ("arguments_from", 0)
+
+
+class TestValidateEnvironmentName:
+    @pytest.mark.parametrize("name", ["", "A=B", "A\0B"])
+    def test_rejects_invalid_environment_name(self, name: str) -> None:
+        with pytest.raises(pydantic.ValidationError) as raised:
+            RunScriptConfig.model_validate(
+                {"id": "start", "kind": "donna.lib.run_script", "environment_from": {name: "x"}}
+            )
+
+        assert raised.value.errors()[0]["loc"][0] == "environment_from"
+
+
+class TestRunScriptConfig:
+    @pytest.mark.parametrize(
+        ("field", "bindings"),
+        [("arguments_from", [" x"]), ("arguments_from", [{"-a": "x "}]), ("environment_from", {"A": " x"})],
+    )
+    def test_model_validate__rejects_padded_source_names(self, field: str, bindings: object) -> None:
+        with pytest.raises(pydantic.ValidationError) as raised:
+            RunScriptConfig.model_validate({"id": "start", "kind": "donna.lib.run_script", field: bindings})
+
+        assert raised.value.errors()[0]["loc"][0] == field
+
+
 class TestRunScriptMeta:
+    def test_bind_inputs__preserves_order_and_reuses_sources_across_options_and_environment(self) -> None:
+        artifact = input_artifact(
+            arguments_from=["x", {"--label": "empty"}, {"--label": "x"}], environment_from={"LABEL": "x"}
+        )
+        meta = artifact.get_section(make.section_id("start")).unwrap().meta
+        assert isinstance(meta, RunScriptMeta)
+
+        arguments, environment = meta.bind_inputs({VariableName("x"): "two words", VariableName("empty"): ""})
+
+        assert arguments == ["two words", "--label", "", "--label", "two words"]
+        assert environment == {"LABEL": "two words"}
+
+    def test_input_sources__keeps_locations_for_repeated_sources_and_prepared_arguments(self) -> None:
+        name = VariableName("x")
+        artifact = input_artifact(
+            arguments_from=[ScriptArgument(variable_name=name, option="-x"), "x"], environment_from={"X": "x"}
+        )
+        meta = artifact.get_section(make.section_id("start")).unwrap().meta
+        assert isinstance(meta, RunScriptMeta)
+
+        assert list(meta.input_sources()) == [
+            ("arguments_from[0]", name),
+            ("arguments_from[1]", name),
+            ("environment_from.X", name),
+        ]
+
     def test_transitions__keeps_bindings_for_every_route_to_a_shared_destination(self) -> None:
         success = AutomaticTransition.model_validate("next")
         failure = AutomaticTransition.model_validate({"id": "next", "inputs_from": {"text": "stdout"}})
@@ -172,12 +287,94 @@ class TestRunScriptMeta:
         assert transition.id == make.section_id(target)
 
 
+class TestScriptInputs:
+    def test_uses_current_values_only_for_bound_variables(self) -> None:
+        artifact = input_artifact(arguments_from=["empty"], environment_from={"LABEL": "empty"})
+        section = artifact.get_section(make.section_id("start")).unwrap()
+
+        result = run_script._script_inputs(section, machine_make.variables(empty="replacement", x="unused\0"))
+
+        assert result.unwrap() == (["replacement"], {"LABEL": "replacement"})
+
+
 class TestRunScript:
+    @pytest.mark.parametrize(
+        ("bindings", "field", "name"),
+        [
+            ({"arguments_from": ["x", "missing"]}, "arguments_from[1]", "missing"),
+            ({"arguments_from": [{"--text": "stdout"}]}, "arguments_from[0]", "stdout"),
+            ({"environment_from": {"LABEL": "stderr"}}, "environment_from.LABEL", "stderr"),
+        ],
+    )
+    def test_validate_section__rejects_sources_unavailable_before_launch(
+        self, bindings: dict[str, object], field: str, name: str
+    ) -> None:
+        artifact = input_artifact(**bindings)
+
+        [error] = RunScript().validate_section(artifact, make.section_id("start")).unwrap_err()
+
+        assert isinstance(error, RunScriptUndeclaredInput)
+        assert error.artifact_id == artifact.id
+        assert error.section_id == make.section_id("start")
+        assert error.field == field
+        assert error.variable_name == VariableName(name)
+
+    def test_execute_section__passes_literal_arguments_and_an_isolated_environment(
+        self, tmp_path: Path, mocker: MockerFixture
+    ) -> None:
+        mocker.patch.dict(os.environ, {"INHERIT": "unchanged", "LABEL": "parent", " EMPTY ": "parent"})
+        text = " a b '\" $HOME $(echo value) * \n"
+        task = machine_make.task().replace(variables=machine_make.variables(x=text))
+        artifact = input_artifact(
+            arguments_from=["x", {"--label": "when"}, "empty", {"--label": "x"}, {"-t": "when"}],
+            environment_from={"LABEL": "x", " EMPTY ": "empty"},
+        )
+
+        execute_inputs(tmp_path, artifact, task).unwrap()
+
+        when = "1970-01-01T00:00:00.500000+00:00"
+        assert json.loads((tmp_path / "received").read_bytes()) == [
+            [text, "--label", when, "", "--label", text, "-t", when],
+            "unchanged",
+            text,
+            "",
+        ]
+        assert os.environ["LABEL"] == os.environ[" EMPTY "] == "parent"
+
+    @pytest.mark.parametrize(
+        ("bindings", "field"),
+        [
+            ({"arguments_from": ["when", {"-x": "x"}]}, "arguments_from[1]"),
+            ({"environment_from": {"LABEL": "x"}}, "environment_from.LABEL"),
+        ],
+    )
+    @pytest.mark.parametrize("value", [None, "bad\0value"])
+    def test_execute_section__rejects_unusable_values_before_launch(
+        self, tmp_path: Path, bindings: dict[str, object], field: str, value: str | None
+    ) -> None:
+        task = machine_make.task()
+        if value is not None:
+            task = task.replace(variables=machine_make.variables(x=value))
+        artifact = input_artifact(**bindings)
+
+        [error] = execute_inputs(tmp_path, artifact, task).unwrap_err()
+
+        if value is None:
+            assert isinstance(error, RunScriptUnassignedInput)
+        else:
+            assert isinstance(error, RunScriptInputContainsNul)
+        assert error.variable_name == VariableName("x")
+        assert error.section_id == make.section_id("start")
+        assert error.field == field
+        assert not (tmp_path / "received").exists()
+
     @pytest.mark.parametrize("prefix", ["", "\n", "   ", "\n\t "])
     def test_run_script__ignores_only_whitespace_before_the_shebang(self, tmp_path: Path, prefix: str) -> None:
         script = '#!/bin/sh\n\n    cat "$0"  \n\n'
 
-        result = run_script._run_script(prefix + script, timeout=5, project_dir=ProjectRootPath(tmp_path))
+        result = run_script._run_script(
+            prefix + script, timeout=5, project_dir=ProjectRootPath(tmp_path), arguments=[], environment={}
+        )
 
         assert result == (script.encode(), b"", 0)
 
@@ -185,7 +382,9 @@ class TestRunScript:
         timeout = run_script.subprocess.TimeoutExpired("script", 5, output=b"partial \xc3")
         mocker.patch.object(run_script.subprocess, "run", side_effect=timeout)
 
-        result = run_script._run_script("#!/bin/sh\n", timeout=5, project_dir=ProjectRootPath(tmp_path))
+        result = run_script._run_script(
+            "#!/bin/sh\n", timeout=5, project_dir=ProjectRootPath(tmp_path), arguments=[], environment={}
+        )
 
         assert result == (b"partial \xc3", b"", 124)
 
@@ -388,7 +587,9 @@ class TestRunScript:
             )
 
         assert result.is_ok()
-        run.assert_called_once_with(script="#!/bin/sh\n  echo ok\n", timeout=60, project_dir=Path("/project"))
+        run.assert_called_once_with(
+            script="#!/bin/sh\n  echo ok\n", timeout=60, project_dir=Path("/project"), arguments=[], environment={}
+        )
         assert [cell.message for cell in emitter.journal_records] == [
             "Run script `Run checks`",
             "Script finished `Run checks`, exit code: 2, has stdout: True, has stderr: True`",

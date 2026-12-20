@@ -353,6 +353,28 @@ Donna checks all assignments before completing the request. A rejected submissio
 
 Use `donna.lib.run_script` for deterministic checks or commands that Donna can run without agent judgment.
 
+#### Passing values to a script
+
+Use the optional `arguments_from` and `environment_from` fields in the script's H2 config to pass values without inserting them into the script source.
+Both fields can read variables declared in H1 or in this H2, including variables outside `contract.inputs`.
+This example uses the declarations from [Workflow Section](#workflow-section).
+
+```toml
+arguments_from = ["y", { "--label" = "x" }]
+environment_from = { LABEL = "x" }
+```
+
+With the default `y = 42` and `--var 'x=hello world'`, a shell script receives `42` in `"$1"`, `--label` in `"$2"` and `hello world` in both `"$3"` and `"$LABEL"`.
+
+- In `arguments_from`, a variable name contributes one argument. A table with one entry contributes the option and its value as two arguments. Donna preserves order and repetitions.
+- In `environment_from`, each key names an environment variable to add or replace for the script and its descendants. The rest of the environment is inherited.
+
+Donna formats each value as text and preserves empty strings, whitespace, quotes and shell characters.
+If a value is unassigned or contains a NUL character, Donna stops before launching the script.
+Use [retry assignments](#retrying-a-failed-operation) to supply a corrected value for the same visit.
+
+#### Script outputs and transitions
+
 Each script produces two built-in strings, `stdout` and `stderr`. They belong to the current visit.
 Use them directly in the script's output or transition bindings.
 Donna reserves these names in the workflow's H1 variables, the script's H2 variables and the script's `contract.inputs`.
@@ -436,7 +458,6 @@ Execution behavior:
 
 - Donna ignores whitespace before the shebang and writes the rest of the script unchanged to a temporary executable file.
 - The script runs from the Donna project root.
-- The process inherits the environment.
 - Stdin is closed.
 - Donna decodes only streams used by `outputs_to` or the selected transition. They must be valid UTF-8.
 - Donna preserves whitespace and line endings. An empty stream supplies an empty string, even when the target has a default.

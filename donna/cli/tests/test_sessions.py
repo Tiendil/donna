@@ -46,6 +46,62 @@ class TestStatus:
 
 
 class TestContinue:
+    def test_repairs_a_missing_script_input_before_the_first_launch(self, tmp_path: pathlib.Path) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        path = tmp_path / "workflows/script.donna.md"
+        path.parent.mkdir()
+        path.write_text(
+            """# Script inputs
+```toml donna
+[vars.x]
+type = "integer"
+default = 42
+[vars.y]
+```
+
+## Run
+```toml donna
+id = "start"
+kind = "donna.lib.run_script"
+arguments_from = ["x", { "--label" = "y" }]
+environment_from = { LABEL = "y" }
+goto_on_success = "finish"
+goto_on_failure = "finish"
+```
+```sh donna script
+#!/bin/sh
+printf '[%s]' "$@" "$LABEL" >> attempts
+```
+
+## Finish
+```toml donna
+id = "finish"
+kind = "donna.lib.finish"
+```
+Done.
+""",
+            encoding="utf-8",
+        )
+        attempts = tmp_path / "attempts"
+        validated = helpers.invoke([*options, "validate", str(path)])
+        assert validated.exit_code == 0, validated.exception
+
+        failed = helpers.invoke([*options, "run", str(path)])
+
+        assert failed.exit_code == 3, failed.exception
+        [error] = _session_cells(failed.stdout)
+        assert error["code"] == "donna.workflows.run_script_unassigned_input"
+        assert error["section_id"] == "start"
+        assert error["variable_name"] == "y"
+        assert not attempts.exists()
+
+        resumed = helpers.invoke([*options, "continue", "--var", "y=hello world"])
+
+        assert resumed.exit_code == 0, resumed.exception
+        assert attempts.read_bytes() == b"[42][--label][hello world][hello world]"
+        _, idle = _session_cells(resumed.stdout)
+        assert idle["tasks"] == idle["queued_work_units"] == 0
+
     @pytest.fixture
     def failed_visit(self, tmp_path: pathlib.Path) -> tuple[list[str], pathlib.Path]:
         options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]

@@ -41,6 +41,7 @@
 
 ### Changes
 
+- Added `arguments_from` and `environment_from` to `donna.lib.run_script` to pass workflow and local values as script arguments and environment variables.
 - Added a separate `workflow_result` cell for declared workflow outputs. Made `finish` retryable when an output is missing or has the wrong type.
 - Added repeatable `--var NAME=VALUE` assignments to `donna continue` for retries. Donna checks all assignments together and keeps accepted values if the operation fails again.
 - Stopped Donna from retrying a failed operation when a nested workflow finished. Added `failed_operation_id` to session summaries while the active workflow waits for `donna continue`.

@@ -3,11 +3,12 @@ import os
 import re
 import subprocess  # noqa: S404
 import tempfile
-from collections.abc import Iterator
-from typing import TYPE_CHECKING, ClassVar, cast
+from collections.abc import Iterator, Mapping
+from typing import TYPE_CHECKING, Annotated, ClassVar, cast
 
 import pydantic
 from llm_tool_cli.config.project import project_config
+from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.core.errors import EnvironmentErrors
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.output import output
@@ -103,6 +104,44 @@ class RunScriptReservedStreamName(ArtifactValidationError):
     variable_name: VariableName
 
 
+class RunScriptUndeclaredInput(ArtifactValidationError):
+    code: str = "donna.workflows.run_script_undeclared_input"
+    message: str = "Script `{error.section_id}` uses undeclared variable `{error.variable_name}` in `{error.field}`."
+    ways_to_fix: list[str] = [
+        "Use a variable declared in the workflow or this script. The script produces stdout and stderr after launch.",
+    ]
+    field: str
+    variable_name: VariableName
+
+
+class RunScriptUnassignedInput(core_errors.EnvironmentError):
+    code: str = "donna.workflows.run_script_unassigned_input"
+    message: str = (
+        "Script `{error.section_id}` did not start. Variable `{error.variable_name}` in `{error.field}` has no value."
+    )
+    ways_to_fix: list[str] = [
+        "Supply the value with `donna continue --var '{error.variable_name}=VALUE'` using the same global options."
+    ]
+    artifact_id: ArtifactId
+    section_id: SectionId
+    field: str
+    variable_name: VariableName
+
+
+class RunScriptInputContainsNul(core_errors.EnvironmentError):
+    code: str = "donna.workflows.run_script_input_contains_nul"
+    message: str = (
+        "Script `{error.section_id}` did not start. Variable `{error.variable_name}` in `{error.field}` contains NUL."
+    )
+    ways_to_fix: list[str] = [
+        "Retry with `donna continue --var '{error.variable_name}=VALUE'` using the same global options. Omit NUL."
+    ]
+    artifact_id: ArtifactId
+    section_id: SectionId
+    field: str
+    variable_name: VariableName
+
+
 class RunScriptInvalidOutput(ArtifactValidationError):
     code: str = "donna.workflows.run_script_invalid_output"
     message: str = (
@@ -149,7 +188,44 @@ class RunScriptExecutionFailed(core_errors.EnvironmentError):
     reason: str
 
 
+class ScriptArgument(BaseEntity):
+    variable_name: VariableName
+    option: str | None = None
+
+    @pydantic.field_validator("option")
+    @classmethod
+    def validate_option(cls, option: str | None) -> str | None:
+        if option is not None and not re.fullmatch(r"--?[^-\s=\x00][^\s=\x00]*", option):
+            raise ValueError("Start an option with one or two hyphens and a name without whitespace, '=' or NUL.")
+        return option
+
+
+def _expand_argument(value: object) -> object:
+    if isinstance(value, ScriptArgument):
+        return value
+    if isinstance(value, str):
+        return {"variable_name": value}
+    if isinstance(value, dict) and len(value) == 1:
+        option, name = next(iter(value.items()))
+        return {"option": option, "variable_name": name}
+    raise ValueError("Use a variable name or a table mapping one option to a variable name.")
+
+
+def _validate_environment_name(name: str) -> str:
+    if not name or "=" in name or "\x00" in name:
+        raise ValueError("An environment variable name must be nonempty and cannot contain '=' or NUL.")
+    return name
+
+
+type EnvironmentName = Annotated[str, pydantic.AfterValidator(_validate_environment_name)]
+type ScriptInputs = tuple[list[str], dict[str, str]]
+
+
 class RunScriptConfig(OperationConfig):
+    arguments_from: list[Annotated[ScriptArgument, pydantic.BeforeValidator(_expand_argument)]] = pydantic.Field(
+        default_factory=list
+    )
+    environment_from: dict[EnvironmentName, VariableName] = pydantic.Field(default_factory=dict)
     outputs_to: dict[ScriptStream, VariableName] = pydantic.Field(default_factory=dict)
     goto_on_success: AutomaticTransition | None = None
     goto_on_failure: AutomaticTransition | None = None
@@ -159,11 +235,29 @@ class RunScriptConfig(OperationConfig):
 
 class RunScriptMeta(OperationMeta):
     script: str | None = None
+    arguments_from: list[ScriptArgument] = pydantic.Field(default_factory=list)
+    environment_from: dict[EnvironmentName, VariableName] = pydantic.Field(default_factory=dict)
     outputs_to: dict[ScriptStream, VariableName] = pydantic.Field(default_factory=dict)
     goto_on_success: AutomaticTransition | None = None
     goto_on_failure: AutomaticTransition | None = None
     goto_on_code: dict[str, AutomaticTransition] = pydantic.Field(default_factory=dict)
     timeout: int = 60
+
+    def input_sources(self) -> Iterator[tuple[str, VariableName]]:
+        for index, argument in enumerate(self.arguments_from):
+            yield f"arguments_from[{index}]", argument.variable_name
+        for key, name in self.environment_from.items():
+            yield f"environment_from.{key}", name
+
+    def bind_inputs(self, values: Mapping[VariableName, str]) -> ScriptInputs:
+        """Build arguments and environment overrides from the formatted text of all input sources."""
+        arguments = []
+        for argument in self.arguments_from:
+            if argument.option is not None:
+                arguments.append(argument.option)
+            arguments.append(values[argument.variable_name])
+        environment = {key: values[name] for key, name in self.environment_from.items()}
+        return arguments, environment
 
     def stream_name_conflicts(self, workflow_vars: VariableDeclarations) -> Iterator[VariableName]:
         for name in _STREAM_TYPES:
@@ -215,6 +309,8 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
                 inputs=run_config.contract.inputs,
                 allowed_transitions=list(dict.fromkeys(route.id for route in routes if route is not None)),
                 script=script,
+                arguments_from=run_config.arguments_from,
+                environment_from=run_config.environment_from,
                 outputs_to=run_config.outputs_to,
                 goto_on_success=run_config.goto_on_success,
                 goto_on_failure=run_config.goto_on_failure,
@@ -234,12 +330,15 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
         script = meta.script
         assert script is not None
 
+        arguments, environment = _script_inputs(operation, task.variables | unit.variables).unwrap()
         output.get().journal(f"Run script `{operation.title}`", actor_id="donna").unwrap()
 
         project_dir = project_config.get().project_dir
         try:
             stdout, stderr, exit_code = _run_script(
                 script=script,
+                arguments=arguments,
+                environment=environment,
                 timeout=meta.timeout,
                 project_dir=project_dir,
             )
@@ -301,6 +400,11 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
             RunScriptReservedStreamName(artifact_id=artifact.id, section_id=section_id, variable_name=name)
             for name in meta.stream_name_conflicts(workflow_vars)
         )
+        errors.extend(
+            RunScriptUndeclaredInput(artifact_id=artifact.id, section_id=section_id, field=field, variable_name=name)
+            for field, name in meta.input_sources()
+            if name not in workflow_vars and name not in meta.vars
+        )
         errors.extend(self._output_target_errors(section, meta, workflow_vars))
         for transition in meta.transitions():
             result = validate_transition(artifact, section, transition, extra_sources=_STREAM_TYPES)
@@ -340,6 +444,29 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
             )
 
 
+def _script_inputs(operation: ArtifactSection, variables: VariableValues) -> Result[ScriptInputs]:
+    meta = cast(RunScriptMeta, operation.meta)
+    values: dict[VariableName, str] = {}
+    for field, name in meta.input_sources():
+        if name in values:
+            continue
+        variable = variables.get(name)
+        if variable is None:
+            missing = RunScriptUnassignedInput(
+                artifact_id=operation.artifact_id, section_id=operation.id, field=field, variable_name=name
+            )
+            return Err([missing])
+        text = variable.type.format_text(variable.value)
+        if "\x00" in text:
+            invalid = RunScriptInputContainsNul(
+                artifact_id=operation.artifact_id, section_id=operation.id, field=field, variable_name=name
+            )
+            return Err([invalid])
+        values[name] = text
+
+    return Ok(meta.bind_inputs(values))
+
+
 def _decode_streams(
     operation: ArtifactSection, route: AutomaticTransition, stdout: bytes, stderr: bytes
 ) -> Result[VariableValues]:
@@ -358,7 +485,9 @@ def _decode_streams(
     return Ok(values)
 
 
-def _run_script(script: str, timeout: int, project_dir: ProjectRootPath) -> tuple[bytes, bytes, int]:  # noqa: CCR001
+def _run_script(  # noqa: CCR001
+    script: str, timeout: int, project_dir: ProjectRootPath, *, arguments: list[str], environment: dict[str, str]
+) -> tuple[bytes, bytes, int]:
     temp_path = None
 
     try:
@@ -372,10 +501,10 @@ def _run_script(script: str, timeout: int, project_dir: ProjectRootPath) -> tupl
 
         try:
             result = subprocess.run(  # noqa: S603
-                [temp_path],
+                [temp_path, *arguments],
                 capture_output=True,
                 cwd=project_dir,
-                env=os.environ.copy(),
+                env=os.environ | environment,
                 stdin=subprocess.DEVNULL,
                 timeout=timeout,
                 check=False,
