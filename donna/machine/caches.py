@@ -40,7 +40,7 @@ class MachinePrimitives(Protocol):
 
 class MachineState(Protocol):
     def load(self) -> Result[ConsistentState]:
-        pass
+        """Return the same snapshot between saves. Report an error if the state changes externally."""
 
     def save(self, state: ConsistentState) -> Result[None]:
         pass

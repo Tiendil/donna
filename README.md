@@ -135,7 +135,7 @@ How to read workflow's source:
 - `Get Current Time` is a `run_script` operation. Donna runs the shell script from the project root. `outputs_to` saves stdout in the workflow variable `current_time` on every exit. On success Donna moves to `ask_about_tea`.
 - `Ask About Tea` is a `request_action` operation. The agent will see a request for action with the rendered current time, the question, and the two allowed transitions: `turn_on_kettle` or `finish`.
 - `donna.lib.task_variable("current_time")` is rendered as the value captured from the script output.
-- `donna.lib.goto(...)` renders a completion command. The agent replaces `<action-request-id>` with the request’s `action_request_id`.
+- `donna.lib.goto(...)` shows the local operation id in the instructions. Donna groups the completion commands below them and fills in the request id.
 - `Turn On Kettle` is another `request_action` operation. The agent will see the instruction to turn on the kettle and then complete the action request with the `finish` transition.
 - `Finish` is a `finish` operation. The agent will see the final workflow message, and Donna will complete the workflow task.
 
@@ -174,8 +174,22 @@ The current time is:
 
 Is it time to drink tea?
 
-1. If yes, `donna -p llm --config '<project>/donna.toml' complete-action-request '<action-request-id>' @/workflows/examples/time_to_drink_tea.donna.md:turn_on_kettle`.
-1. If no, `donna -p llm --config '<project>/donna.toml' complete-action-request '<action-request-id>' @/workflows/examples/time_to_drink_tea.donna.md:finish`.
+1. If yes, `turn_on_kettle`.
+1. If no, `finish`.
+
+## Complete the action request
+
+Execute exactly one command below.
+
+```text
+### turn_on_kettle
+
+donna -p llm --config '<project>/donna.toml' complete-action-request AR-11-l @/workflows/examples/time_to_drink_tea.donna.md:turn_on_kettle
+
+### finish
+
+donna -p llm --config '<project>/donna.toml' complete-action-request AR-11-l @/workflows/examples/time_to_drink_tea.donna.md:finish
+```
 --DONNA-CELL fxh3PDZ1Qy-c3zvai_T5Qw END--
 
 ````
@@ -329,10 +343,10 @@ Complete an action request with the id and next operation printed by Donna:
 donna complete-action-request AR-11-l @/workflows/examples/time_to_drink_tea.donna.md:finish
 ```
 
-If the selected operation accepts inputs, append `--var NAME=VALUE` for each one you supply.
-You can omit an input when the workflow already has a value for it or the operation declares a local default.
+If the selected operation accepts inputs, replace the typed placeholders in its `--var` arguments.
+Square brackets mark optional arguments. Remove the brackets to supply a value, or omit the whole argument to keep the current workflow value or use the local default.
 
-Use `donna details` to see pending requests and their IDs.
+Use `donna details` to see pending requests and their choices. Donna reads each workflow's current input declarations and keeps the original request text.
 Completing a suspended workflow's request queues its next operation without advancing the active workflow.
 Donna runs that operation automatically when its workflow resumes.
 

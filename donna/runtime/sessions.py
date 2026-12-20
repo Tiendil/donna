@@ -68,7 +68,8 @@ def _state_run(mutator: MutableState) -> Result[None]:
 
 @unwrap_to_error
 def _emit_state() -> Result[None]:
-    return output.get().emit(load_state().unwrap().details_cells())
+    state = load_state().unwrap()
+    return output.get().emit(state.details_cells().unwrap())
 
 
 P = ParamSpec("P")

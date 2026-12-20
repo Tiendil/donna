@@ -123,6 +123,20 @@ Journaling MUST use explicit events.
 Commands MAY emit multiple cells.
 Consumers MUST NOT treat generated ids as deterministic.
 
+### Action requests
+
+Each action request cell, including one emitted by `details`, MUST show the saved instructions and describe each distinct destination in order of its first `goto`.
+In view and execution modes, `goto` MUST render the local destination id in the instructions.
+Donna MUST derive inputs in the destination's current `contract.inputs` order using the issuing workflow's values.
+
+Human and LLM output MUST group all completion commands in one block after the instructions.
+Each command MUST include the request id, full destination id and one shell-quoted `--var` argument per input with a typed placeholder.
+Donna MUST enclose optional arguments in square brackets and distinguish current workflow values from local defaults.
+
+Automation records MUST include a `transitions` array with the full `next_operation` and an `inputs` array per destination.
+Each input MUST include `name`, `type` and any declared `description`.
+It MUST include `default` exactly when optional, as the text of the value used on omission.
+
 ### Human cell example
 
 Human output SHOULD follow this shape:

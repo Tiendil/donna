@@ -252,9 +252,6 @@ class Workflow(MarkdownSectionMixin, Primitive):
         for workflow_section_id in sorted(workflow_sections):
             meta = artifact.get_section(workflow_section_id).unwrap().meta
 
-            if isinstance(meta, WorkflowMeta):
-                continue
-
             if not isinstance(meta, OperationMeta):
                 invalid_section = SectionIsNotAnOperation(
                     artifact_id=artifact.id, section_id=section_id, workflow_section_id=workflow_section_id

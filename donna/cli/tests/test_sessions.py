@@ -547,7 +547,8 @@ printf ' day {{ donna.lib.task_variable("due").day }} hour {{ donna.lib.task_var
         for response in (result, details):
             [request] = [r for r in helpers.json_lines(response.stdout) if "action_request_id" in r]
             assert "    answer  \n\n```" in str(request["content"])
-            assert str(request["content"]).endswith(" @/workflows/script.donna.md:finish\n")
+            assert str(request["content"]).endswith("finish\n")
+            assert request["transitions"] == [{"next_operation": "@/workflows/script.donna.md:finish", "inputs": []}]
 
     @pytest.mark.parametrize("command", ["validate", "run"])
     @pytest.mark.parametrize("stream", ["stdout", "stderr"])
@@ -665,6 +666,7 @@ class TestCompleteActionRequest:
 ```toml donna
 [vars.result]
 default = "parent"
+description = "Text for the report."
 [contract]
 inputs = ["result"]
 ```
@@ -674,8 +676,8 @@ inputs = ["result"]
 id = "ask"
 kind = "donna.lib.request_action"
 ```
-{{ donna.lib.goto("script") }}
-{{ donna.lib.goto("finish") }}
+Choose {{ donna.lib.goto("script") }} or {{ donna.lib.goto("finish") }}.
+Try {{ donna.lib.goto("script") }} again if necessary.
 
 ## Script
 ```toml donna
@@ -712,6 +714,71 @@ inputs = ["result", "suffix"]
         [request] = [r for r in helpers.json_lines(result.stdout) if "action_request_id" in r]
         return request
 
+    def test_orders_unique_destinations_and_describes_their_inputs_on_run_and_details(
+        self, tmp_path: pathlib.Path, options: list[str], pending_request: dict[str, object]
+    ) -> None:
+        details = helpers.invoke([*options, "details"])
+        assert details.exit_code == 0, details.exception
+        _, request = _session_cells(details.stdout)
+        assert request == cell_payloads([pending_request])[0]
+        result = {"name": "result", "type": "string", "description": "Text for the report.", "default": "parent"}
+        assert request["transitions"] == [
+            {
+                "next_operation": "@/workflows/retry.donna.md:script",
+                "inputs": [result, {"name": "attempt", "type": "integer"}],
+            },
+            {
+                "next_operation": "@/workflows/retry.donna.md:finish",
+                "inputs": [result, {"name": "suffix", "type": "string", "default": "!"}],
+            },
+        ]
+        [saved] = json.loads((tmp_path / ".session/donna/state.json").read_bytes())["action_requests"]
+        assert set(saved) == {"id", "task_id", "title", "operation_id", "request"}
+        assert saved["request"] == "Choose script or finish.\nTry script again if necessary.\n"
+        assert str(request["content"]).endswith(saved["request"])
+
+    @pytest.mark.parametrize("protocol", ["human", "llm"])
+    def test_details_renders_one_block_in_the_requested_protocol_with_the_saved_id(
+        self, tmp_path: pathlib.Path, pending_request: dict[str, object], protocol: str
+    ) -> None:
+        config = tmp_path / "donna.toml"
+        details = helpers.invoke(["--config", str(config), "-p", protocol, "details"])
+
+        assert details.exit_code == 0, details.exception
+        before, block = details.stdout.split("```text\n")
+        assert "Choose script or finish." in before
+        assert "complete-action-request" not in before
+        prefix = (
+            f"donna -p {protocol} --config {config} complete-action-request {pending_request['action_request_id']}"
+        )
+        assert block.count(prefix) == 2
+        assert block.index(f"{prefix} @/workflows/retry.donna.md:script") < block.index(
+            f"{prefix} @/workflows/retry.donna.md:finish"
+        )
+        assert block.count("[--var 'result=<string>']") == 2
+        assert "--var 'attempt=<integer>'" in block
+        assert "[--var 'suffix=<string>']" in block
+
+    def test_details_reads_current_contract_without_replacing_saved_instructions(
+        self, tmp_path: pathlib.Path, options: list[str], pending_request: dict[str, object]
+    ) -> None:
+        path = tmp_path / "workflows/retry.donna.md"
+        source = path.read_text(encoding="utf-8").replace("Choose", "New instructions")
+        path.write_text(source.replace('default = "!"', 'default = ""'), encoding="utf-8")
+        state = tmp_path / ".session/donna/state.json"
+        before = state.read_bytes()
+
+        details = helpers.invoke([*options, "details"])
+
+        assert details.exit_code == 0, details.exception
+        _, request = _session_cells(details.stdout)
+        assert request["content"] == pending_request["content"]
+        assert request["action_request_id"] == pending_request["action_request_id"]
+        transitions = request["transitions"]
+        assert isinstance(transitions, list)
+        assert transitions[1]["inputs"][1] == {"name": "suffix", "type": "string", "default": ""}
+        assert state.read_bytes() == before
+
     @pytest.fixture
     def nested_requests(self, options: list[str], pending_request: dict[str, object]) -> tuple[str, str]:
         started = helpers.invoke([*options, "run", "@/workflows/retry.donna.md", "--var", "result=child"])
@@ -719,6 +786,19 @@ inputs = ["result", "suffix"]
         parent, child = [r for r in helpers.json_lines(started.stdout) if "action_request_id" in r]
         assert parent["action_request_id"] == pending_request["action_request_id"]
         return str(parent["action_request_id"]), str(child["action_request_id"])
+
+    def test_details_resolves_the_omitted_value_for_each_request_owner(
+        self, options: list[str], nested_requests: tuple[str, str]
+    ) -> None:
+        details = helpers.invoke([*options, "details"])
+
+        assert details.exit_code == 0, details.exception
+        _, parent, child = _session_cells(details.stdout)
+        assert (parent["action_request_id"], child["action_request_id"]) == nested_requests
+        for request, expected in ((parent, "parent"), (child, "child")):
+            transitions = request["transitions"]
+            assert isinstance(transitions, list)
+            assert [choice["inputs"][0]["default"] for choice in transitions] == [expected, expected]
 
     @pytest.mark.parametrize(
         ("assignments", "expected_parent"),
@@ -845,6 +925,44 @@ inputs = ["result", "suffix"]
         assert error["variable_name"] == "attempt"
         assert state_path.read_bytes() == before
 
+    def test_details_reports_removal_of_all_choices_and_leaves_request_pending(
+        self, tmp_path: pathlib.Path, options: list[str], pending_completion: tuple[list[str], pathlib.Path]
+    ) -> None:
+        _, state_path = pending_completion
+        before = state_path.read_bytes()
+        path = tmp_path / "workflows/retry.donna.md"
+        source = path.read_text(encoding="utf-8")
+        for target in ("script", "finish"):
+            source = source.replace('{{ donna.lib.goto("' + target + '") }}', target)
+        path.write_text(source, encoding="utf-8")
+
+        result = helpers.invoke([*options, "details"])
+
+        assert result.exit_code == 3, result.exception
+        [error] = _session_cells(result.stdout)
+        assert error["code"] == "donna.workflows.no_action_destinations"
+        assert error["section_id"] == "ask"
+        assert error["artifact_id"] == "@/workflows/retry.donna.md"
+        assert state_path.read_bytes() == before
+
+    def test_details_reports_invalid_destination_and_leaves_request_pending(
+        self, tmp_path: pathlib.Path, options: list[str], pending_completion: tuple[list[str], pathlib.Path]
+    ) -> None:
+        _, state_path = pending_completion
+        before = state_path.read_bytes()
+        path = tmp_path / "workflows/retry.donna.md"
+        source = path.read_text(encoding="utf-8")
+        path.write_text(source.replace('[vars.suffix]\ndefault = "!"\n', ""), encoding="utf-8")
+
+        result = helpers.invoke([*options, "details"])
+
+        assert result.exit_code == 3, result.exception
+        [error] = _session_cells(result.stdout)
+        assert error["code"] == "donna.workflows.undeclared_operation_input"
+        assert error["variable_name"] == "suffix"
+        assert error["section_id"] == "finish"
+        assert state_path.read_bytes() == before
+
     def test_self_transition_requires_a_fresh_local_input(self, tmp_path: pathlib.Path, options: list[str]) -> None:
         path = tmp_path / "workflows/loop.donna.md"
         path.parent.mkdir()
@@ -873,6 +991,9 @@ Received {{ donna.lib.task_variable("x") }}.
         assert started.exit_code == 0, started.exception
         _, request = _session_cells(started.stdout)
         assert "Received first." in str(request["content"])
+        assert request["transitions"] == [
+            {"next_operation": "@/workflows/loop.donna.md:ask", "inputs": [{"name": "x", "type": "string"}]}
+        ]
         request_id = str(request["action_request_id"])
         command = [*options, "complete-action-request", request_id, "@/workflows/loop.donna.md:ask"]
         state_path = tmp_path / ".session/donna/state.json"

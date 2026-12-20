@@ -22,6 +22,7 @@ from donna.machine.errors import (
     LocalVariableShadowsWorkflowVariable,
     MissingOperationInput,
     MissingWorkflowInput,
+    NoActionDestinations,
     PrimitiveNotAvailable,
     UnassignedTransitionSource,
     UndeclaredOperationInput,
@@ -37,6 +38,7 @@ from donna.machine.operations import (
     OperationMeta,
     VariableScopeMeta,
     WorkflowMeta,
+    _action_destination_meta,
     _operation_entry_changes,
     _parse_input,
     _parse_operation_inputs,
@@ -45,6 +47,7 @@ from donna.machine.operations import (
     prepare_action_transition,
     prepare_transition,
     prepare_workflow_start,
+    resolve_action_destinations,
     validate_transition,
     variable_defaults,
 )
@@ -80,7 +83,7 @@ def transition_artifact(*inputs: str) -> Artifact:
     source = make.artifact_section(
         id=SectionId("start"),
         meta=OperationMeta(
-            allowed_transitions={make.SECONDARY_SECTION_ID},
+            allowed_transitions=[make.SECONDARY_SECTION_ID],
             inputs=[VariableName("incoming")],
             vars={
                 VariableName("incoming"): VariableConfig(),
@@ -94,7 +97,7 @@ def transition_artifact(*inputs: str) -> Artifact:
         id=make.SECONDARY_SECTION_ID,
         meta=OperationMeta(
             fsm_mode=FsmMode.final,
-            allowed_transitions=set(),
+            allowed_transitions=[],
             inputs=[VariableName(name) for name in inputs],
             vars={
                 VariableName("message"): VariableConfig(),
@@ -164,13 +167,13 @@ class TestWorkflowMeta:
 class TestOperationMeta:
     def test_validate_variables__accepts_inputs_from_both_scopes(self) -> None:
         x, y = VariableName("x"), VariableName("y")
-        operation = OperationMeta(allowed_transitions=set(), vars={x: VariableConfig()}, inputs=[x, y])
+        operation = OperationMeta(allowed_transitions=[], vars={x: VariableConfig()}, inputs=[x, y])
 
         assert operation.validate_variables(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {y: VariableConfig()}).is_ok()
 
     def test_validate_variables__reports_shadowing_before_undeclared_inputs(self) -> None:
         x, y = VariableName("x"), VariableName("y")
-        operation = OperationMeta(allowed_transitions=set(), vars={x: VariableConfig()}, inputs=[y])
+        operation = OperationMeta(allowed_transitions=[], vars={x: VariableConfig()}, inputs=[y])
 
         result = operation.validate_variables(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {x: VariableConfig()})
 
@@ -180,7 +183,7 @@ class TestOperationMeta:
 
     def test_validate_variables__propagates_the_input_error(self) -> None:
         x = VariableName("x")
-        operation = OperationMeta(allowed_transitions=set(), inputs=[x])
+        operation = OperationMeta(allowed_transitions=[], inputs=[x])
 
         [error] = operation.validate_variables(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {}).unwrap_err()
 
@@ -189,7 +192,7 @@ class TestOperationMeta:
 
     def test_validate_no_variable_shadowing__accepts_distinct_names_without_checking_inputs(self) -> None:
         x, y = VariableName("x"), VariableName("y")
-        operation = OperationMeta(allowed_transitions=set(), vars={x: VariableConfig()}, inputs=[VariableName("z")])
+        operation = OperationMeta(allowed_transitions=[], vars={x: VariableConfig()}, inputs=[VariableName("z")])
         workflow_vars = {y: VariableConfig()}
 
         result = operation._validate_no_variable_shadowing(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, workflow_vars)
@@ -198,7 +201,7 @@ class TestOperationMeta:
 
     def test_validate_no_variable_shadowing__rejects_shadowing_even_for_private_locals(self) -> None:
         x = VariableName("x")
-        operation = OperationMeta(allowed_transitions=set(), vars={x: VariableConfig()})
+        operation = OperationMeta(allowed_transitions=[], vars={x: VariableConfig()})
         workflow_vars = {x: VariableConfig()}
 
         result = operation._validate_no_variable_shadowing(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, workflow_vars)
@@ -211,7 +214,7 @@ class TestOperationMeta:
 
     def test_validate_input_declarations__accepts_inputs_from_both_scopes(self) -> None:
         x, y = VariableName("x"), VariableName("y")
-        operation = OperationMeta(allowed_transitions=set(), vars={x: VariableConfig()}, inputs=[x, y])
+        operation = OperationMeta(allowed_transitions=[], vars={x: VariableConfig()}, inputs=[x, y])
         workflow_vars = {y: VariableConfig()}
 
         result = operation._validate_input_declarations(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, workflow_vars)
@@ -220,7 +223,7 @@ class TestOperationMeta:
 
     def test_validate_input_declarations__reports_the_first_undeclared_input(self) -> None:
         x = VariableName("x")
-        operation = OperationMeta(allowed_transitions=set(), inputs=[x, VariableName("y")])
+        operation = OperationMeta(allowed_transitions=[], inputs=[x, VariableName("y")])
 
         result = operation._validate_input_declarations(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {})
 
@@ -232,7 +235,7 @@ class TestOperationMeta:
 
     def test_local_values__visit_overrides_defaults_without_changing_the_visit(self) -> None:
         operation = OperationMeta(
-            allowed_transitions=set(),
+            allowed_transitions=[],
             vars={
                 VariableName("label"): VariableConfig(default="default"),
                 VariableName("suffix"): VariableConfig(default="!"),
@@ -628,14 +631,32 @@ class TestResolveActionDestination:
 
         assert result.unwrap_err() == [ArtifactSectionNotFound(artifact_id=artifact.id, section_id=SectionId(missing))]
 
+
+class TestActionDestinationMeta:
+    def test_returns_the_destinations_contract(self) -> None:
+        artifact = transition_artifact("message")
+        destination = make.SECONDARY_SECTION_ID
+
+        result = _action_destination_meta(artifact, SectionId("start"), destination)
+
+        assert result.unwrap() == artifact.get_section(destination).unwrap().meta
+
+    def test_propagates_missing_destination(self) -> None:
+        artifact = transition_artifact()
+        missing = SectionId("missing")
+
+        result = _action_destination_meta(artifact, SectionId("start"), missing)
+
+        assert result.unwrap_err() == [ArtifactSectionNotFound(artifact_id=artifact.id, section_id=missing)]
+
     def test_rejects_an_allowed_destination_that_is_not_an_operation(self) -> None:
         source = make.artifact_section(
-            primary=True, meta=OperationMeta(allowed_transitions={make.SECONDARY_SECTION_ID})
+            primary=True, meta=OperationMeta(allowed_transitions=[make.SECONDARY_SECTION_ID])
         )
         target = make.artifact_section(id=make.SECONDARY_SECTION_ID)
 
         artifact = make.artifact([source, target])
-        result = _resolve_action_destination(artifact, section_parts(source.id), section_parts(target.id))
+        result = _action_destination_meta(artifact, source.id, target.id)
 
         [error] = result.unwrap_err()
         assert isinstance(error, InvalidTransitionDestination)
@@ -643,6 +664,66 @@ class TestResolveActionDestination:
         assert error.section_id == source.id
         assert error.destination_id == target.id
         assert error.field == "goto"
+
+
+class TestResolveActionDestinations:
+    def test_returns_workflow_declarations_and_destination_metadata_in_goto_order(self) -> None:
+        artifact = transition_artifact("report", "attempt")
+        primary, source, target = artifact.sections
+        assert isinstance(primary.meta, WorkflowMeta)
+        second = make.artifact_section(id=SectionId("after"), meta=OperationMeta(allowed_transitions=[]))
+        source = source.replace(meta=OperationMeta(allowed_transitions=[target.id, second.id]))
+        workflow = make.artifact([primary, source, second, target])
+
+        with services_scope(MachineServices(artifact=workflow)):
+            declarations, destinations = resolve_action_destinations(section_parts("start").full_id).unwrap()
+
+        assert declarations == primary.meta.vars
+        assert list(destinations.items()) == [
+            (make.SECONDARY_OPERATION_ID, target.meta),
+            (artifact_section_id(artifact.id, second.id), second.meta),
+        ]
+
+    def test_propagates_view_lookup_failure_for_the_issuing_workflow(self) -> None:
+        failure = EnvironmentError(code="unavailable", message="Cannot load workflow")
+        artifact_id = ArtifactId("@/workflows/other.donna.md")
+        services = MachineServices(artifact_error=[failure])
+
+        with services_scope(services):
+            result = resolve_action_destinations(artifact_section_id(artifact_id, "start"))
+
+        assert services.artifacts.viewed == [artifact_id]
+        assert result.unwrap_err() == [failure]
+
+    @pytest.mark.parametrize("name", ["workflow", "next"])
+    def test_rejects_source_without_available_destinations(self, name: str) -> None:
+        artifact = transition_artifact()
+
+        with services_scope(MachineServices(artifact=artifact)):
+            result = resolve_action_destinations(artifact_section_id(artifact.id, name))
+
+        assert result.unwrap_err() == [NoActionDestinations(artifact_id=artifact.id, section_id=SectionId(name))]
+
+    @pytest.mark.parametrize("missing", ["start", "next"])
+    def test_propagates_missing_source_or_destination(self, missing: str) -> None:
+        artifact = make.artifact([section for section in transition_artifact().sections if section.id != missing])
+
+        with services_scope(MachineServices(artifact=artifact)):
+            result = resolve_action_destinations(section_parts("start").full_id)
+
+        assert result.unwrap_err() == [ArtifactSectionNotFound(artifact_id=artifact.id, section_id=SectionId(missing))]
+
+    def test_validates_inputs_against_the_workflow_and_destination_declarations(self) -> None:
+        artifact = transition_artifact("report", "incoming")
+
+        with services_scope(MachineServices(artifact=artifact)):
+            result = resolve_action_destinations(section_parts("start").full_id)
+
+        assert result.unwrap_err() == [
+            UndeclaredOperationInput(
+                artifact_id=artifact.id, section_id=make.SECONDARY_SECTION_ID, variable_name=VariableName("incoming")
+            )
+        ]
 
 
 class TestParseOperationInputs:

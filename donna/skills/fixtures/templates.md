@@ -72,7 +72,7 @@ kind = "donna.lib.finish"
 Report the review results.
 ````
 
-`import` makes the library's macros available under a name such as `review`. To call one macro by name, use `{% from "review/steps.jinja" import request_review with context %}`. Use `with context` when an imported macro calls a Donna directive or reads caller variables. In this example, `goto` needs the calling workflow's identity and render mode.
+`import` makes the library's macros available under a name such as `review`. To call one macro by name, use `{% from "review/steps.jinja" import request_review with context %}`. Use `with context` when an imported macro calls a Donna directive or reads caller variables. In this example, `goto` renders the local id `finish` in the instructions and a transition marker during analysis.
 
 Place calls that generate operations at the top Markdown level after the workflow's H1. Give each call a distinct ID. Keep generated headings, IDs, kinds, and transitions consistent across view, execute, and analysis renders. Use runtime values for operation text that can vary during execution.
 

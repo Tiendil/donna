@@ -213,7 +213,7 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
                 fsm_mode=run_config.fsm_mode,
                 vars=run_config.vars,
                 inputs=run_config.contract.inputs,
-                allowed_transitions={route.id for route in routes if route is not None},
+                allowed_transitions=list(dict.fromkeys(route.id for route in routes if route is not None)),
                 script=script,
                 outputs_to=run_config.outputs_to,
                 goto_on_success=run_config.goto_on_success,

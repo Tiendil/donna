@@ -42,7 +42,7 @@ def finish_section(name: str, *inputs: str) -> ArtifactSection:
         id=make.section_id(name),
         kind=make.primitive_kind("donna.lib.finish"),
         meta=OperationMeta(
-            fsm_mode=FsmMode.final, allowed_transitions=set(), inputs=[VariableName(key) for key in inputs]
+            fsm_mode=FsmMode.final, allowed_transitions=[], inputs=[VariableName(key) for key in inputs]
         ),
     )
 
@@ -67,14 +67,14 @@ def output_artifact(stdout: str, stderr: str) -> Artifact:
             outputs_to={ScriptStream.stdout: VariableName(stdout), ScriptStream.stderr: VariableName(stderr)},
             goto_on_success=AutomaticTransition.model_validate(done),
             goto_on_failure=AutomaticTransition.model_validate(done),
-            allowed_transitions={done},
+            allowed_transitions=[done],
         ),
     )
     finish = machine_make.artifact_section(
         id=done,
         kind=make.primitive_kind("donna.lib.finish"),
         meta=OperationMeta(
-            fsm_mode=FsmMode.final, vars={VariableName("private"): VariableConfig()}, allowed_transitions=set()
+            fsm_mode=FsmMode.final, vars={VariableName("private"): VariableConfig()}, allowed_transitions=[]
         ),
     )
     return machine_make.artifact([workflow, script, finish])
@@ -108,7 +108,7 @@ def execute_transfer(
                 {"id": "done", "inputs_from": {"result": "stderr", "message": "pending", "stdout": "input"}}
             ),
             goto_on_code={"2": AutomaticTransition.model_validate("stop")},
-            allowed_transitions={make.section_id("done"), make.section_id("stop")},
+            allowed_transitions=[make.section_id("done"), make.section_id("stop")],
         ),
     )
     finish = machine_make.artifact_section(
@@ -121,7 +121,7 @@ def execute_transfer(
                 VariableName("stdout"): VariableConfig(),
             },
             inputs=[VariableName(name) for name in ("result", "message", "stdout")],
-            allowed_transitions=set(),
+            allowed_transitions=[],
         ),
     )
     artifact = machine_make.artifact([workflow, script, finish, finish_section("stop")])
@@ -140,7 +140,7 @@ class TestRunScriptMeta:
         failure = AutomaticTransition.model_validate({"id": "next", "inputs_from": {"text": "stdout"}})
         special = AutomaticTransition.model_validate({"id": "next", "inputs_from": {"text": "stderr"}})
         meta = RunScriptMeta(
-            allowed_transitions={make.section_id("next")},
+            allowed_transitions=[make.section_id("next")],
             goto_on_success=success,
             goto_on_failure=failure,
             goto_on_code={"2": special},
@@ -160,7 +160,7 @@ class TestRunScriptMeta:
         self, exit_code: int, field: str, target: str
     ) -> None:
         meta = RunScriptMeta(
-            allowed_transitions={make.section_id("next"), make.section_id("done"), make.section_id("other")},
+            allowed_transitions=[make.section_id("next"), make.section_id("done"), make.section_id("other")],
             goto_on_success=AutomaticTransition.model_validate("next"),
             goto_on_failure=AutomaticTransition.model_validate("done"),
             goto_on_code={"2": AutomaticTransition.model_validate("other")},
@@ -210,7 +210,8 @@ class TestRunScript:
                 goto_on_success=AutomaticTransition.model_validate("next"),
                 goto_on_failure=AutomaticTransition.model_validate("done"),
                 goto_on_code={
-                    "2": AutomaticTransition.model_validate({"id": "other", "inputs_from": {"message": "stderr"}})
+                    "2": AutomaticTransition.model_validate({"id": "other", "inputs_from": {"message": "stderr"}}),
+                    "3": AutomaticTransition.model_validate("next"),
                 },
                 outputs_to={ScriptStream.stdout: VariableName("report"), ScriptStream.stderr: VariableName("log")},
                 timeout=5,
@@ -230,7 +231,7 @@ class TestRunScript:
         assert transition.id == make.section_id("other")
         assert transition.inputs_from == {VariableName("message"): VariableName("stderr")}
         assert meta.timeout == 5
-        assert meta.allowed_transitions == {make.section_id("next"), make.section_id("done"), make.section_id("other")}
+        assert meta.allowed_transitions == [make.section_id("next"), make.section_id("done"), make.section_id("other")]
 
     def test_markdown_construct_meta__requires_script_block(self) -> None:
         result = RunScript().markdown_construct_meta(
@@ -256,7 +257,7 @@ class TestRunScript:
                     id=make.section_id("start"),
                     kind=make.primitive_kind("donna.primitives.sections.run_script.RunScript"),
                     meta=RunScriptMeta(
-                        allowed_transitions={make.section_id("next")},
+                        allowed_transitions=[make.section_id("next")],
                         goto_on_code={"2": target, invalid: target, "-2": target, "0": target},
                     ),
                 ),
@@ -289,7 +290,7 @@ class TestRunScript:
             id=make.section_id("start"),
             kind=make.primitive_kind("donna.lib.run_script"),
             meta=RunScriptMeta(
-                allowed_transitions={done.id},
+                allowed_transitions=[done.id],
                 goto_on_success=done,
                 goto_on_failure=done,
                 vars={name: VariableConfig()} if scope == "script" else {},
@@ -349,11 +350,11 @@ class TestRunScript:
                     kind=make.primitive_kind("donna.primitives.sections.run_script.RunScript"),
                     title="Run checks",
                     meta=RunScriptMeta(
-                        allowed_transitions={
+                        allowed_transitions=[
                             make.section_id("next"),
                             make.section_id("done"),
                             make.section_id("other"),
-                        },
+                        ],
                         script="#!/bin/sh\n  echo ok\n",
                         outputs_to={
                             ScriptStream.stdout: VariableName("stdout_key"),

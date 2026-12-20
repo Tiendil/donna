@@ -5,7 +5,9 @@ __all__ = [
     "errors",
     "journal",
     "JournalCell",
+    "ActionInput",
     "ActionRequestCell",
+    "ActionTransition",
     "ArtifactStatusCell",
     "RenderedArtifactCell",
     "SessionStateCell",
@@ -13,7 +15,9 @@ __all__ = [
 
 from donna.protocol.journal import JournalCell
 from donna.protocol.logic_cells import (
+    ActionInput,
     ActionRequestCell,
+    ActionTransition,
     ArtifactStatusCell,
     RenderedArtifactCell,
     SessionStateCell,

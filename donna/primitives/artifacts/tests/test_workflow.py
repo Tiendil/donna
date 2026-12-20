@@ -69,7 +69,7 @@ def workflow_section(meta: WorkflowMeta | None = None) -> ArtifactSection:
 def operation_section(
     *,
     id: SectionId,
-    transitions: set[SectionId] | None = None,
+    transitions: list[SectionId] | None = None,
     fsm_mode: FsmMode = FsmMode.normal,
 ) -> ArtifactSection:
     return machine_make.artifact_section(
@@ -77,7 +77,7 @@ def operation_section(
         kind=make.primitive_kind("donna.primitives.sections.text.Text"),
         meta=OperationMeta(
             fsm_mode=fsm_mode,
-            allowed_transitions=transitions or set(),
+            allowed_transitions=transitions or [],
         ),
     )
 
@@ -86,8 +86,8 @@ class TestFindWorkflowSections:
     def test_follows_operation_transitions_once(self) -> None:
         artifact = machine_make.artifact(
             [
-                operation_section(id=make.section_id("start"), transitions={make.section_id("next")}),
-                operation_section(id=make.section_id("next"), transitions={make.section_id("start")}),
+                operation_section(id=make.section_id("start"), transitions=[make.section_id("next")]),
+                operation_section(id=make.section_id("next"), transitions=[make.section_id("start")]),
             ]
         )
 
@@ -100,7 +100,7 @@ class TestFindWorkflowSections:
             [
                 operation_section(
                     id=make.section_id("start"),
-                    transitions={make.section_id("next"), make.section_id("other")},
+                    transitions=[make.section_id("next"), make.section_id("other")],
                 ),
                 machine_make.artifact_section(
                     id=make.section_id("next"),
@@ -478,7 +478,7 @@ class TestWorkflow:
         artifact = machine_make.artifact(
             [
                 workflow_section(),
-                operation_section(id=make.section_id("start"), transitions={make.section_id("next")}),
+                operation_section(id=make.section_id("start"), transitions=[make.section_id("next")]),
                 operation_section(id=make.section_id("next"), fsm_mode=FsmMode.final),
                 operation_section(id=make.section_id("unused")),
             ]
@@ -561,7 +561,7 @@ class TestWorkflow:
         artifact = machine_make.artifact(
             [
                 workflow_section(),
-                operation_section(id=make.section_id("start"), transitions={make.section_id("next")}),
+                operation_section(id=make.section_id("start"), transitions=[make.section_id("next")]),
                 machine_make.artifact_section(
                     id=make.section_id("next"),
                     kind=make.primitive_kind("donna.primitives.sections.text.Text"),
@@ -574,10 +574,21 @@ class TestWorkflow:
         assert result.is_err()
         assert isinstance(result.unwrap_err()[0], SectionIsNotAnOperation)
 
+    def test_validate_section__rejects_goto_to_the_workflow_header(self) -> None:
+        primary = workflow_section()
+        ask = operation_section(id=SectionId("start"), transitions=[primary.id])
+        artifact = machine_make.artifact([primary, ask])
+
+        [error] = Workflow().validate_section(artifact, primary.id).unwrap_err()
+
+        assert isinstance(error, SectionIsNotAnOperation)
+        assert error.workflow_section_id == primary.id
+        assert error.artifact_id == artifact.id
+
     def test_validate_transitions__reports_missing_destination(self) -> None:
         start = SectionId("start")
         missing = SectionId("missing")
-        artifact = machine_make.artifact([workflow_section(), operation_section(id=start, transitions={missing})])
+        artifact = machine_make.artifact([workflow_section(), operation_section(id=start, transitions=[missing])])
 
         [error] = Workflow._validate_transitions(artifact, SectionId("workflow"), start).unwrap_err()
 
@@ -586,7 +597,7 @@ class TestWorkflow:
 
     def test_validate_transitions__rejects_outgoing_transitions_on_final_operation(self) -> None:
         start = SectionId("start")
-        final = operation_section(id=start, transitions={start}, fsm_mode=FsmMode.final)
+        final = operation_section(id=start, transitions=[start], fsm_mode=FsmMode.final)
         artifact = machine_make.artifact([workflow_section(), final])
 
         [error] = Workflow._validate_transitions(artifact, SectionId("workflow"), start).unwrap_err()
@@ -596,7 +607,7 @@ class TestWorkflow:
 
     def test_validate_transitions__stops_at_first_operation_without_outgoing_transitions(self) -> None:
         start = SectionId("start")
-        destinations = {SectionId("left"), SectionId("right")}
+        destinations = [SectionId("right"), SectionId("left")]
         artifact = machine_make.artifact(
             [
                 workflow_section(),

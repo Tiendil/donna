@@ -129,22 +129,38 @@ If startup validation fails, Donna leaves existing work unchanged. Correct the w
 
 Once the workflow starts, Donna executes operations until it needs agent work, finishes, or reports an error. Some operations may take time because they run scripts, validators, formatters, tests, or other tools. Wait for the command to finish and read all emitted cells before deciding what to do next.
 
-When Donna emits an action request, perform the requested work exactly. Action requests include an id and allowed next operation choices. After finishing the requested work, report the action request completion with the id and next operation that matches the result:
+When Donna emits an action request, perform the requested work. Choose one destination that matches the result.
+In human and LLM output, the completion block gives one command for each destination. Each command already includes the request id and the full destination id.
+For example, a destination with a required string `x` and an optional integer `y` might have this template.
 
-```bash
-donna -p llm complete-action-request AR-12-m @/.session/donna/workflow.donna.md:next_step
+```text
+### next_step
+
+donna -p llm --config /project/donna.toml complete-action-request AR-12-m @/workflows/example.donna.md:next_step \
+    --var 'x=<string>' \
+    [--var 'y=<integer>']
+
+# Inputs
+#   x  <string>   [required]
+#       Explain the result.
+#   y  <integer>  [default: 1]
+#       Number of attempts.
 ```
 
-Check `contract.inputs` in the H2 section of the operation you selected. Append `--var NAME=VALUE` once for each input you supply.
-For example, if `next_step` accepts a string `x` and an integer `y`, you can complete the request with this command.
+Supply every input marked `[required]`. Replace each typed placeholder with your value. Keep each `NAME=VALUE` assignment as one shell argument.
+Remove the square brackets around any optional `--var` argument you supply. To omit it, remove the entire bracketed argument and any trailing backslash.
+For example, this command supplies both inputs.
 
 ```bash
-donna -p llm complete-action-request AR-12-m @/.session/donna/workflow.donna.md:next_step --var 'x=one = two' --var y=42
+donna -p llm --config /project/donna.toml complete-action-request AR-12-m @/workflows/example.donna.md:next_step --var 'x=one = two' --var y=42
 ```
 
-Omit a workflow input to keep its current value. Supply it if it has no value yet.
-Supply each local input that has no default, even when returning to the same operation.
+`[current: VALUE]` means omission keeps the workflow's current value. `[default: VALUE]` means omission uses the local default for this visit.
 If Donna rejects the assignments, correct them and retry the same request id.
+
+In automation output, read the request's `transitions` array in order. Each entry gives the full `next_operation` and its `inputs`.
+Pass `action_request_id` and the selected `next_operation` to `complete-action-request`. The record's `id` identifies the output cell.
+Each input gives its `name`, `type` and any declared `description`. An optional input also includes `default`, the text Donna uses on omission. An empty string counts as a value.
 
 On acceptance, `complete-action-request` removes the request and queues the selected operation with its inputs for the workflow that issued it.
 If that workflow is active, Donna continues immediately. It may finish the workflow, emit another action request, or run more deterministic operations before returning.
@@ -271,7 +287,7 @@ Show concise session status, including whether Donna is idle, has queued work un
 donna -p llm status
 ```
 
-Show detailed session state and pending action requests:
+Show detailed session state and pending action requests. Donna preserves the original instructions and reads the current workflow to describe each request's choices.
 
 ```bash
 donna -p llm details
@@ -296,8 +312,7 @@ donna -p llm complete-action-request AR-12-m @/.session/donna/workflow.donna.md:
 ```
 
 The first argument is the action request id. The second argument is an artifact section id in `artifact:section` form.
-Copy the command for your chosen transition and replace `<action-request-id>` with the `action_request_id` from the same request. Keep the shell quoting intact.
-Append any `--var NAME=VALUE` assignments for the selected operation as described in [Workflow Execution](#workflow-execution).
+Use the command for your chosen transition and fill in its inputs as described in [Workflow Execution](#workflow-execution).
 
 ## Workflow Commands
 

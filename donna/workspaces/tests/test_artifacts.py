@@ -377,7 +377,7 @@ kind = "donna.lib.finish"
 
         operation = artifact.get_section(SectionId("decide")).unwrap()
         assert isinstance(operation.meta, OperationMeta)
-        assert operation.meta.allowed_transitions == {SectionId("finish")}
+        assert operation.meta.allowed_transitions == [SectionId("finish")]
 
     def test_render_markdown_artifact__uses_workspace_defaults(self, mocker: MockerFixture) -> None:
         expected_artifact = Artifact(id=make.ARTIFACT_ID, sections=[])

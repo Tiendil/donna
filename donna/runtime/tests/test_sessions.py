@@ -58,7 +58,7 @@ class _RequestActionOperation(OperationKind):
         request = ActionRequest.build(
             title="Choose next",
             request="Pick the next operation",
-            operation_id=unit.operation_id,
+            operation_id=START_OPERATION_ID,
             task_id=task.id,
         )
         return Ok([ChangeAddActionRequest(action_request=request)])
@@ -68,7 +68,7 @@ def _operation_section(
     *,
     id: SectionId,
     primary: bool = False,
-    allowed_transitions: set[SectionId] | None = None,
+    allowed_transitions: list[SectionId] | None = None,
 ) -> ArtifactSection:
     return ArtifactSection(
         id=id,
@@ -77,7 +77,7 @@ def _operation_section(
         title=f"Operation {id}",
         description=f"Description for {id}",
         primary=primary,
-        meta=OperationMeta(allowed_transitions=allowed_transitions or set()),
+        meta=OperationMeta(allowed_transitions=allowed_transitions or []),
     )
 
 
@@ -85,7 +85,7 @@ def _artifact() -> Artifact:
     return Artifact(
         id=ARTIFACT_ID,
         sections=[
-            _operation_section(id=START_SECTION_ID, primary=True, allowed_transitions={NEXT_SECTION_ID}),
+            _operation_section(id=START_SECTION_ID, primary=True, allowed_transitions=[NEXT_SECTION_ID]),
             _operation_section(id=NEXT_SECTION_ID),
             _operation_section(id=OTHER_SECTION_ID),
         ],
@@ -310,15 +310,44 @@ class TestDetails:
         ]
 
 
+class TestEmitState:
+    def test_emits_details_without_saving(self) -> None:
+        state = MutableState.build().freeze()
+        services = _context(state=state)
+
+        with make.services_scope(services):
+            sessions._emit_state().unwrap()
+
+        assert services.output.cells == [state.status_cell()]
+        assert services.state.saved == []
+
+    def test_emits_nothing_when_a_later_request_fails(self) -> None:
+        second = _action_request(NEXT_OPERATION_ID).replace(id=ActionRequestId("AR-4-e"))
+        state = MutableState(
+            tasks=[_task()], work_units=[], action_requests=[_action_request(), second], started=True, last_id=4
+        )
+        services = _context(state=state.freeze())
+
+        with make.services_scope(services):
+            result = sessions._emit_state()
+
+        assert result.unwrap_err() == [
+            machine_errors.NoActionDestinations(artifact_id=ARTIFACT_ID, section_id=NEXT_SECTION_ID)
+        ]
+        assert services.output.cells == []
+        assert services.state.saved == []
+
+
 class TestStartWorkflow:
     @pytest.fixture
     def runtime_context(self) -> make.RuntimeServices:
         x = VariableName("x")
         meta = WorkflowMeta(vars={x: VariableConfig()}, inputs=[x])
-        primary = _operation_section(id=START_SECTION_ID, primary=True).replace(meta=meta)
+        primary = _operation_section(id=SectionId("primary"), primary=True).replace(meta=meta)
+        ask = _operation_section(id=START_SECTION_ID, allowed_transitions=[NEXT_SECTION_ID])
         return make.RuntimeServices(
             state=MutableState.build().freeze(),
-            artifact=Artifact(id=ARTIFACT_ID, sections=[primary]),
+            artifact=Artifact(id=ARTIFACT_ID, sections=[primary, ask, _operation_section(id=NEXT_SECTION_ID)]),
             primitive=_RequestActionOperation(),
         )
 
@@ -395,7 +424,7 @@ class TestStartWorkflow:
         assert final_state.work_units == []
         assert len(final_state.action_requests) == 1
         assert runtime_context.artifacts.loaded[0][0] == ARTIFACT_ID
-        assert runtime_context.artifacts.viewed == [ARTIFACT_ID]
+        assert runtime_context.artifacts.viewed == [ARTIFACT_ID, ARTIFACT_ID]
         assert [cell.render(Protocol.human)[0].kind for cell in runtime_context.output.cells] == [
             "session_state_status",
             "action_request",

@@ -333,8 +333,10 @@ Rules:
 - The next operation passed to `complete-action-request` must be one of the operation's declared `goto` targets.
 - Use explicit result-based choices in the text so the agent knows which transition to select.
 
-For each choice, tell the agent which values to append to the command rendered by `goto`.
-The agent can assign only names listed in the selected destination's `contract.inputs`.
+Explain when to choose each destination. Put input descriptions on the variable declarations.
+Donna generates one completion command per destination in order of its first `goto`.
+The command lists only the selected destination's `contract.inputs`, in the configured order.
+Square brackets mark optional arguments. Donna shows the value it will keep or the local default it will use.
 For example, suppose `finish` accepts a workflow variable `x` and a local integer `z` with no default.
 
 ```bash
@@ -550,7 +552,7 @@ Outgoing transitions come from operation metadata:
 Validation rules for the reachable graph:
 
 - Every reachable section must exist.
-- Every reachable non-workflow section must be an operation.
+- Every reachable section must be an H2 operation.
 - Every reachable non-final operation must have at least one outgoing transition.
 - Every reachable final operation must have no outgoing transitions.
 
@@ -663,7 +665,8 @@ Run `donna -p llm skill templates` for lookup rules, macro imports, and worked e
 
 `{{ donna.lib.goto("next_operation") }}` declares an allowed transition from a `request_action` operation to another operation in the same workflow.
 
-Use `goto` only in `request_action` instructions. The visible rendered text tells the agent how to complete the action request with that next operation.
+Use `goto` only in `request_action` instructions. Both previews and execution show the local id in place, so you can use it in a sentence or a table.
+The human and LLM protocols put the commands in a separate block after the instructions.
 
 Example:
 

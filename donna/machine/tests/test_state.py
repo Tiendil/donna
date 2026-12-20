@@ -1,9 +1,12 @@
 import json
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
+from llm_tool_cli.config.project import ProjectConfig, project_config
 from llm_tool_cli.core.errors import EnvironmentError
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
+from llm_tool_cli.paths import ProjectConfigPath
 from pytest_mock import MockerFixture
 
 from donna.domain.artifact_ids import artifact_section_id
@@ -13,7 +16,7 @@ from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.variable_types import DecimalType, IntegerType, StringType
 from donna.machine import errors as machine_errors
 from donna.machine.action_requests import ActionRequest
-from donna.machine.artifacts import ArtifactSection, VariableConfig
+from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
 from donna.machine.changes import Change, ChangeFinishTask, ChangeSetTaskVariable, ChangeStartWorkflow
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
@@ -122,25 +125,55 @@ class TestBaseState:
         assert not cell.can_continue
         assert cell.tasks == cell.queued_work_units == cell.pending_action_requests == 0
 
-    @pytest.mark.parametrize("request_count", [0, 2])
-    def test_details_cells__includes_summary_then_requests_in_order(self, request_count: int) -> None:
+    def test_details_cells__returns_only_status_without_pending_requests(self) -> None:
+        state = MutableState.build().freeze()
+
+        assert state.details_cells().unwrap() == [state.status_cell()]
+
+    @pytest.fixture
+    def details_artifact(self) -> Artifact:
+        primary = make.artifact_section(primary=True, meta=WorkflowMeta())
+        source = make.artifact_section(
+            id=SectionId("ask"), meta=OperationMeta(allowed_transitions=[make.SECONDARY_SECTION_ID])
+        )
+        target = make.artifact_section(id=make.SECONDARY_SECTION_ID, meta=OperationMeta(allowed_transitions=[]))
+        return make.artifact([primary, source, target])
+
+    def test_details_cells__includes_status_then_requests_in_order(self, details_artifact: Artifact) -> None:
         parent = make.task()
         child = make.task(id=TaskId("T-2-c"))
-        requests = [
-            make.action_request(task_id=parent.id, request="First request"),
-            make.action_request(id=ActionRequestId("AR-4-e"), task_id=child.id, request="Second request"),
-        ][:request_count]
-        state = make.mutable_state(tasks=[parent, child], action_requests=requests)
+        first = make.action_request(operation_id=artifact_section_id(make.ARTIFACT_ID, "ask"), request="First")
+        second = first.replace(id=ActionRequestId("AR-4-e"), task_id=child.id, request="Second")
+        state = make.mutable_state(tasks=[parent, child], action_requests=[first, second]).freeze()
+        services = MachineServices(artifact=details_artifact, state=state)
+        config = ProjectConfig(config_path=ProjectConfigPath(Path("/project/donna.toml")))
 
-        cells = state.details_cells()
+        with services_scope(services), project_config.scope(config):
+            status, *requests = state.details_cells().unwrap()
 
-        assert len(cells) == request_count + 1
-        assert isinstance(cells[0], SessionStateCell)
-        assert cells[0].pending_action_requests == request_count
-        for cell, request in zip(cells[1:], requests, strict=True):
+        assert status == state.status_cell()
+        for cell, request in zip(requests, [first, second], strict=True):
             assert isinstance(cell, ActionRequestCell)
             assert cell.action_request_id == request.id
             assert cell.request == request.request
+            [transition] = cell.transitions
+            assert transition.next_operation == make.SECONDARY_OPERATION_ID
+            assert transition.inputs == []
+
+    def test_details_cells__propagates_a_later_request_failure(self, details_artifact: Artifact) -> None:
+        first = make.action_request(operation_id=artifact_section_id(make.ARTIFACT_ID, "ask"))
+        missing = artifact_section_id(make.ARTIFACT_ID, "removed")
+        second = first.replace(id=ActionRequestId("AR-4-e"), operation_id=missing)
+        state = make.mutable_state(tasks=[make.task()], action_requests=[first, second]).freeze()
+        services = MachineServices(artifact=details_artifact, state=state)
+        config = ProjectConfig(config_path=ProjectConfigPath(Path("/project/donna.toml")))
+
+        with services_scope(services), project_config.scope(config):
+            result = state.details_cells()
+
+        assert result.unwrap_err() == [
+            machine_errors.ArtifactSectionNotFound(artifact_id=make.ARTIFACT_ID, section_id=SectionId("removed"))
+        ]
 
 
 class TestConsistentState:
@@ -228,12 +261,12 @@ class TestMutableState:
             primary=True, meta=WorkflowMeta(vars={VariableName("result"): VariableConfig()})
         )
         source = make.artifact_section(
-            id=SectionId("ask"), meta=OperationMeta(allowed_transitions={make.SECONDARY_SECTION_ID})
+            id=SectionId("ask"), meta=OperationMeta(allowed_transitions=[make.SECONDARY_SECTION_ID])
         )
         destination = make.artifact_section(
             id=make.SECONDARY_SECTION_ID,
             meta=OperationMeta(
-                allowed_transitions=set(),
+                allowed_transitions=[],
                 inputs=[VariableName("result"), VariableName("attempt")],
                 vars={
                     VariableName("attempt"): VariableConfig.model_validate({"type": "integer", "default": 0}),
@@ -366,7 +399,7 @@ class TestMutableState:
                 ),
             ),
             (
-                [make.artifact_section(meta=OperationMeta(allowed_transitions=set()))],
+                [make.artifact_section(meta=OperationMeta(allowed_transitions=[]))],
                 machine_errors.WorkflowSectionNotWorkflow(
                     artifact_id=make.ARTIFACT_ID, section_id=make.PRIMARY_SECTION_ID
                 ),

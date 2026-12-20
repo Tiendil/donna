@@ -60,7 +60,7 @@ class Output(MarkdownTailSectionMixin, OperationKind):
                 fsm_mode=output_config.fsm_mode,
                 vars=output_config.vars,
                 inputs=output_config.contract.inputs,
-                allowed_transitions={route.id} if route is not None else set(),
+                allowed_transitions=[route.id] if route is not None else [],
                 next_operation_id=route,
             )
         )

@@ -18,24 +18,18 @@ if TYPE_CHECKING:
     from donna.machine.tasks import Task, WorkUnit
 
 
-def extract_transitions(text: str) -> set[SectionId]:
-    """Extracts all transitions from the text of action request.
-
-    Transition is specified as render of `goto` directive in the format:
-    ```
-    $$donna goto <full_artifact_local_id> donna$$
-    ```
-    """
+def extract_transitions(text: str) -> list[SectionId]:
+    """Return each local destination once, in order of its first goto in analysis Markdown."""
     pattern = r"\$\$donna\s+goto\s+([a-zA-Z0-9_\-./:]+)\s+donna\$\$"
     matches = re.findall(pattern, text)
 
-    transitions: set[SectionId] = set()
+    transitions: list[SectionId] = []
 
-    for match in matches:
+    for match in dict.fromkeys(matches):
         transition_result = SectionId.parse(match)
         if transition_result.is_err():
             raise domain_errors.InvalidIdentifier(details={"value": match})
-        transitions.add(transition_result.unwrap())
+        transitions.append(transition_result.unwrap())
 
     return transitions
 

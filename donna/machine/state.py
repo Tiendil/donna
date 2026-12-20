@@ -46,8 +46,13 @@ class BaseState(BaseEntity):
             pending_action_requests=len(self.action_requests),
         )
 
-    def details_cells(self) -> list[LogicCell]:
-        return [self.status_cell(), *(request.to_cell() for request in self.action_requests)]
+    @unwrap_to_error
+    def details_cells(self) -> Result[list[LogicCell]]:
+        """Build the status and pending requests in order for the current saved session.
+
+        Bind the machine caches and project configuration when requests are pending.
+        """
+        return Ok([self.status_cell(), *(request.to_cell().unwrap() for request in self.action_requests)])
 
     ###########
     # Accessors

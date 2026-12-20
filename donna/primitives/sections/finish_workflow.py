@@ -49,6 +49,6 @@ class FinishWorkflow(MarkdownTailSectionMixin, OperationKind):
                 fsm_mode=finish_config.fsm_mode,
                 vars=finish_config.vars,
                 inputs=finish_config.contract.inputs,
-                allowed_transitions=set(),
+                allowed_transitions=[],
             )
         )

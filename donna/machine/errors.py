@@ -220,6 +220,12 @@ class WorkflowSectionNotWorkflow(ArtifactValidationError):
     ]
 
 
+class NoActionDestinations(ArtifactValidationError):
+    code: str = "donna.workflows.no_action_destinations"
+    message: str = "The pending action in `{error.artifact_id}:{error.section_id}` has no available destinations."
+    ways_to_fix: list[str] = ["Restore the operation and its `goto` choices, then run `donna details`."]
+
+
 class InvalidTransitionDestination(ArtifactValidationError):
     code: str = "donna.workflows.invalid_transition_destination"
     message: str = (

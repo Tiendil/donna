@@ -22,7 +22,7 @@ def output_artifact(route: str | dict[str, object], message: VariableConfig) -> 
         id=make.section_id("start"),
         description="Agent message",
         meta=OutputMeta(
-            allowed_transitions={machine_make.SECONDARY_SECTION_ID},
+            allowed_transitions=[machine_make.SECONDARY_SECTION_ID],
             next_operation_id=AutomaticTransition.model_validate(route),
         ),
     )
@@ -30,7 +30,7 @@ def output_artifact(route: str | dict[str, object], message: VariableConfig) -> 
         id=machine_make.SECONDARY_SECTION_ID,
         meta=OperationMeta(
             fsm_mode=FsmMode.final,
-            allowed_transitions=set(),
+            allowed_transitions=[],
             vars={VariableName("message"): message},
             inputs=[VariableName("message")],
         ),
@@ -65,7 +65,7 @@ class TestOutput:
         assert meta.next_operation_id is not None
         assert meta.next_operation_id.id == make.section_id("next")
         assert meta.next_operation_id.inputs_from == bindings
-        assert meta.allowed_transitions == {make.section_id("next")}
+        assert meta.allowed_transitions == [make.section_id("next")]
 
     def test_markdown_construct_meta__allows_missing_next_operation_for_validation(self) -> None:
         result = Output().markdown_construct_meta(
@@ -82,7 +82,7 @@ class TestOutput:
         meta = result.unwrap()
         assert isinstance(meta, OutputMeta)
         assert meta.next_operation_id is None
-        assert meta.allowed_transitions == set()
+        assert meta.allowed_transitions == []
 
     def test_validate_section__requires_next_operation(self) -> None:
         artifact = machine_make.artifact(
@@ -90,7 +90,7 @@ class TestOutput:
                 machine_make.artifact_section(
                     id=make.section_id("start"),
                     kind=make.primitive_kind("donna.primitives.sections.text.Text"),
-                    meta=OutputMeta(allowed_transitions=set(), next_operation_id=None),
+                    meta=OutputMeta(allowed_transitions=[], next_operation_id=None),
                 )
             ]
         )

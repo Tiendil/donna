@@ -36,6 +36,7 @@ from donna.machine.errors import (
     LocalVariableShadowsWorkflowVariable,
     MissingOperationInput,
     MissingWorkflowInput,
+    NoActionDestinations,
     UnassignedTransitionSource,
     UndeclaredOperationInput,
     UnexpectedOperationInput,
@@ -120,7 +121,7 @@ class OperationMeta(VariableScopeMeta):
     """Pass vars=config.vars and inputs=config.contract.inputs when building metadata for workflow validation."""
 
     fsm_mode: FsmMode = FsmMode.normal
-    allowed_transitions: set[SectionId]
+    allowed_transitions: list[SectionId]
 
     @unwrap_to_error
     def validate_variables(
@@ -363,13 +364,45 @@ def _resolve_action_destination(
     ):
         return Err([InvalidOperationTransition(operation_id=source.full_id, next_operation_id=target.full_id)])
 
-    destination = artifact.get_section(target.section_id).unwrap().meta
+    return _action_destination_meta(artifact, source.section_id, target.section_id)
+
+
+@unwrap_to_error
+def _action_destination_meta(artifact: Artifact, source: SectionId, target: SectionId) -> Result[OperationMeta]:
+    destination = artifact.get_section(target).unwrap().meta
     if not isinstance(destination, OperationMeta):
         error = InvalidTransitionDestination(
-            artifact_id=artifact.id, section_id=source.section_id, field="goto", destination_id=target.section_id
+            artifact_id=artifact.id, section_id=source, field="goto", destination_id=target
         )
         return Err([error])
     return Ok(destination)
+
+
+type ActionDestinations = dict[ArtifactSectionId, OperationMeta]
+
+
+@unwrap_to_error
+def resolve_action_destinations(
+    operation_id: ArtifactSectionId,
+) -> Result[tuple[VariableDeclarations, ActionDestinations]]:
+    """Return workflow declarations and validated destinations in order of first goto.
+
+    Load the issuing operation's workflow in view mode through the bound artifact cache.
+    """
+    source = split_artifact_section_id(operation_id)
+    assert source is not None
+    artifact = caches.get().artifacts.load_for_view(source.artifact_id).unwrap()
+    operation = artifact.get_section(source.section_id).unwrap().meta
+    if not isinstance(operation, OperationMeta) or not operation.allowed_transitions:
+        return Err([NoActionDestinations(artifact_id=artifact.id, section_id=source.section_id)])
+
+    workflow_vars = _workflow_variables(artifact).unwrap()
+    destinations: ActionDestinations = {}
+    for section_id in operation.allowed_transitions:
+        destination = _action_destination_meta(artifact, source.section_id, section_id).unwrap()
+        destination.validate_variables(artifact.id, section_id, workflow_vars).unwrap()
+        destinations[artifact_section_id(artifact.id, section_id)] = destination
+    return Ok((workflow_vars, destinations))
 
 
 @unwrap_to_error
