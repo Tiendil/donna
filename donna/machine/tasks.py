@@ -61,7 +61,8 @@ class WorkUnit(BaseEntity):
 
     @unwrap_to_error
     def run(self, task: Task) -> Result[list["Change"]]:
-        with execution_context.scope(execution_context.get().replace(current_operation_id=self.operation_id)):
+        execution = execution_context.get().replace(current_task_id=task.id, current_operation_id=self.operation_id)
+        with execution_context.scope(execution):
             operation_parts = split_artifact_section_id(self.operation_id)
             assert operation_parts is not None
             artifact = caches.get().artifacts.load_for_execution(operation_parts.artifact_id, task, self).unwrap()

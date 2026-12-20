@@ -1,3 +1,4 @@
+import json
 import pathlib
 import subprocess  # noqa: S404
 
@@ -33,6 +34,48 @@ from donna.workspaces import errors as workspace_errors
 
 
 class TestCommandContext:
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ["list"],
+            ["render", "--mode", "view", "@/workflows/test.donna.md"],
+            ["validate", "--all"],
+            ["validate", "@/workflows/test.donna.md"],
+        ],
+    )
+    def test_artifact_commands__journal_the_active_task_without_changing_the_session(
+        self, tmp_path: pathlib.Path, command: list[str]
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        path = tmp_path / "workflows/test.donna.md"
+        path.parent.mkdir()
+        path.write_text(
+            """# Workflow
+
+## Ask
+```toml donna
+id = "ask"
+kind = "donna.lib.request_action"
+```
+{{ donna.lib.goto("ask") }}
+""",
+            encoding="utf-8",
+        )
+        started = helpers.invoke([*options, "run", str(path)])
+        assert started.exit_code == 0, started.exception
+        state_path = tmp_path / ".session/donna/state.json"
+        saved = state_path.read_bytes()
+        [task] = json.loads(saved)["tasks"]
+
+        result = helpers.invoke([*options, *command])
+
+        assert result.exit_code == 0, result.exception
+        [event] = [record for record in helpers.json_lines(result.stdout) if "message" in record]
+        assert event["current_task_id"] == task["id"]
+        assert event["current_work_unit_id"] is None
+        assert event["current_operation_id"] is None
+        assert state_path.read_bytes() == saved
+
     def test_terminal_error__reports_without_forwarding(self, mocker: MockerFixture, tmp_path: pathlib.Path) -> None:
         config_path = helpers.write_config(tmp_path)
         config_path.write_text(

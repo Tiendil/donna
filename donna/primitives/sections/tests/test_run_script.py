@@ -328,7 +328,7 @@ class TestRunScript:
         assert error.variable_name == VariableName("report")
 
     def test_execute_section__stores_outputs_and_adds_selected_next_work_unit(self, mocker: MockerFixture) -> None:
-        machine_context = MachineServices(state=machine_make.mutable_state(tasks=[machine_make.task()]).freeze())
+        machine_context = MachineServices()
         unit = machine_make.work_unit(operation_id=make.operation_id("start"))
         emitter = machine_context.output
         run = mocker.patch.object(run_script, "_run_script", return_value=(b"  stdout\n", b"\tstderr ", 2))
@@ -374,7 +374,9 @@ class TestRunScript:
             project_config.scope(ProjectConfig(config_path=ProjectConfigPath(Path("/project/donna.toml")))),
             services_scope(machine_context),
             execution_context.scope(
-                ExecutionContext(current_work_unit_id=unit.id, current_operation_id=unit.operation_id)
+                ExecutionContext(
+                    current_task_id=unit.task_id, current_work_unit_id=unit.id, current_operation_id=unit.operation_id
+                )
             ),
         ):
             result = RunScript().execute_section(

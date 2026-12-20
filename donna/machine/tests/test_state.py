@@ -12,7 +12,7 @@ from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.variable_types import DecimalType, StringType
 from donna.machine import errors as machine_errors
 from donna.machine.artifacts import ArtifactSection
-from donna.machine.changes import Change, ChangeSetTaskVariable
+from donna.machine.changes import Change, ChangeFinishTask, ChangeSetTaskVariable, ChangeStartWorkflow
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
 from donna.machine.state import ConsistentState, MutableState
@@ -35,9 +35,16 @@ class _StateOperation(OperationKind):
 
 
 class TestBaseState:
-    def test_has_work__depends_on_queued_work_units(self) -> None:
-        assert not make.mutable_state(work_units=[]).has_work()
-        assert make.mutable_state(work_units=[make.work_unit()]).has_work()
+    def test_has_work__only_counts_work_for_the_active_task(self) -> None:
+        parent = make.task()
+        child = make.task(id=TaskId("T-3-d"))
+        state = make.mutable_state(tasks=[parent, child], work_units=[make.work_unit(task_id=parent.id)])
+
+        assert not state.has_work()
+        state.remove_task(child.id)
+        assert state.has_work()
+        state.remove_work_unit(make.WORK_UNIT_ID)
+        assert not state.has_work()
 
     def test_current_task__returns_last_task(self) -> None:
         first = make.task(id=make.TASK_ID)
@@ -48,6 +55,15 @@ class TestBaseState:
 
     def test_current_task__returns_none_without_tasks(self) -> None:
         assert make.mutable_state(tasks=[]).current_task is None
+
+    def test_is_task_active__only_the_top_task_is_active(self) -> None:
+        parent = make.task()
+        child = make.task(id=TaskId("T-2-c"))
+        state = make.mutable_state(tasks=[parent, child])
+
+        assert state.is_task_active(child.id)
+        assert not state.is_task_active(parent.id)
+        assert not MutableState.build().is_task_active(parent.id)
 
     def test_get_action_request__returns_matching_request(self) -> None:
         request = make.action_request()
@@ -84,6 +100,7 @@ class TestBaseState:
 
         assert isinstance(cell, SessionStateCell)
         assert cell.started
+        assert cell.can_continue
         assert cell.tasks == 1
         assert cell.queued_work_units == 1
         assert cell.pending_action_requests == 1
@@ -92,15 +109,18 @@ class TestBaseState:
         cell = MutableState.build().status_cell()
 
         assert not cell.started
+        assert not cell.can_continue
         assert cell.tasks == cell.queued_work_units == cell.pending_action_requests == 0
 
     @pytest.mark.parametrize("request_count", [0, 2])
     def test_details_cells__includes_summary_then_requests_in_order(self, request_count: int) -> None:
+        parent = make.task()
+        child = make.task(id=TaskId("T-2-c"))
         requests = [
-            make.action_request(request="First request"),
-            make.action_request(id=ActionRequestId("AR-4-e"), request="Second request"),
+            make.action_request(task_id=parent.id, request="First request"),
+            make.action_request(id=ActionRequestId("AR-4-e"), task_id=child.id, request="Second request"),
         ][:request_count]
-        state = make.mutable_state(action_requests=requests)
+        state = make.mutable_state(tasks=[parent, child], action_requests=requests)
 
         cells = state.details_cells()
 
@@ -201,7 +221,7 @@ class TestMutableState:
         with services_scope(machine_context):
             result = state.complete_action_request(make.ACTION_REQUEST_ID, make.SECONDARY_OPERATION_ID)
 
-        assert result.is_ok()
+        assert result.unwrap() == task.id
         assert state.action_requests == []
         assert len(state.work_units) == 1
         assert state.work_units[0].id == "WU-3-d"
@@ -210,6 +230,34 @@ class TestMutableState:
         assert [
             cell.model_dump(include={"message", "actor_id"}) for cell in machine_context.output.journal_records
         ] == [{"message": "Complete agent action `Action title`", "actor_id": "human"}]
+
+    def test_complete_action_request__queues_and_journals_for_the_suspended_owner(self) -> None:
+        parent = make.task()
+        child = make.task(id=TaskId("T-4-e"))
+        parent_request = make.action_request(task_id=parent.id)
+        child_request = make.action_request(id=ActionRequestId("AR-5-f"), task_id=child.id)
+        state = make.mutable_state(tasks=[parent, child], action_requests=[parent_request, child_request], last_id=5)
+        context = MachineServices(state=state.freeze())
+        outer = ExecutionContext(
+            current_task_id=child.id,
+            current_work_unit_id=make.WORK_UNIT_ID,
+            current_operation_id=make.PRIMARY_OPERATION_ID,
+        )
+
+        with services_scope(context), execution_context.scope(outer):
+            owner = state.complete_action_request(make.ACTION_REQUEST_ID, make.SECONDARY_OPERATION_ID).unwrap()
+            assert execution_context.get() == outer
+
+        assert owner == parent.id
+        assert state.current_task == child
+        assert state.action_requests == [child_request]
+        [unit] = state.work_units
+        assert unit.task_id == parent.id
+        assert unit.operation_id == make.SECONDARY_OPERATION_ID
+        [record] = context.output.journal_records
+        assert record.current_task_id == parent.id
+        assert record.current_work_unit_id == outer.current_work_unit_id
+        assert record.current_operation_id == outer.current_operation_id
 
     def test_start_workflow__journals_and_creates_task_and_initial_work_unit(self) -> None:
         state = MutableState.build()
@@ -288,7 +336,9 @@ class TestMutableState:
         state = make.mutable_state(tasks=[task], work_units=[unit])
         machine_context = MachineServices(artifact=make.artifact(), primitive=_StateOperation(), state=state.freeze())
         outer = ExecutionContext(
-            current_work_unit_id=WorkUnitId("WU-9-j"), current_operation_id=make.SECONDARY_OPERATION_ID
+            current_task_id=TaskId("T-8-i"),
+            current_work_unit_id=WorkUnitId("WU-9-j"),
+            current_operation_id=make.SECONDARY_OPERATION_ID,
         )
 
         with services_scope(machine_context):
@@ -300,13 +350,39 @@ class TestMutableState:
         assert state.work_units == []
         assert native_values(state.tasks[0].variables) == {
             "execution": ExecutionContext(
-                current_work_unit_id=unit.id, current_operation_id=unit.operation_id
+                current_task_id=task.id, current_work_unit_id=unit.id, current_operation_id=unit.operation_id
             ).to_json()
         }
         assert not execution_context.is_set()
 
+    def test_execute_next_work_unit__retains_the_executing_task_until_all_changes_are_applied(
+        self, mocker: MockerFixture
+    ) -> None:
+        parent = make.task()
+        child = make.task(id=TaskId("T-3-d"))
+        unit = make.work_unit(task_id=child.id)
+        state = make.mutable_state(tasks=[parent, child], work_units=[unit], last_id=3)
+        primary = make.artifact_section(primary=True, meta=WorkflowMeta())
+        services = MachineServices(
+            artifact=make.artifact([primary]), primitive=_StateOperation(), state=state.freeze()
+        )
+        changes = [
+            ChangeFinishTask(task_id=child.id),
+            ChangeStartWorkflow(primary_section_id=child.workflow_id, inputs={}),
+        ]
+        mocker.patch.object(_StateOperation, "execute_section", return_value=Ok(changes))
+
+        with services_scope(services):
+            state.execute_next_work_unit().unwrap()
+
+        assert state.current_task != child
+        execution, finish, start = services.output.journal_records
+        assert execution.current_task_id == finish.current_task_id == start.current_task_id == child.id
+        assert finish.current_work_unit_id is None
+        assert start.current_work_unit_id is None
+
     @pytest.mark.parametrize("unexpected", [False, True])
-    def test_execute_next_work_unit__restores_both_scopes_after_failure(
+    def test_execute_next_work_unit__restores_scopes_after_failure(
         self, mocker: MockerFixture, unexpected: bool
     ) -> None:
         task = make.task()

@@ -49,7 +49,7 @@ Donna MUST support the following command forms.
 - `status` — Concise session status.
 - `details` — Detailed session state.
 - `run WORKFLOW` — Start a workflow.
-- `complete-action-request ACTION_REQUEST_ID NEXT_OPERATION` — Complete a request and continue.
+- `complete-action-request ACTION_REQUEST_ID NEXT_OPERATION` — Complete a request and queue its next operation.
 - `skill [DOCUMENT]` — Built-in documentation.
 - `version` — Tool version.
 - `--help` — Root help.
@@ -128,6 +128,7 @@ Consumers MUST NOT treat generated ids as deterministic.
 Human output SHOULD follow this shape:
 
 ```text
+can_continue: False
 pending_action_requests: 0
 queued_work_units: 0
 tasks: 0
@@ -144,6 +145,7 @@ LLM output SHOULD follow this shape:
 --DONNA-CELL <cell-id> BEGIN--
 kind=session_state_status
 media_type=text/markdown
+can_continue=False
 pending_action_requests=0
 queued_work_units=0
 tasks=0
@@ -157,7 +159,7 @@ The session is IDLE.
 Automation output SHOULD follow this shape:
 
 ```json
-{"content":"The session is IDLE.","id":"<cell-id>","pending_action_requests":0,"queued_work_units":0,"tasks":0}
+{"can_continue":false,"content":"The session is IDLE.","id":"<cell-id>","pending_action_requests":0,"queued_work_units":0,"tasks":0}
 ```
 
 ## Global options
@@ -204,6 +206,8 @@ New-session MUST create fresh state and emit resulting session cells.
 ## `donna status` command
 
 Status MUST report concise session state, including idle versus pending action requests.
+`queued_work_units` MUST count work across all workflows.
+`can_continue` MUST indicate whether the active workflow has queued work.
 
 ## `donna details` command
 
@@ -211,7 +215,7 @@ Details MUST emit the session summary followed by one action request cell for ea
 
 ## `donna continue` command
 
-Continue MUST advance queued work until finish, failure, or an agent action request, and emit resulting cells.
+Continue MUST advance queued work for the active workflow until finish, failure, or an agent action request, and emit resulting cells.
 
 ## `donna run` command
 
@@ -226,8 +230,11 @@ The command MUST:
 - verify that `NEXT_OPERATION` belongs to the same artifact as the operation that issued the request.
 - verify that the issuing operation allows the transition to the selected section.
 - complete the request.
-- queue the selected operation.
-- immediately continue until finish, failure, or another action request.
+- queue the selected operation for the workflow execution that issued the request.
+- if that execution is active, immediately continue until finish, failure, or another action request.
+
+Completing a suspended workflow's request MUST return the session details without running any operation.
+Donna MUST run the queued operation when the issuing workflow becomes active again.
 
 If Donna rejects the transition, the action request MUST remain pending and unchanged.
 If a subsequent operation fails, the action request MUST remain completed.

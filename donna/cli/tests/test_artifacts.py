@@ -9,6 +9,7 @@ from llm_tool_cli.protocol.tests.helpers import assert_error_cells, cell_payload
 from pytest_mock import MockerFixture
 
 from donna.cli.tests import helpers
+from donna.context.state import StateCache
 from donna.domain.errors import InvalidIdentifierFormat
 from donna.domain.internal_ids import ActionRequestId
 
@@ -283,22 +284,28 @@ class TestValidate:
         assert "kind=operation_succeeded" in result.output
         assert "type=operation_succeeded" in result.output
 
-    def test_rejects_all_option_combined_with_artifact_argument(self, tmp_path: pathlib.Path) -> None:
+    def test_rejects_all_option_combined_with_artifact_argument(
+        self, tmp_path: pathlib.Path, mocker: MockerFixture
+    ) -> None:
         config_path = helpers.write_config(tmp_path)
         helpers.write_workflow(tmp_path)
+        load = mocker.spy(StateCache, "load")
 
         result = helpers.invoke(["--config", str(config_path), "validate", "--all", "@/workflows/test.donna.md"])
 
         assert result.exit_code == 2
         assert "Pass artifact ids or --all, not both." in result.output
+        load.assert_not_called()
 
-    def test_rejects_missing_selection(self, tmp_path: pathlib.Path) -> None:
+    def test_rejects_missing_selection(self, tmp_path: pathlib.Path, mocker: MockerFixture) -> None:
         config_path = helpers.write_config(tmp_path)
+        load = mocker.spy(StateCache, "load")
 
         result = helpers.invoke(["--config", str(config_path), "validate"])
 
         assert result.exit_code == 2
         assert "Pass artifact ids or --all." in result.output
+        load.assert_not_called()
 
 
 class TestParseArtifactIdArgument:
@@ -382,15 +389,19 @@ class TestParseArtifactIdArgument:
         assert result.stderr == ""
 
     @pytest.mark.parametrize("protocol", ["human", "llm"])
-    def test_invalid_path_uses_shared_stdout_diagnostic(self, tmp_path: pathlib.Path, protocol: str) -> None:
+    def test_invalid_path_uses_shared_stdout_diagnostic(
+        self, tmp_path: pathlib.Path, protocol: str, mocker: MockerFixture
+    ) -> None:
         config_path = helpers.write_config(tmp_path)
         value = "@/workflows/test.donna.md/"
+        load = mocker.spy(StateCache, "load")
 
         result = helpers.invoke(["--config", str(config_path), "-p", protocol, "validate", value])
 
         assert result.exit_code == 3
         assert InvalidProjectPath(path=value).format_message() in result.stdout
         assert "kind=domain_error" not in result.stdout
+        load.assert_not_called()
 
     def test_rejects_unsupported_artifact_extension(self, tmp_path: pathlib.Path) -> None:
         config_path = helpers.write_config(tmp_path)

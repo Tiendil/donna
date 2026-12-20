@@ -9,9 +9,11 @@ class TestActionRequest:
             title="Need input",
             request="Choose next step",
             operation_id=make.PRIMARY_OPERATION_ID,
+            task_id=make.TASK_ID,
         )
 
         assert request.id is None
+        assert request.task_id == make.TASK_ID
         assert request.title == "Need input"
         assert request.request == "Choose next step"
         assert request.operation_id == make.PRIMARY_OPERATION_ID

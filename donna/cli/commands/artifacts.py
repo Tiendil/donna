@@ -14,13 +14,14 @@ from donna.cli.utils import command_context
 from donna.machine.caches import caches
 from donna.machine.templates import RENDER_CONTEXT_VIEW
 from donna.runtime import artifacts as runtime_artifacts
+from donna.runtime import sessions
 
 
 @app.command(name="list", help="List available workflow artifacts and show their status summaries.")
 def list_(
     typer_context: typer.Context,
 ) -> None:
-    with command_context(typer_context):
+    with command_context(typer_context), sessions.active_task_scope():
         output.get().journal("List artifacts").unwrap()
 
         artifacts = caches.get().artifacts.list(RENDER_CONTEXT_VIEW).unwrap()
@@ -55,30 +56,31 @@ def validate(  # noqa: CCR001
         if not all_artifacts and not artifact_paths:
             raise click.UsageError("Pass artifact ids or --all.")
 
-        if all_artifacts:
-            output.get().journal("Validate all artifacts").unwrap()
-            artifacts = caches.get().artifacts.list(RENDER_CONTEXT_VIEW).unwrap()
-        else:
-            assert artifact_paths is not None
-            artifact_ids = [
-                parse_artifact_id_argument(artifact_path, PathInput(project_config.get().project_dir)).unwrap()
-                for artifact_path in artifact_paths
-            ]
-            output.get().journal(
-                f"Validate artifacts {', '.join(f'`{artifact_id}`' for artifact_id in artifact_ids)}"
-            ).unwrap()
-            artifacts = [
-                caches.get().artifacts.load(artifact_id, RENDER_CONTEXT_VIEW).unwrap() for artifact_id in artifact_ids
-            ]
+        artifact_ids = [
+            parse_artifact_id_argument(artifact_path, PathInput(project_config.get().project_dir)).unwrap()
+            for artifact_path in artifact_paths or ()
+        ]
+        with sessions.active_task_scope():
+            if all_artifacts:
+                output.get().journal("Validate all artifacts").unwrap()
+                artifacts = caches.get().artifacts.list(RENDER_CONTEXT_VIEW).unwrap()
+            else:
+                output.get().journal(
+                    f"Validate artifacts {', '.join(f'`{artifact_id}`' for artifact_id in artifact_ids)}"
+                ).unwrap()
+                artifacts = [
+                    caches.get().artifacts.load(artifact_id, RENDER_CONTEXT_VIEW).unwrap()
+                    for artifact_id in artifact_ids
+                ]
 
-        errors = []
+            errors = []
 
-        for artifact in artifacts:
-            result = artifact.validate_artifact()
-            if result.is_err():
-                errors.extend(result.unwrap_err())
+            for artifact in artifacts:
+                result = artifact.validate_artifact()
+                if result.is_err():
+                    errors.extend(result.unwrap_err())
 
-        if errors:
-            Err(errors).unwrap()
+            if errors:
+                Err(errors).unwrap()
 
-        output.get().emit([operation_succeeded("All artifacts are valid")]).unwrap()
+            output.get().emit([operation_succeeded("All artifacts are valid")]).unwrap()

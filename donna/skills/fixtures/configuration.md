@@ -154,7 +154,7 @@ Common whole-argument placeholders:
 - `{timestamp}`: ISO-8601 record timestamp.
 - `{actor_id}`: actor that created the record.
 - `{message}`: journal message.
-- `{current_task_id}`: current task id, if any.
+- `{current_task_id}` identifies the task for this event, if any. For action completion, Donna uses the task that issued the request, even when that task is suspended.
 - `{current_work_unit_id}`: current work unit id, if any.
 - `{current_operation_id}`: current operation artifact section id, if any.
 

@@ -86,6 +86,7 @@ class TestRequestAction:
         change = result.unwrap()[0]
         assert isinstance(change, ChangeAddActionRequest)
         assert change.action_request.id is None
+        assert change.action_request.task_id == machine_make.TASK_ID
         assert change.action_request.title == "Ask agent"
         assert change.action_request.request == "Do the work"
         assert change.action_request.operation_id == make.operation_id("start")

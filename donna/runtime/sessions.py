@@ -1,5 +1,6 @@
 import functools
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from typing import Callable, ParamSpec
 
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
@@ -11,10 +12,27 @@ from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId
 from donna.machine import errors as machine_errors
 from donna.machine.caches import caches
+from donna.machine.context import execution_context
 from donna.machine.operations import OperationMeta, prepare_workflow_start
 from donna.machine.state import ConsistentState, MutableState
 from donna.machine.templates import RENDER_CONTEXT_VIEW
 from donna.workspaces import sessions as workspace_sessions
+
+
+@contextmanager
+def active_task_scope(state: ConsistentState | None = None) -> Iterator[None]:
+    """Bind the saved active task without creating a session.
+
+    Bind execution_context before entering this scope. Pass a saved snapshot
+    or bind the machine caches to load one. If the load returns an environment
+    error, the scope has no task ID.
+    """
+    if state is None:
+        state = caches.get().state.load().ok()
+    task = state.current_task if state is not None else None
+    execution = execution_context.get().replace(current_task_id=task.id if task is not None else None)
+    with execution_context.scope(execution):
+        yield
 
 
 @unwrap_to_error
@@ -72,9 +90,11 @@ def _session_required(
 
 @unwrap_to_error
 def new_session() -> Result[None]:
-    _save_state(MutableState.build().freeze()).unwrap()
+    state = MutableState.build().freeze()
+    _save_state(state).unwrap()
 
-    output.get().journal("Created new session state.").unwrap()
+    with active_task_scope(state):
+        output.get().journal("Created new session state.").unwrap()
 
     return output.get().emit([operation_succeeded("Created new session state.")])
 
@@ -111,8 +131,10 @@ def start_workflow(artifact_id: ArtifactId, inputs: Mapping[VariableName, str]) 
     workflow = caches.get().artifacts.load(artifact_id, RENDER_CONTEXT_VIEW).unwrap()
     start = prepare_workflow_start(workflow, inputs).unwrap()
 
-    mutator = load_state().unwrap().mutator()
-    mutator.apply_changes([start])
+    state = load_state().unwrap()
+    mutator = state.mutator()
+    with active_task_scope(state):
+        mutator.apply_changes([start])
     _save_state(mutator.freeze()).unwrap()
     _state_run(mutator).unwrap()
     return _emit_state()
@@ -145,7 +167,8 @@ def _validate_operation_transition(
 def complete_action_request(request_id: ActionRequestId, next_operation_id: ArtifactSectionId) -> Result[None]:
     mutator = load_state().unwrap().mutator()
     _validate_operation_transition(mutator, request_id, next_operation_id).unwrap()
-    mutator.complete_action_request(request_id, next_operation_id).unwrap()
+    task_id = mutator.complete_action_request(request_id, next_operation_id).unwrap()
     _save_state(mutator.freeze()).unwrap()
-    _state_run(mutator).unwrap()
+    if mutator.is_task_active(task_id):
+        _state_run(mutator).unwrap()
     return _emit_state()

@@ -99,7 +99,7 @@ ActionRequestIdArgument = Annotated[
     ActionRequestId,
     typer.Argument(
         parser=_parse_action_request_id,
-        help="Action request ID (for example: AR-12-x).",
+        help="Use the action_request_id shown for this request by the details command.",
     ),
 ]
 

@@ -79,7 +79,9 @@ class TestWorkUnit:
         [
             ExecutionContext(),
             ExecutionContext(
-                current_work_unit_id=WorkUnitId("WU-9-j"), current_operation_id=make.SECONDARY_OPERATION_ID
+                current_task_id=TaskId("T-8-i"),
+                current_work_unit_id=WorkUnitId("WU-9-j"),
+                current_operation_id=make.SECONDARY_OPERATION_ID,
             ),
         ],
     )
@@ -104,7 +106,7 @@ class TestWorkUnit:
         assert native_values(state.tasks[0].variables) == {
             "unit_id": unit.id,
             "section_id": make.PRIMARY_SECTION_ID,
-            "execution": outer.replace(current_operation_id=unit.operation_id).to_json(),
+            "execution": outer.replace(current_task_id=task.id, current_operation_id=unit.operation_id).to_json(),
         }
         assert machine_context.artifacts.executed == [(make.ARTIFACT_ID, task, unit)]
         assert machine_context.primitives.resolved == [make.PRIMITIVE_PATH]

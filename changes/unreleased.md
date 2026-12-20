@@ -1,6 +1,14 @@
 
 ### Migration
 
+- Finish all workflows, including suspended ones, before upgrading. Check that `donna status` shows zero tasks. The new session format requires `task_id` on pending requests and cannot load tasks or work units saved with `context`.
+- Pass `task_id=task.id` to `ActionRequest.build` or `ActionRequest` in custom operations.
+- Use `state.has_work()` to check for queued work on the active task. Use `len(state.work_units)` for the total across all tasks.
+  - Use `donna.runtime.sessions.complete_action_request(request_id, next_operation_id)` to validate the transition, save the completion and continue only if the issuing task is active.
+  - If you call `MutableState.complete_action_request` directly, use a fresh mutator from the saved session and validate the transition first. Handle its `Result[TaskId]`, save the updated state and check `state.is_task_active(task_id)` before continuing execution.
+  - When building a `SessionStateCell` directly, pass `can_continue=state.has_work()`.
+- When running Donna outside the CLI, bind the execution context alongside the machine caches and output. Import `ExecutionContext` and `execution_context` from `donna.machine.context` and wrap the invocation in `with execution_context.scope(ExecutionContext()):`.
+  - Donna sets the task ID during workflow execution and request completion. For direct journal calls or changes you apply yourself, use `with active_task_scope(state):` from `donna.runtime.sessions`. Pass the saved `ConsistentState` and enter a new scope after saving a task change.
 - Supply every workflow input that has no default, even if the first operation never reads it. Use `donna run WORKFLOW --var NAME=VALUE`, repeating `--var` for each input.
 - Call `donna.runtime.sessions.start_workflow(artifact_id, inputs)` with a mapping from `VariableName` to text. Pass `{}` when supplying no inputs.
 - If you provide a custom artifact cache, implement `load_section_for_view(section_id: ArtifactSectionId) -> Result[ArtifactSection]`.
@@ -9,9 +17,8 @@
 - Replace `ChangeAddTask` with `ChangeStartWorkflow(primary_section_id=primary_section_id, inputs=inputs)` from `donna.machine.changes`. Build the full ID of the validated workflow's primary section with `artifact_section_id(workflow.id, primary.id)` from `donna.domain.artifact_ids`. Pass only supplied inputs, mapped from `VariableName` to matching `VariableValue` objects. The machine reads defaults from the artifact cache when it starts the task.
   - To validate the workflow and its inputs, load the artifact with `caches.get().artifacts.load_for_view(artifact_id)` so the render mode matches startup. Pass the loaded `Artifact` and text or typed inputs to `prepare_workflow_start(workflow, inputs)` from `donna.machine.operations`. Handle the returned `Result[ChangeStartWorkflow]`.
   - Include the change in the list your operation returns. For direct state calls, `MutableState.start_workflow(primary_section_id, inputs)` takes the same validated arguments as the change and returns `None`.
-  - When applying changes directly, bind the machine caches and output. Use `@unwrap_to_error` from `llm_tool_cli.core.result` on the enclosing function returning `Result` to propagate lookup and journal failures.
+  - When applying changes directly, use `@unwrap_to_error` from `llm_tool_cli.core.result` on the enclosing function returning `Result` to propagate lookup and journal failures.
 - For invalid entry targets, check for `donna.workflows.invalid_transition_destination` with `field = "start_operation_id"`. This replaces the separate missing-section and `donna.workflows.wrong_start_operation` errors for a missing target.
-- Finish active workflows before upgrading. The new session format cannot load tasks or work units saved with `context`.
 - Replace `task.context` and `unit.context` with `task.variables` and `unit.variables` in Python operations and directives. Use `VariableName` from `donna.domain.ids` as the key.
   - In directives, look up the name on the current work unit first, then on the task, when available. Use `variables.get(name)` and handle missing assignments before reading `.value` because Donna renders the whole workflow.
   - Wrap parsed values with their type, for example `VariableValue.from_builtin(StringType, text)`. Import `VariableValue` from `donna.domain.entities` and `StringType` from `donna.domain.variable_types`.
@@ -24,6 +31,9 @@
 
 ### Changes
 
+- Made `ExecutionContext` the source of the task, work unit and operation IDs in journal entries.
+- Fixed `complete-action-request` queuing a suspended workflow's next operation on the active workflow. Donna now records completion for the issuing task and runs its next operation when that workflow resumes.
+- Added `can_continue` to session summaries to show whether the active workflow has queued work. The `queued_work_units` count still includes suspended workflows.
 - Added repeatable `--var NAME=VALUE` options to `donna run`. Donna now checks all startup inputs before creating a task and leaves the session unchanged on rejection.
 - Added `inputs_from` to `start_operation_id`. Donna now initializes workflow defaults at task creation and checks the first operation's inputs even when the workflow omits `start_operation_id`.
 - Added `inputs_from` bindings to `donna.lib.output` transitions. Donna now checks the next operation's inputs and initializes its local defaults even when `next_operation_id` is a bare id.

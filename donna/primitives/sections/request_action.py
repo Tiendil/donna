@@ -80,10 +80,8 @@ class RequestAction(MarkdownTailSectionMixin, OperationKind):
         from donna.machine.changes import ChangeAddActionRequest
 
         operation = artifact.get_section(section_id).unwrap()
-        request_text = operation.description
-
-        full_operation_id = unit.operation_id
-
-        request = ActionRequest.build(operation.title, request_text, full_operation_id)
+        request = ActionRequest.build(
+            title=operation.title, request=operation.description, operation_id=unit.operation_id, task_id=task.id
+        )
 
         return Ok([ChangeAddActionRequest(action_request=request)])

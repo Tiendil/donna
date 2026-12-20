@@ -33,13 +33,15 @@ class BaseState(BaseEntity):
     last_id: int
 
     def has_work(self) -> bool:
-        return bool(self.work_units)
+        """Only work belonging to the active task can run."""
+        return self.get_next_work_unit() is not None
 
     def status_cell(self) -> SessionStateCell:
         return SessionStateCell(
             started=self.started,
             tasks=len(self.tasks),
             queued_work_units=len(self.work_units),
+            can_continue=self.has_work(),
             pending_action_requests=len(self.action_requests),
         )
 
@@ -57,6 +59,10 @@ class BaseState(BaseEntity):
 
         return self.tasks[-1]
 
+    def is_task_active(self, task_id: TaskId) -> bool:
+        task = self.current_task
+        return task is not None and task.id == task_id
+
     def get_action_request(self, request_id: ActionRequestId) -> Result[ActionRequest]:
         for request in self.action_requests:
             if request.id == request_id:
@@ -64,18 +70,11 @@ class BaseState(BaseEntity):
 
         return Err([machine_errors.ActionRequestNotFound(request_id=request_id)])
 
-    # Currently we execute first work unit found for the current task
-    # Since we only append work units, this effectively works as a queue per task
-    # In the future we may want to have more sophisticated scheduling
     def get_next_work_unit(self) -> WorkUnit | None:
-        if self.current_task is None:
-            return None
-
+        """The shared queue preserves insertion order within each task."""
         for work_unit in self.work_units:
-            if work_unit.task_id != self.current_task.id:
-                continue
-
-            return work_unit
+            if self.is_task_active(work_unit.task_id):
+                return work_unit
 
         return None
 
@@ -160,19 +159,22 @@ class MutableState(BaseState):
     @unwrap_to_error
     def complete_action_request(
         self, request_id: ActionRequestId, next_operation_id: ArtifactSectionId
-    ) -> Result[None]:
-        current_task = self.current_task
-        assert current_task is not None
+    ) -> Result[TaskId]:
+        """Queue the next operation for the issuing task and return its ID.
 
+        The caller must bind the execution context and validate the transition
+        for a request unchanged since the last save.
+        """
         action_request = self.get_action_request(request_id).unwrap()
-        output.get().journal(f"Complete agent action `{action_request.title}`").unwrap()
+        with execution_context.scope(execution_context.get().replace(current_task_id=action_request.task_id)):
+            output.get().journal(f"Complete agent action `{action_request.title}`").unwrap()
 
-        changes = [
-            ChangeAddWorkUnit(task_id=current_task.id, operation_id=next_operation_id),
-            ChangeRemoveActionRequest(action_request_id=request_id),
-        ]
-        self.apply_changes(changes)
-        return Ok(None)
+            changes = [
+                ChangeAddWorkUnit(task_id=action_request.task_id, operation_id=next_operation_id),
+                ChangeRemoveActionRequest(action_request_id=request_id),
+            ]
+            self.apply_changes(changes)
+        return Ok(action_request.task_id)
 
     def start_workflow(self, primary_section_id: ArtifactSectionId, inputs: VariableValues) -> None:
         """Start a validated workflow by its primary section ID with valid typed inputs."""
@@ -210,5 +212,7 @@ class MutableState(BaseState):
             changes = next_work_unit.run(current_task).unwrap()
         changes.append(ChangeRemoveWorkUnit(work_unit_id=next_work_unit.id))
 
-        self.apply_changes(changes)
+        # A change can switch tasks. The whole batch belongs to the task that ran the operation.
+        with execution_context.scope(execution_context.get().replace(current_task_id=current_task.id)):
+            self.apply_changes(changes)
         return Ok(None)

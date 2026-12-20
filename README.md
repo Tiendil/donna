@@ -146,6 +146,7 @@ Here is an excerpt of LLM output showing the session status and the `Ask About T
 --DONNA-CELL OuP2T9brQYmvESMHsbrDlw BEGIN--
 kind=session_state_status
 media_type=text/markdown
+can_continue=False
 pending_action_requests=1
 queued_work_units=0
 tasks=1
@@ -327,6 +328,10 @@ Complete an action request with the id and next operation printed by Donna:
 ```bash
 donna complete-action-request AR-11-l @/workflows/examples/time_to_drink_tea.donna.md:finish
 ```
+
+Use `donna details` to see pending requests and their IDs.
+Completing a suspended workflow's request queues its next operation without advancing the active workflow.
+Donna runs that operation automatically when its workflow resumes.
 
 Read the built-in usage documentation:
 

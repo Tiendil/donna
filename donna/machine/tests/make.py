@@ -95,11 +95,12 @@ def work_unit(
 def action_request(
     *,
     id: ActionRequestId | None = ACTION_REQUEST_ID,
+    task_id: TaskId = TASK_ID,
     title: str = "Action title",
     request: str = "Do the thing",
     operation_id: ArtifactSectionId = PRIMARY_OPERATION_ID,
 ) -> ActionRequest:
-    return ActionRequest(id=id, title=title, request=request, operation_id=operation_id)
+    return ActionRequest(id=id, task_id=task_id, title=title, request=request, operation_id=operation_id)
 
 
 def mutable_state(

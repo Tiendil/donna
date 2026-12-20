@@ -4,17 +4,19 @@ from llm_tool_cli.output import output
 from donna.domain.artifact_ids import ArtifactId
 from donna.machine.templates import ArtifactRenderContext, RenderMode
 from donna.protocol import RenderedArtifactCell
+from donna.runtime.sessions import active_task_scope
 from donna.workspaces.artifacts import fetch_artifact_bytes
 from donna.workspaces.templates import render as render_template
 
 
 @unwrap_to_error
 def render(artifact_id: ArtifactId, mode: RenderMode) -> Result[None]:
-    """Render the raw artifact template using the active project, workspace and output scopes."""
-    output.get().journal(f"Render artifact `{artifact_id}` in `{mode.value}` mode").unwrap()
+    """Render the template with project, workspace, cache, execution context and output scopes bound."""
+    with active_task_scope():
+        output.get().journal(f"Render artifact `{artifact_id}` in `{mode.value}` mode").unwrap()
 
-    content = fetch_artifact_bytes(artifact_id).unwrap().decode("utf-8")
-    render_context = ArtifactRenderContext(primary_mode=mode)
-    rendered = render_template(artifact_id, content, render_context).unwrap()
+        content = fetch_artifact_bytes(artifact_id).unwrap().decode("utf-8")
+        render_context = ArtifactRenderContext(primary_mode=mode)
+        rendered = render_template(artifact_id, content, render_context).unwrap()
 
-    return output.get().emit([RenderedArtifactCell(artifact_id=artifact_id, content=rendered)])
+        return output.get().emit([RenderedArtifactCell(artifact_id=artifact_id, content=rendered)])

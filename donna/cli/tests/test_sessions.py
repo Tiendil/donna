@@ -7,6 +7,10 @@ from llm_tool_cli.protocol.tests.helpers import cell_payloads
 from donna.cli.tests import helpers
 
 
+def _session_cells(stdout: str) -> list[dict[str, object]]:
+    return cell_payloads([record for record in helpers.json_lines(stdout) if "content" in record])
+
+
 class TestNewSession:
     @pytest.mark.parametrize("protocol", ["llm", "automation"])
     def test_creates_fresh_session_state(self, tmp_path: pathlib.Path, protocol: str) -> None:
@@ -660,6 +664,9 @@ class TestCompleteActionRequest:
 
 ```toml donna
 [vars.result]
+default = "parent"
+[contract]
+inputs = ["result"]
 ```
 
 ## Ask
@@ -668,6 +675,7 @@ id = "ask"
 kind = "donna.lib.request_action"
 ```
 {{ donna.lib.goto("script") }}
+{{ donna.lib.goto("finish") }}
 
 ## Script
 ```toml donna
@@ -696,7 +704,66 @@ kind = "donna.lib.finish"
         [request] = [r for r in helpers.json_lines(result.stdout) if "action_request_id" in r]
         return request
 
-    @pytest.mark.parametrize("destination", ["@/workflows/retry.donna.md:finish", "@/workflows/other.donna.md:script"])
+    @pytest.fixture
+    def nested_requests(self, options: list[str], pending_request: dict[str, object]) -> tuple[str, str]:
+        started = helpers.invoke([*options, "run", "@/workflows/retry.donna.md", "--var", "result=child"])
+        assert started.exit_code == 0, started.exception
+        parent, child = [r for r in helpers.json_lines(started.stdout) if "action_request_id" in r]
+        assert parent["action_request_id"] == pending_request["action_request_id"]
+        return str(parent["action_request_id"]), str(child["action_request_id"])
+
+    def test_suspended_destination_runs_once_after_the_active_workflow_finishes(
+        self, options: list[str], nested_requests: tuple[str, str]
+    ) -> None:
+        parent, child = nested_requests
+        finish = "@/workflows/retry.donna.md:finish"
+        deferred = helpers.invoke([*options, "complete-action-request", parent, finish])
+        assert deferred.exit_code == 0, deferred.exception
+        expected = _session_cells(deferred.stdout)
+        status, request = expected
+        assert status["queued_work_units"] == 1
+        assert not status["can_continue"]
+        assert status["pending_action_requests"] == 1
+        assert request["action_request_id"] == child
+
+        for command in ("details", "continue"):
+            result = helpers.invoke([*options, command])
+            assert result.exit_code == 0, result.exception
+            assert _session_cells(result.stdout) == expected
+
+        resumed = helpers.invoke([*options, "complete-action-request", child, finish])
+        assert resumed.exit_code == 0, resumed.exception
+        first, second, idle = _session_cells(resumed.stdout)
+        assert [first["content"], second["content"]] == ["child\n", "parent\n"]
+        assert idle["tasks"] == idle["queued_work_units"] == idle["pending_action_requests"] == 0
+
+    def test_suspended_completion_leaves_failed_child_script_queued_without_retrying(
+        self, tmp_path: pathlib.Path, options: list[str], nested_requests: tuple[str, str]
+    ) -> None:
+        parent, child = nested_requests
+        failed = helpers.invoke([*options, "complete-action-request", child, "@/workflows/retry.donna.md:script"])
+        assert failed.exit_code == 3, failed.exception
+        [error] = _session_cells(failed.stdout)
+        assert error["code"] == "donna.workflows.run_script_execution_failed"
+        state_path = tmp_path / ".session/donna/state.json"
+        before = json.loads(state_path.read_bytes())
+        [failed_unit] = before["work_units"]
+
+        deferred = helpers.invoke([*options, "complete-action-request", parent, "@/workflows/retry.donna.md:finish"])
+
+        assert deferred.exit_code == 0, deferred.exception
+        [status] = _session_cells(deferred.stdout)
+        assert status["queued_work_units"] == 2
+        assert status["can_continue"]
+        after = json.loads(state_path.read_bytes())
+        assert after["tasks"] == before["tasks"]
+        assert after["action_requests"] == []
+        script, finish = after["work_units"]
+        assert script == failed_unit
+        assert finish["task_id"] == before["tasks"][0]["id"]
+        assert finish["operation_id"] == "@/workflows/retry.donna.md:finish"
+
+    @pytest.mark.parametrize("destination", ["@/workflows/retry.donna.md:ask", "@/workflows/other.donna.md:script"])
     def test_rejected_transition_preserves_pending_request(
         self, options: list[str], pending_request: dict[str, object], destination: str
     ) -> None:

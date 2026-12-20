@@ -47,8 +47,8 @@ class ChangeStartWorkflow(Change):
 
     Supply the full ID of the primary section and only the caller's assignments.
     The machine resolves the section through the artifact cache and applies its defaults at startup.
-    Return the change from an operation or apply it with caches and output bound inside an
-    @unwrap_to_error function so lookup and journal failures propagate to the caller.
+    Return the change from an operation or apply it with caches, output and the saved task's
+    execution context bound. Use @unwrap_to_error to propagate lookup and journal failures.
     """
 
     primary_section_id: ArtifactSectionId

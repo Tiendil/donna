@@ -1,4 +1,5 @@
 import pytest
+from llm_tool_cli.core.errors import EnvironmentError
 from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.output.errors import JournalCommandFailed
 from llm_tool_cli.protocol import Protocol
@@ -13,9 +14,11 @@ from donna.machine import errors as machine_errors
 from donna.machine.action_requests import ActionRequest
 from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
 from donna.machine.changes import Change, ChangeAddActionRequest
+from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
 from donna.machine.state import ConsistentState, MutableState
 from donna.machine.tasks import Task, WorkUnit
+from donna.primitives.sections import FinishWorkflow
 from donna.runtime import sessions
 from donna.runtime.tests import make
 
@@ -56,6 +59,7 @@ class _RequestActionOperation(OperationKind):
             title="Choose next",
             request="Pick the next operation",
             operation_id=unit.operation_id,
+            task_id=task.id,
         )
         return Ok([ChangeAddActionRequest(action_request=request)])
 
@@ -111,6 +115,7 @@ def _work_unit() -> WorkUnit:
 def _action_request(operation_id: ArtifactSectionId = START_OPERATION_ID) -> ActionRequest:
     return ActionRequest(
         id=ACTION_REQUEST_ID,
+        task_id=TASK_ID,
         title="Choose next",
         request="Pick next",
         operation_id=operation_id,
@@ -155,17 +160,74 @@ class TestLoadState:
         assert runtime_context.state.saved == []
 
 
+class TestActiveTaskScope:
+    @pytest.mark.parametrize(
+        ("has_task", "error"),
+        [
+            (True, None),
+            (False, None),
+            (False, machine_errors.SessionStateNotInitialized()),
+            (False, machine_errors.SessionStateChangedExternally()),
+        ],
+    )
+    def test_scopes_only_the_saved_task_without_creating_state(
+        self, has_task: bool, error: EnvironmentError | None
+    ) -> None:
+        state = MutableState.build()
+        if has_task:
+            state.add_task(_task())
+        services = _context(state=state.freeze())
+        if error is not None:
+            services.state.errors = [error]
+        outer = ExecutionContext(
+            current_task_id=TaskId("T-4-e"),
+            current_work_unit_id=WORK_UNIT_ID,
+            current_operation_id=START_OPERATION_ID,
+        )
+
+        with make.services_scope(services), execution_context.scope(outer):
+            with sessions.active_task_scope():
+                assert execution_context.get() == outer.replace(current_task_id=TASK_ID if has_task else None)
+            assert execution_context.get() == outer
+
+        assert services.state.loaded_count == 1
+        assert services.state.saved == []
+
+    def test_supplied_snapshot_needs_no_additional_load(self) -> None:
+        state = MutableState.build()
+        state.add_task(_task())
+        saved = state.freeze()
+        services = _context(state=saved)
+
+        with make.services_scope(services), sessions.active_task_scope(saved):
+            assert execution_context.get().current_task_id == TASK_ID
+
+        assert services.state.loaded_count == 0
+
+    def test_unexpected_session_failure_propagates(self, mocker: MockerFixture) -> None:
+        services = _context()
+        mocker.patch.object(services.state, "load", side_effect=ValueError("unexpected defect"))
+        with make.services_scope(services), pytest.raises(ValueError, match="unexpected defect"):
+            with sessions.active_task_scope():
+                pytest.fail("A failed load must propagate before entering the scope")
+
+
 class TestNewSession:
     def test_creates_fresh_state_and_reports_success(self) -> None:
         existing_state = MutableState.build()
         existing_state.mark_started()
+        existing_state.add_task(_task())
         runtime_context = _context(state=existing_state.freeze())
 
-        with make.services_scope(runtime_context):
+        outer = ExecutionContext(current_task_id=TASK_ID)
+        with make.services_scope(runtime_context), execution_context.scope(outer):
             result = sessions.new_session()
+            assert execution_context.get() == outer
 
         assert result.is_ok()
+        assert runtime_context.state.loaded_count == 0
         assert runtime_context.state.saved == [MutableState.build().freeze()]
+        assert runtime_context.output.journal_records[0].current_task_id is None
         assert [
             cell.model_dump(include={"message", "actor_id"}) for cell in runtime_context.output.journal_records
         ] == [{"message": "Created new session state.", "actor_id": "human"}]
@@ -259,6 +321,24 @@ class TestStartWorkflow:
             artifact=Artifact(id=ARTIFACT_ID, sections=[primary]),
             primitive=_RequestActionOperation(),
         )
+
+    def test_nested_start_uses_the_previous_task_until_the_new_task_runs(
+        self, runtime_context: make.RuntimeServices
+    ) -> None:
+        with make.services_scope(runtime_context):
+            sessions.start_workflow(ARTIFACT_ID, {VariableName("x"): "parent"}).unwrap()
+            sessions.start_workflow(ARTIFACT_ID, {VariableName("x"): "child"}).unwrap()
+            assert execution_context.get() == ExecutionContext()
+
+        parent, child = runtime_context.state.saved[-1].tasks
+        assert [event.current_task_id for event in runtime_context.output.journal_records] == [
+            None,
+            parent.id,
+            parent.id,
+            parent.id,
+            child.id,
+            child.id,
+        ]
 
     def test_rejects_non_workflow_primary_before_session_access(self) -> None:
         runtime_context = _context()
@@ -360,6 +440,56 @@ class TestValidateOperationTransition:
 
 
 class TestCompleteActionRequest:
+    def test_journal_follows_the_finishing_child_then_the_resumed_parent(self) -> None:
+        parent = _task()
+        child = _task().replace(id=TaskId("T-4-e"))
+        parent_unit = _work_unit().replace(operation_id=NEXT_OPERATION_ID)
+        state = MutableState(
+            tasks=[parent, child],
+            work_units=[parent_unit],
+            action_requests=[_action_request().replace(task_id=child.id)],
+            started=True,
+            last_id=4,
+        )
+        services = _context(state=state.freeze(), primitive=FinishWorkflow())
+
+        with make.services_scope(services):
+            sessions.complete_action_request(ACTION_REQUEST_ID, NEXT_OPERATION_ID).unwrap()
+            assert execution_context.get() == ExecutionContext()
+
+        child_unit = services.state.saved[0].work_units[1]
+        assert [
+            (event.current_task_id, event.current_work_unit_id, event.current_operation_id)
+            for event in services.output.journal_records
+        ] == [
+            (child.id, None, None),
+            (child.id, child_unit.id, NEXT_OPERATION_ID),
+            (child.id, None, None),
+            (parent.id, parent_unit.id, NEXT_OPERATION_ID),
+            (parent.id, None, None),
+        ]
+
+    def test_saves_suspended_completion_without_executing_active_work(self) -> None:
+        child = _task().replace(id=TaskId("T-4-e"))
+        queued = _work_unit().replace(id=WorkUnitId("WU-5-f"), task_id=child.id)
+        state = MutableState(
+            tasks=[_task(), child], work_units=[queued], action_requests=[_action_request()], started=True, last_id=5
+        )
+        runtime_context = _context(state=state.freeze())
+
+        with make.services_scope(runtime_context):
+            sessions.complete_action_request(ACTION_REQUEST_ID, NEXT_OPERATION_ID).unwrap()
+
+        assert runtime_context.artifacts.executed == []
+        [completion] = runtime_context.output.journal_records
+        assert completion.current_task_id == TASK_ID
+        [saved] = runtime_context.state.saved
+        assert saved.action_requests == []
+        active, deferred = saved.work_units
+        assert active == queued
+        assert deferred.task_id == TASK_ID
+        assert deferred.operation_id == NEXT_OPERATION_ID
+
     def test_completes_request_runs_next_operation_and_returns_details(self) -> None:
         state = MutableState(
             tasks=[_task()],

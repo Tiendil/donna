@@ -88,7 +88,7 @@ Relative artifact paths passed to CLI commands are resolved from the process cur
 Artifact section ids append `:section_id` to an artifact id:
 
 ```bash
-donna -p llm complete-action-request AR-12-x @/.session/donna/workflow.donna.md:next_step
+donna -p llm complete-action-request AR-12-m @/.session/donna/workflow.donna.md:next_step
 ```
 
 `donna skill ...`, `donna version`, and `donna init` do not require an existing Donna project config.
@@ -132,10 +132,11 @@ Once the workflow starts, Donna executes operations until it needs agent work, f
 When Donna emits an action request, perform the requested work exactly. Action requests include an id and allowed next operation choices. After finishing the requested work, report the action request completion with the id and next operation that matches the result:
 
 ```bash
-donna -p llm complete-action-request AR-12-x @/.session/donna/workflow.donna.md:next_step
+donna -p llm complete-action-request AR-12-m @/.session/donna/workflow.donna.md:next_step
 ```
 
-`complete-action-request` removes the action request, queues the selected next operation, and continues workflow execution immediately. It may finish the workflow, emit another action request, or run more deterministic operations before returning.
+`complete-action-request` removes the request and queues the selected operation for the workflow that issued it.
+If that workflow is active, Donna continues immediately. It may finish the workflow, emit another action request, or run more deterministic operations before returning.
 
 The workflow is finished when Donna emits the workflow's finish message, when `status` says the session is idle with no active tasks, or when Donna explicitly tells you to report back:
 
@@ -147,15 +148,17 @@ When the workflow is finished, report the result to the developer before startin
 
 ### Nested Workflows
 
-Donna can have multiple active workflows in one session. Treat them as a call stack: starting a workflow while another workflow is active makes the new workflow current; finishing it returns control to the parent workflow.
+Only one workflow runs at a time. Starting a child workflow suspends its parent until the child finishes.
+Keep the parent's request id when starting a child, especially when both runs use the same workflow file.
+`donna -p llm details` lists all pending requests with their ids.
 
-A parent action request may instruct you to run a child workflow. In that case:
+If you have finished the work for a suspended request, you can report completion while the child is active.
+Donna saves the parent's next operation and returns the session details without running any operation or retrying a failed child script.
+The command that finishes the child automatically runs the parent's queued operation, which may run a script.
 
-1. Start the child workflow with `donna -p llm run ...`.
-2. Complete the child workflow before completing the parent action request.
-3. Do not report the parent action request as complete just because the child workflow started.
-4. After the child finishes, return to the parent action request and choose one of its declared transitions.
-5. Keep child workflow outputs explicit: write files, update notes, or summarize results before completing the parent request.
+If the parent request depends on a child's result, wait for the child to finish before completing the parent request.
+For example, if the parent asks you to run a check in a child workflow, start the child with `donna -p llm run ...`.
+When the child finishes, record its result and use it to choose the parent's next operation.
 
 ### Start Workflow
 
@@ -197,7 +200,9 @@ Inspect the current session:
 donna -p llm status
 ```
 
-Continue queued workflow execution:
+Check `can_continue` before using `continue`. The `queued_work_units` count includes suspended workflows.
+When `can_continue=False`, `continue` has no work to run. If `pending_action_requests` is greater than zero, use `donna -p llm details` to see the requests.
+When `can_continue=True`, `donna -p llm continue` runs the active workflow's queued work and may retry a failed operation.
 
 ```bash
 donna -p llm continue
@@ -275,7 +280,7 @@ donna -p llm run @/workflows/polish.donna.md
 Complete an action request:
 
 ```bash
-donna -p llm complete-action-request AR-12-x @/.session/donna/workflow.donna.md:next_step
+donna -p llm complete-action-request AR-12-m @/.session/donna/workflow.donna.md:next_step
 ```
 
 The first argument is the action request id. The second argument is an artifact section id in `artifact:section` form.

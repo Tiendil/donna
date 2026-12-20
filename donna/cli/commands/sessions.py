@@ -24,7 +24,7 @@ def new_session(context: typer.Context) -> None:
 
 @app.command(
     name="continue",
-    help="Continue the current session and emit the next queued action request(s).",
+    help="Continue queued work for the active workflow and show pending action requests.",
 )
 def continue_(context: typer.Context) -> None:
     with command_context(context):
@@ -55,7 +55,7 @@ def run(
 
 @app.command(
     name="complete-action-request",
-    help="Mark an action request as completed and advance the workflow to the specified next operation.",
+    help="Complete a request. Its next operation runs immediately if the workflow is active or when it resumes.",
 )
 def complete_action_request(
     context: typer.Context,

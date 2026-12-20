@@ -11,6 +11,7 @@ class SessionStateCell(UniformCell):
     started: bool
     tasks: int
     queued_work_units: int
+    can_continue: bool
     pending_action_requests: int
 
     def _render(self, cell_type: type[OutputCell]) -> OutputCell:
@@ -27,13 +28,14 @@ class SessionStateCell(UniformCell):
             - If you have been working on a task, consider it completed and REPORT THE RESULTS TO THE DEVELOPER.
                 """)
 
-        elif self.queued_work_units:
+        elif self.can_continue:
             message = textwrap.dedent("""
             The session has PENDING WORK UNITS. Donna has work to complete.
 
             - If the developer asked you to start working on a new task, you MUST warn that there are pending work
               units and ask if you should start a new session or continue working on the current work units.
-            - If you have been working on a task, you can continue session.
+            - Use `continue` with the same global options to run queued work for the active workflow.
+              This can retry a failed operation.
                 """)
 
         elif self.pending_action_requests:
@@ -47,18 +49,20 @@ class SessionStateCell(UniformCell):
 
         else:
             message = textwrap.dedent("""
-            The session has unfinished TASKS but no pending work units or action requests.
+            The session has unfinished TASKS. The active workflow has no queued work or pending action requests.
 
-            - If the developer asked you to start working on a new task , you MUST ask if you should start a new
+            - If the developer asked you to start working on a new task, you MUST ask if you should start a new
               session or run a new workflow in the current one.
-            - If you have been working on a task, you can consider it completed and output the results to the
-              developer.
                 """)
+
+        if self.tasks and self.queued_work_units and not self.can_continue:
+            message = message.strip() + "\n\nQueued operations will wait until their workflows resume."
 
         return cell_type.build_markdown(
             kind="session_state_status",
             content=message.strip(),
             tasks=self.tasks,
             queued_work_units=self.queued_work_units,
+            can_continue=self.can_continue,
             pending_action_requests=self.pending_action_requests,
         )

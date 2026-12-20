@@ -570,17 +570,18 @@ Execution loop:
 4. Deterministic operations can queue the next operation immediately.
 5. `request_action` creates an action request and pauses.
 6. The agent performs the request and calls `complete-action-request` with the chosen next operation id.
-7. Donna validates that the transition is allowed, queues the next operation, and continues.
+7. Donna validates the transition and queues the next operation for the workflow that issued the request. Execution continues immediately if that workflow is active.
 8. `finish` completes the task.
 
 ## Workflow Stack And Child Workflows
 
-Donna can have multiple active workflows in one session. Treat them as a call stack:
+Only the most recently started unfinished workflow is active.
+Starting a child workflow suspends the parent. Finishing the child makes the parent active again.
 
-- The latest started workflow is the current workflow.
-- Starting a workflow while another workflow is active pushes a child workflow on top of the stack.
-- Finishing the child workflow pops it from the stack.
-- After the child workflow finishes, the parent workflow becomes current again.
+An agent can complete a suspended parent's request if the requested work is done.
+Donna queues the selected operation for that parent, even if the child uses the same workflow file.
+The child keeps its current state. When the child finishes, Donna automatically runs the parent's queued operation.
+If the parent's request is still pending, the agent can complete it using its original id.
 
 A child workflow may be started by the developer, by the agent while following a parent action request, or by future Donna operations. This is useful when a parent workflow delegates a substantial subtask to a specialized workflow.
 
