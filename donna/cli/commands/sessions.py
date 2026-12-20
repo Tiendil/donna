@@ -24,11 +24,16 @@ def new_session(context: typer.Context) -> None:
 
 @app.command(
     name="continue",
-    help="Retry a failed operation or advance queued work for the active workflow. Show pending action requests.",
+    help=(
+        "Retry a failed operation or advance queued work for the active workflow. "
+        "Only on retry, use --var to set variables declared by the workflow or the failed operation. "
+        "Omitted variables keep their saved values."
+    ),
 )
-def continue_(context: typer.Context) -> None:
+def continue_(context: typer.Context, variables: VariableAssignmentsOption = None) -> None:
     with command_context(context):
-        sessions.continue_().unwrap()
+        assignments = parse_variable_assignments(variables or []).unwrap()
+        sessions.continue_(assignments).unwrap()
 
 
 @app.command(help="Show pending request counts and whether the active workflow is waiting for a retry.")
@@ -43,7 +48,12 @@ def details(context: typer.Context) -> None:
         sessions.details().unwrap()
 
 
-@app.command(help="Run a workflow in the current session. Use 'describe WORKFLOW' to check required inputs first.")
+@app.command(
+    help=(
+        "Run a workflow in the current session. "
+        "Use --var only for workflow inputs. Check 'describe WORKFLOW' for the required and optional inputs."
+    )
+)
 def run(
     context: typer.Context, workflow_path: WorkflowIdArgument, variables: VariableAssignmentsOption = None
 ) -> None:

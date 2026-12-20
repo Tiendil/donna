@@ -443,11 +443,11 @@ Execution behavior:
 - A timeout returns exit code `124`.
 - Donna queues the selected next operation automatically.
 
-If decoding fails or a source has no value after the script runs, Donna saves none of the assignments and leaves the script queued.
+If decoding fails or a source has no value after the script runs, Donna leaves the script queued without applying its `outputs_to` or transition assignments.
+Donna keeps any values accepted through `continue --var` before the script ran.
 Running `donna -p llm continue` repeats the script and can repeat its external effects.
 The receiving operation can read its own input or the saved workflow variable with `donna.lib.task_variable`.
 Pending action requests preserve the rendered text.
-When you retry a queued operation in a later command, Donna restores each workflow and local variable with its original type and value.
 
 ### `output`
 
@@ -587,6 +587,16 @@ Execution loop:
 6. The agent performs the request and calls `complete-action-request` with the chosen next operation id and any input assignments.
 7. Donna validates the transition and its inputs, then queues the next operation for the workflow that issued the request. Execution continues immediately if that workflow is active.
 8. `finish` completes the task.
+
+### Retrying a Failed Operation
+
+When `donna -p llm status` shows `failed_operation_id`, `donna -p llm continue` retries the same visit.
+You can use `--var` to set any variable declared in H1 or in the failed H2, including variables outside `contract.inputs`.
+Donna checks the declared types and saves the assignments together before retrying.
+It preserves omitted values and skips the transition that entered the failed operation.
+
+For example, if entry copied workflow variable `y` into local variable `z`, retrying with `--var y=43` leaves `z` unchanged.
+Use `donna -p llm continue --var z=43` to change the local copy.
 
 ## Workflow Stack And Child Workflows
 

@@ -262,13 +262,24 @@ donna -p llm status
 Check `can_continue` before using `continue`. The `queued_work_units` count includes suspended workflows.
 When `can_continue=False`, `continue` has no work to run. If `pending_action_requests` is greater than zero, use `donna -p llm details` to see the requests.
 When `can_continue=True`, `donna -p llm continue` runs the active workflow's queued work.
-If `status` or `details` shows `failed_operation_id`, `continue` retries that operation with its saved inputs.
+If `status` or `details` shows `failed_operation_id`, `continue` retries that operation with its saved values.
 Check what a failed script already did before retrying it. Running it again can repeat its external effects.
-If the retry fails, Donna waits for another `continue`.
 
 ```bash
 donna -p llm continue
 ```
+
+Use `continue --var` only when `failed_operation_id` is present.
+Check the workflow's H1 and the failed operation's H2 for `[vars.NAME]` declarations.
+You can set any of those variables, including ones outside `contract.inputs`. At workflow entry, only H1 variables are available.
+For example, if the workflow declares an integer `x` and the failed operation declares a string `y`, you can retry with both values.
+
+```bash
+donna -p llm continue --var x=42 --var 'y=ready for review'
+```
+
+Donna checks each name and type before saving any changes. If it rejects an assignment, it skips the retry and leaves the session unchanged.
+Omitted variables stay unchanged. If execution fails again, Donna keeps the accepted values and waits for another `continue`.
 
 Strictly follow every instruction Donna gives you after that. If Donna finishes the workflow or tells you to report back, do so before doing anything else.
 

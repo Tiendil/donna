@@ -134,29 +134,32 @@ class TestLoadState:
         assert result.unwrap() == state
         assert runtime_context.state.saved == []
 
-    def test_creates_empty_state_when_session_state_is_missing(self) -> None:
+    @pytest.mark.parametrize("save", [False, True])
+    def test_creates_empty_state_when_session_state_is_missing(self, save: bool) -> None:
         runtime_context = _context()
         runtime_context.state.state = None
         runtime_context.state.errors = [machine_errors.SessionStateNotInitialized()]
 
         with make.services_scope(runtime_context):
-            result = sessions.load_state()
+            result = sessions.load_state(save_if_missing=save)
 
         assert result.is_ok()
         loaded_state = result.unwrap()
         assert loaded_state == MutableState.build().freeze()
-        assert runtime_context.state.saved == [loaded_state]
+        assert runtime_context.state.saved == ([loaded_state] if save else [])
 
-    def test_returns_non_initialization_errors_without_saving(self) -> None:
+    @pytest.mark.parametrize("mixed", [False, True])
+    def test_returns_non_initialization_errors_without_saving(self, mixed: bool) -> None:
         error = machine_errors.SessionStateChangedExternally()
+        errors: list[EnvironmentError] = [machine_errors.SessionStateNotInitialized(), error] if mixed else [error]
         runtime_context = _context()
-        runtime_context.state.errors = [error]
+        runtime_context.state.errors = errors.copy()
 
         with make.services_scope(runtime_context):
             result = sessions.load_state()
 
         assert result.is_err()
-        assert result.unwrap_err() == [error]
+        assert result.unwrap_err() == errors
         assert runtime_context.state.saved == []
 
 
@@ -251,6 +254,63 @@ class TestClear:
 
 
 class TestContinue:
+    @pytest.fixture
+    def failed_entry(self) -> make.RuntimeServices:
+        primary = _operation_section(id=START_SECTION_ID, primary=True).replace(
+            meta=WorkflowMeta(vars={VariableName("x"): VariableConfig()})
+        )
+        state = MutableState.build()
+        state.add_task(_task())
+        state.add_work_unit(_work_unit().replace(awaiting_retry=True))
+        return make.RuntimeServices(
+            state=state.freeze(), artifact=Artifact(id=ARTIFACT_ID, sections=[primary]), primitive=_NoopOperation()
+        )
+
+    def test_saves_accepted_assignments_before_running_the_current_visit(
+        self, failed_entry: make.RuntimeServices
+    ) -> None:
+        name = VariableName("x")
+
+        with make.services_scope(failed_entry):
+            sessions.continue_({name: "new"}).unwrap()
+
+        accepted, completed = failed_entry.state.saved
+        assert accepted.tasks[0].variables[name].value == "new"
+        assert accepted.work_units == [_work_unit().replace(awaiting_retry=True)]
+        assert failed_entry.artifacts.executed == [(ARTIFACT_ID, accepted.tasks[0], accepted.work_units[0])]
+        assert completed.work_units == []
+
+    def test_save_failure_prevents_execution(self, failed_entry: make.RuntimeServices, mocker: MockerFixture) -> None:
+        conflict = machine_errors.SessionStateChangedExternally()
+        mocker.patch.object(failed_entry.state, "save", return_value=Err([conflict]))
+
+        with make.services_scope(failed_entry):
+            result = sessions.continue_({VariableName("x"): "new"})
+
+        assert result.unwrap_err() == [conflict]
+        assert failed_entry.artifacts.executed == []
+        assert failed_entry.output.journal_records == []
+
+    @pytest.mark.parametrize("queued", [False, True])
+    def test_rejects_assignments_when_only_a_suspended_workflow_failed(self, queued: bool) -> None:
+        child = _task().replace(id=TaskId("T-3-d"))
+        state = MutableState.build()
+        state.add_task(_task())
+        state.add_work_unit(_work_unit().replace(awaiting_retry=True))
+        state.add_task(child)
+        if queued:
+            state.add_work_unit(_work_unit().replace(id=WorkUnitId("WU-4-e"), task_id=child.id))
+        services = _context(state=state.freeze())
+
+        with make.services_scope(services):
+            result = sessions.continue_({VariableName("x"): "new"})
+
+        assert result.unwrap_err() == [machine_errors.NoPendingRetry()]
+        assert services.state.saved == []
+        assert services.state.state == state.freeze()
+        assert services.output.journal_records == []
+        assert services.artifacts.executed == []
+
     def test_runs_queued_work_until_action_request_and_returns_details(self) -> None:
         state = MutableState(
             tasks=[_task()],

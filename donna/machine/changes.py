@@ -105,3 +105,16 @@ class ChangeSetTaskVariable(Change):
 
     def apply_to(self, state: "MutableState") -> None:
         state.get_task(self.task_id).variables[self.name] = self.value
+
+
+class ChangeSetWorkUnitVariable(Change):
+    """Set a validated local variable on an existing visit without reinitializing it."""
+
+    work_unit_id: WorkUnitId
+    name: VariableName
+    value: VariableValue[object]
+
+    def apply_to(self, state: "MutableState") -> None:
+        unit = next((unit for unit in state.work_units if unit.id == self.work_unit_id), None)
+        assert unit is not None
+        unit.variables[self.name] = self.value

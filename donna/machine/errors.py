@@ -93,6 +93,24 @@ class SessionStateChangedExternally(EnvironmentError):
     ]
 
 
+class NoPendingRetry(EnvironmentError):
+    code: str = "donna.machine.no_pending_retry"
+    message: str = "`donna continue --var` requires a failed operation in the active workflow."
+    ways_to_fix: list[str] = [
+        "Check `donna status` for `failed_operation_id`. Use `donna continue` alone for other queued work.",
+    ]
+
+
+class UndeclaredRetryVariable(EnvironmentError):
+    code: str = "donna.workflows.undeclared_retry_variable"
+    message: str = "Variable `{error.variable_name}` is outside the scope of failed operation `{error.operation_id}`."
+    ways_to_fix: list[str] = [
+        "Use a name declared by the workflow or this operation, or omit `--var {error.variable_name}=VALUE`.",
+    ]
+    operation_id: ArtifactSectionId
+    variable_name: VariableName
+
+
 class ActionRequestNotFound(EnvironmentError):
     code: str = "donna.machine.action_request_not_found"
     message: str = "Action request `{error.request_id}` was not found in the current session state."
@@ -133,10 +151,10 @@ class MissingOperationInput(EnvironmentError):
 class InvalidOperationInputValue(EnvironmentError):
     code: str = "donna.workflows.invalid_operation_input_value"
     message: str = (
-        "Input `{error.variable_name}` of type `{error.variable_type}` for operation `{error.operation_id}` "
+        "Variable `{error.variable_name}` of type `{error.variable_type}` for operation `{error.operation_id}` "
         "expects {error.expected}."
     )
-    ways_to_fix: list[str] = ["Correct `--var {error.variable_name}=VALUE` in `donna complete-action-request`."]
+    ways_to_fix: list[str] = ["Correct the value in `--var {error.variable_name}=VALUE` and repeat the command."]
     operation_id: ArtifactSectionId
     variable_name: VariableName
     variable_type: VariableTypeName
@@ -260,8 +278,7 @@ class UnassignedTransitionSource(ArtifactValidationError):
     )
     ways_to_fix: list[str] = [
         "Bind the input to a variable that has a value when the transition runs.",
-        "For workflow entry, set defaults before starting the workflow. "
-        "`donna continue` reuses saved values and cannot supply missing startup values.",
+        "To supply the missing value on retry, use `donna continue --var {error.variable_name}=VALUE`.",
         "Retrying a script with `donna continue` runs it again and can repeat its external effects.",
     ]
     field: str

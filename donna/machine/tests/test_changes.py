@@ -12,6 +12,7 @@ from donna.machine.changes import (
     ChangeRemoveTask,
     ChangeRemoveWorkUnit,
     ChangeSetTaskVariable,
+    ChangeSetWorkUnitVariable,
     ChangeStartWorkflow,
 )
 from donna.machine.operations import WorkflowMeta
@@ -136,6 +137,19 @@ class TestChangeRemoveTask:
         ChangeRemoveTask(task_id=make.TASK_ID).apply_to(state)
 
         assert state.tasks == []
+
+
+class TestChangeSetWorkUnitVariable:
+    def test_apply_to__updates_only_the_named_visit_of_the_same_operation(self) -> None:
+        first = make.work_unit(variables=make.variables(x=1))
+        second = make.work_unit(id=WorkUnitId("WU-3-d"), variables=make.variables(x=2, y="keep"))
+        state = make.mutable_state(work_units=[first, second])
+
+        change = ChangeSetWorkUnitVariable(work_unit_id=second.id, name=VariableName("x"), value=make.variable(3))
+        change.apply_to(state)
+
+        assert state.work_units[0].variables == make.variables(x=1)
+        assert state.work_units[1].variables == make.variables(x=3, y="keep")
 
 
 class TestChangeSetTaskVariable:

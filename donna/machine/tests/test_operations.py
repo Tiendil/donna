@@ -23,9 +23,11 @@ from donna.machine.errors import (
     MissingOperationInput,
     MissingWorkflowInput,
     NoActionDestinations,
+    NoPendingRetry,
     PrimitiveNotAvailable,
     UnassignedTransitionSource,
     UndeclaredOperationInput,
+    UndeclaredRetryVariable,
     UnexpectedOperationInput,
     UnexpectedWorkflowInput,
     WorkflowInputTypeMismatch,
@@ -45,6 +47,7 @@ from donna.machine.operations import (
     _resolve_action_destination,
     get_workflow_meta,
     prepare_action_transition,
+    prepare_retry_assignments,
     prepare_transition,
     prepare_workflow_start,
     resolve_action_destinations,
@@ -593,6 +596,77 @@ class TestPrepareActionTransition:
         source = artifact_section_id(make.ARTIFACT_ID, "start")
         with services_scope(MachineServices(artifact_error=[failure])):
             result = prepare_action_transition(make.task(), source, make.SECONDARY_OPERATION_ID, {})
+
+        assert result.unwrap_err() == [failure]
+
+
+class TestPrepareRetryAssignments:
+    @pytest.mark.parametrize("queued", [False, True])
+    def test_requires_a_failed_visit(self, queued: bool) -> None:
+        unit = make.work_unit() if queued else None
+        with services_scope(MachineServices(artifact=transition_artifact())):
+            result = prepare_retry_assignments(unit, {VariableName("pending"): "value"})
+
+        assert result.unwrap_err() == [NoPendingRetry()]
+
+    def test_updates_only_supplied_variables_in_their_declared_scopes(self) -> None:
+        artifact = transition_artifact("message")
+        task = make.task().replace(variables=make.variables(report="current"))
+        unit = make.work_unit(
+            operation_id=make.SECONDARY_OPERATION_ID, variables=make.variables(message="saved", attempt=9)
+        ).replace(awaiting_retry=True)
+        assignments = {VariableName("pending"): " a=b ", VariableName("copy"): "", VariableName("attempt"): "+0051"}
+
+        with services_scope(MachineServices(artifact=artifact)):
+            changes = prepare_retry_assignments(unit, assignments).unwrap()
+
+        assert unit.variables == make.variables(message="saved", attempt=9)
+        state = make.mutable_state(tasks=[task], work_units=[unit])
+        state.apply_changes(changes)
+        assert state.tasks[0].variables == make.variables(report="current", pending=" a=b ")
+        assert state.work_units == [unit.replace(variables=make.variables(message="saved", copy="", attempt=51))]
+
+    def test_workflow_entry_updates_the_task_without_creating_locals(self) -> None:
+        unit = make.work_unit().replace(awaiting_retry=True)
+        state = make.mutable_state(tasks=[make.task()], work_units=[unit])
+
+        with services_scope(MachineServices(artifact=transition_artifact())):
+            changes = prepare_retry_assignments(unit, {VariableName("pending"): "value"}).unwrap()
+
+        state.apply_changes(changes)
+        assert state.tasks[0].variables == make.variables(pending="value")
+        assert state.work_units[0].variables == {}
+
+    @pytest.mark.parametrize(("section", "name"), [("workflow", "attempt"), ("next", "incoming"), ("next", "unknown")])
+    def test_rejects_names_outside_the_failed_visit(self, section: str, name: str) -> None:
+        unit = make.work_unit(operation_id=section_parts(section).full_id).replace(awaiting_retry=True)
+
+        with services_scope(MachineServices(artifact=transition_artifact())):
+            result = prepare_retry_assignments(unit, {VariableName(name): "1"})
+
+        assert result.unwrap_err() == [
+            UndeclaredRetryVariable(operation_id=unit.operation_id, variable_name=VariableName(name))
+        ]
+
+    def test_checks_a_local_override_against_its_declared_type_before_changing_any_value(self) -> None:
+        unit = make.work_unit(operation_id=make.SECONDARY_OPERATION_ID).replace(awaiting_retry=True)
+        assignments = {VariableName("copy"): "first", VariableName("attempt"): "invalid"}
+
+        with services_scope(MachineServices(artifact=transition_artifact())):
+            [error] = prepare_retry_assignments(unit, assignments).unwrap_err()
+
+        assert isinstance(error, InvalidOperationInputValue)
+        assert error.operation_id == unit.operation_id
+        assert error.variable_name == VariableName("attempt")
+        assert error.variable_type == IntegerType.name
+        assert unit.variables == {}
+
+    def test_propagates_workflow_lookup_failure(self) -> None:
+        failure = EnvironmentError(code="unavailable", message="Cannot load workflow")
+        unit = make.work_unit().replace(awaiting_retry=True)
+
+        with services_scope(MachineServices(artifact_error=[failure])):
+            result = prepare_retry_assignments(unit, {VariableName("x"): "value"})
 
         assert result.unwrap_err() == [failure]
 

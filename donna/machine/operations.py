@@ -26,7 +26,13 @@ from donna.machine.artifacts import (
     VariableConfig,
 )
 from donna.machine.caches import caches
-from donna.machine.changes import Change, ChangeAddWorkUnit, ChangeSetTaskVariable, ChangeStartWorkflow
+from donna.machine.changes import (
+    Change,
+    ChangeAddWorkUnit,
+    ChangeSetTaskVariable,
+    ChangeSetWorkUnitVariable,
+    ChangeStartWorkflow,
+)
 from donna.machine.errors import (
     InvalidOperationInputValue,
     InvalidOperationTransition,
@@ -37,8 +43,10 @@ from donna.machine.errors import (
     MissingOperationInput,
     MissingWorkflowInput,
     NoActionDestinations,
+    NoPendingRetry,
     UnassignedTransitionSource,
     UndeclaredOperationInput,
+    UndeclaredRetryVariable,
     UnexpectedOperationInput,
     UnexpectedWorkflowInput,
     WorkflowInputTypeMismatch,
@@ -459,6 +467,46 @@ def prepare_action_transition(
         assigned_workflow_vars=task.variables.keys(),
     ).unwrap()
     return Ok(_operation_entry_changes(task.id, next_operation_id, destination, assignments))
+
+
+@unwrap_to_error
+def prepare_retry_assignments(unit: WorkUnit | None, assignments: Mapping[VariableName, str]) -> Result[list[Change]]:
+    """Check optional replacements for the active failed visit against its declarations.
+
+    Pass the saved state's get_next_work_unit() and bind the artifact cache.
+    Apply the returned changes together and save them before retrying the same visit.
+    """
+    if unit is None or not unit.awaiting_retry:
+        return Err([NoPendingRetry()])
+
+    parts = split_artifact_section_id(unit.operation_id)
+    assert parts is not None
+    artifact = caches.get().artifacts.load_for_view(parts.artifact_id).unwrap()
+    workflow_vars = _workflow_variables(artifact).unwrap()
+    operation = artifact.get_section(parts.section_id).unwrap().meta
+    local_vars: VariableDeclarations = {}
+    if isinstance(operation, OperationMeta):
+        operation.validate_variables(artifact.id, parts.section_id, workflow_vars).unwrap()
+        local_vars = operation.vars
+
+    declarations = {**workflow_vars, **local_vars}
+    errors: EnvironmentErrors = [
+        UndeclaredRetryVariable(operation_id=unit.operation_id, variable_name=name)
+        for name in assignments
+        if name not in declarations
+    ]
+    if errors:
+        return Err(errors)
+
+    changes: list[Change] = []
+    for name, text in assignments.items():
+        value = _parse_input(name, declarations[name].type, text, operation_id=unit.operation_id).unwrap()
+        changes.append(
+            ChangeSetWorkUnitVariable(work_unit_id=unit.id, name=name, value=value)
+            if name in local_vars
+            else ChangeSetTaskVariable(task_id=unit.task_id, name=name, value=value)
+        )
+    return Ok(changes)
 
 
 def _validate_input_values(

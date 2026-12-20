@@ -13,7 +13,7 @@ from donna.domain.internal_ids import ActionRequestId
 from donna.machine import errors as machine_errors
 from donna.machine.caches import caches
 from donna.machine.context import execution_context
-from donna.machine.operations import prepare_workflow_start
+from donna.machine.operations import prepare_retry_assignments, prepare_workflow_start
 from donna.machine.state import ConsistentState, MutableState, run_work_units
 from donna.machine.templates import RENDER_CONTEXT_VIEW
 from donna.workspaces import sessions as workspace_sessions
@@ -36,18 +36,20 @@ def active_task_scope(state: ConsistentState | None = None) -> Iterator[None]:
 
 
 @unwrap_to_error
-def load_state() -> Result[ConsistentState]:
+def load_state(*, save_if_missing: bool = True) -> Result[ConsistentState]:
+    """Load the session or return empty state. Skip the initial save when checking a retry submission."""
     loaded = caches.get().state.load()
 
     if loaded.is_ok():
         return Ok(loaded.unwrap())
 
     errors = loaded.unwrap_err()
-    if not any(isinstance(error, machine_errors.SessionStateNotInitialized) for error in errors):
+    if not all(isinstance(error, machine_errors.SessionStateNotInitialized) for error in errors):
         return Err(errors)
 
     state = MutableState.build().freeze()
-    caches.get().state.save(state).unwrap()
+    if save_if_missing:
+        caches.get().state.save(state).unwrap()
     return Ok(state)
 
 
@@ -97,11 +99,23 @@ def clear() -> Result[None]:
     return output.get().emit([operation_succeeded("Cleared session.")])
 
 
-@_session_required
 @unwrap_to_error
-def continue_() -> Result[None]:
-    """Advance the active workflow, retrying its failed visit once with the saved inputs."""
-    run_work_units(load_state().unwrap(), retry_first=True).unwrap()
+def continue_(assignments: Mapping[VariableName, str] | None = None) -> Result[None]:
+    """Advance the active workflow or retry its failed visit once.
+
+    Only on retry, map workflow or local variable names to replacement text.
+    Rejected assignments leave the session unchanged. Accepted values remain saved
+    even if execution fails again. Omit assignments to keep all saved values.
+    """
+    state = load_state(save_if_missing=not assignments).unwrap()
+    if assignments:
+        changes = prepare_retry_assignments(state.get_next_work_unit(), assignments).unwrap()
+        mutator = state.mutator()
+        mutator.apply_changes(changes)
+        state = mutator.freeze()
+        _save_state(state).unwrap()
+
+    run_work_units(state, retry_first=True).unwrap()
     return _emit_state()
 
 

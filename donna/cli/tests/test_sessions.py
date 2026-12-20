@@ -46,6 +46,124 @@ class TestStatus:
 
 
 class TestContinue:
+    @pytest.fixture
+    def failed_visit(self, tmp_path: pathlib.Path) -> tuple[list[str], pathlib.Path]:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        path = tmp_path / "workflows/retry.donna.md"
+        path.parent.mkdir()
+        path.write_text(
+            """# Retry
+```toml donna
+start_operation_id = { id = "show", inputs_from = { copy = "label" } }
+[vars.label]
+default = "original"
+[vars.number]
+type = "integer"
+```
+
+## Show
+```toml donna
+id = "show"
+kind = "donna.lib.output"
+next_operation_id = "finish"
+[vars.copy]
+[vars.count]
+type = "integer"
+default = 1
+[contract]
+inputs = ["copy"]
+```
+{{ donna.lib.task_variable("copy") }} {{ donna.lib.task_variable("label") }} {{ donna.lib.task_variable("count") }}
+
+## Finish
+```toml donna
+id = "finish"
+kind = "donna.lib.finish"
+[contract]
+inputs = ["number"]
+```
+Received {{ donna.lib.task_variable("number") }}.
+""",
+            encoding="utf-8",
+        )
+        failed = helpers.invoke([*options, "run", str(path)])
+        assert failed.exit_code == 3, failed.exception
+        [error] = _session_cells(failed.stdout)
+        assert error["code"] == "donna.workflows.unassigned_transition_source"
+        assert "donna continue --var number=" in str(error["content"])
+        return [*options, "continue"], tmp_path / ".session/donna/state.json"
+
+    def test_keeps_accepted_assignments_across_failures_without_repeating_entry(
+        self, failed_visit: tuple[list[str], pathlib.Path]
+    ) -> None:
+        command, state = failed_visit
+        [visit] = json.loads(state.read_bytes())["work_units"]
+
+        repeated = helpers.invoke([*command, "--var", "label=a=b", "--var", "count=+000"])
+
+        assert repeated.exit_code == 3, repeated.exception
+        [error] = _session_cells(repeated.stdout)
+        assert error["code"] == "donna.workflows.unassigned_transition_source"
+        saved = json.loads(state.read_bytes())
+        assert saved["tasks"][0]["variables"] == {"label": {"type": "string", "value": "a=b"}}
+        [retry] = saved["work_units"]
+        assert retry["id"] == visit["id"]
+        assert retry["awaiting_retry"]
+        assert retry["variables"] == {
+            "copy": {"type": "string", "value": "original"},
+            "count": {"type": "integer", "value": "0"},
+        }
+
+        resumed = helpers.invoke([*command, "--var", "number=+0042"])
+
+        assert resumed.exit_code == 0, resumed.exception
+        shown, finished, status = _session_cells(resumed.stdout)
+        assert shown["content"] == "original a=b 0\n"
+        assert finished["content"] == "Received 42.\n"
+        assert status["tasks"] == status["queued_work_units"] == 0
+
+    @pytest.mark.parametrize(
+        ("invalid", "exit_code", "code"),
+        [
+            ("count", 1, "invalid_arguments"),
+            ("label=again", 1, "invalid_arguments"),
+            ("unknown=1", 3, "donna.workflows.undeclared_retry_variable"),
+            ("number=", 3, "donna.workflows.invalid_operation_input_value"),
+        ],
+    )
+    def test_rejects_the_whole_submission_without_running_the_visit(
+        self, failed_visit: tuple[list[str], pathlib.Path], invalid: str, exit_code: int, code: str
+    ) -> None:
+        command, state = failed_visit
+        before = state.read_bytes()
+
+        result = helpers.invoke([*command, "--var", "label=changed", "--var", invalid])
+
+        assert result.exit_code == exit_code, result.exception
+        assert not result.stderr
+        [error] = cell_payloads(helpers.json_lines(result.stdout))
+        assert error["code"] == code
+        assert "--var" in str(error["content"])
+        if exit_code == 3:
+            assert error["operation_id"] == "@/workflows/retry.donna.md:show"
+            assert error["variable_name"] == invalid.partition("=")[0]
+            assert "complete-action-request" not in str(error["content"])
+        assert state.read_bytes() == before
+
+    @pytest.mark.parametrize("protocol", ["human", "llm", "automation"])
+    def test_rejects_assignments_without_creating_a_session(self, tmp_path: pathlib.Path, protocol: str) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", protocol]
+
+        result = helpers.invoke([*options, "continue", "--var", "x=1"])
+
+        assert result.exit_code == 3, result.exception
+        assert not result.stderr
+        if protocol == "automation":
+            [error] = cell_payloads(helpers.json_lines(result.stdout))
+            assert error["code"] == "donna.machine.no_pending_retry"
+        assert "--var" in result.stdout
+        assert not (tmp_path / ".session/donna/state.json").exists()
+
     @pytest.mark.parametrize("finish_via", ["run", "continue"])
     def test_finishing_a_nested_run_leaves_the_failed_parent_waiting(
         self, tmp_path: pathlib.Path, finish_via: str

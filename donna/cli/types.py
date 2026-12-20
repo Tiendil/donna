@@ -154,7 +154,7 @@ VariableAssignmentsOption = Annotated[
     typer.Option(
         "--var",
         metavar="NAME=VALUE",
-        help="Set one declared input. Repeat for different inputs.",
+        help="Set one variable. Repeat for different names.",
     ),
 ]
 

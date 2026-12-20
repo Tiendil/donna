@@ -349,7 +349,9 @@ donna continue
 ```
 
 If an operation fails, `donna status` and `donna details` identify it when its workflow is active.
-Only `donna continue` retries the operation with its saved inputs. Retrying a script can repeat its external effects.
+Use `donna continue` to retry with the saved values. Retrying a script can repeat its external effects.
+On retry, you can set any variable declared by the workflow or the failed operation, even outside `contract.inputs`.
+For example, `donna continue --var x=42` sets `x` before the retry. Donna checks each value against its declared type.
 
 Complete an action request with the id and next operation printed by Donna:
 

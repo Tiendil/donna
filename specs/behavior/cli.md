@@ -46,7 +46,7 @@ Donna MUST support the following command forms.
 - `render [OPTIONS] ARTIFACT` — Render an artifact.
 - `validate [OPTIONS] [ARTIFACT...]` — Validate selected/all artifacts.
 - `new-session` — Fresh session.
-- `continue` — Advance queued work.
+- `continue [--var NAME=VALUE]...` — Advance queued work or retry a failed operation.
 - `status` — Concise session status.
 - `details` — Detailed session state.
 - `run WORKFLOW` — Start a workflow.
@@ -256,6 +256,15 @@ Continue MUST advance queued work for the active workflow until finish, failure,
 After an execution failure, Donna MUST keep the failed operation queued with its saved values.
 Only a new `continue` command that starts with that workflow active MAY retry the failed operation.
 Finishing a nested workflow MUST leave the failed operation waiting, even when `continue` finishes the nested workflow.
+
+Continue MUST accept assignments only when the active workflow awaits a retry at command start.
+The caller MAY set any variable declared by that workflow or the failed operation, including names outside `contract.inputs`.
+At workflow entry only workflow variables are in scope.
+Donna MUST reject malformed assignments or duplicate names.
+It MUST check each name and value against the declarations in scope and their types.
+If any assignment is invalid, Donna MUST leave the session unchanged and MUST NOT run any operation.
+Donna MUST save all accepted assignments together before retrying the same visit and keep them if it fails again.
+Omitted variables MUST keep their saved values or remain unassigned.
 
 ## `donna run` command
 
