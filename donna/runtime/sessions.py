@@ -133,7 +133,10 @@ def details() -> Result[None]:
 
 @unwrap_to_error
 def start_workflow(artifact_id: ArtifactId, inputs: Mapping[VariableName, str]) -> Result[None]:
-    """Validate the workflow and its text inputs before loading or creating session state."""
+    """Validate the workflow and its text inputs before loading or creating session state.
+
+    Bind the workspace configuration for the depth check even when using custom caches.
+    """
     workflow = caches.get().artifacts.load(artifact_id, RENDER_CONTEXT_VIEW).unwrap()
     start = prepare_workflow_start(workflow, inputs).unwrap()
 

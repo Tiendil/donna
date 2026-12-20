@@ -40,6 +40,7 @@ Only these top-level fields MAY appear; unknown fields MUST fail:
 
 - `version` — Schema version.
 - `session_dir` — Runtime storage.
+- `max_workflow_depth` — Maximum number of unfinished workflows in one session.
 - `workflow_dirs` — Discovery directories.
 - `template_dirs` — Jinja template directories.
 - `defaults` — Artifact-section fallbacks.
@@ -55,6 +56,11 @@ Supplied values and their diagnostics MUST follow the library’s *Version* cont
 Optional `session_dir` MUST default to `.session/donna` and follow the Session directory contract in `specs/behavior/config.md` in `llm-tool-cli`.
 Its path MUST resolve from project root; session commands MUST store runtime state there.
 Runtime MAY create the directory lazily.
+
+## Workflow depth
+
+The optional `max_workflow_depth` MUST be a positive TOML integer and MUST default to `32`.
+Donna MUST apply the limit only when [starting a workflow](cli.md#donna-run-command).
 
 ## Directory lists
 

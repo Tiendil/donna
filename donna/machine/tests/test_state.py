@@ -11,7 +11,7 @@ from llm_tool_cli.paths import ProjectConfigPath
 from pytest_mock import MockerFixture
 
 from donna.domain.artifact_ids import artifact_section_id
-from donna.domain.entities import VariableValue
+from donna.domain.entities import VariableValue, WorkflowDepth
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.variable_types import DecimalType, IntegerType, StringType
@@ -33,6 +33,10 @@ from donna.machine.tasks import Task, WorkUnit
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, native_values, services_scope
 from donna.protocol import ActionRequestCell, SessionStateCell, WorkflowResultCell
+from donna.workspaces import config as workspace_config
+from donna.workspaces.tests.fixtures import default_workspace_config
+
+__all__ = ["default_workspace_config"]
 
 
 class _StateOperation(OperationKind):
@@ -376,13 +380,14 @@ class TestMutableState:
         assert state.freeze() == before
         assert completion_context.output.journal_records == []
 
+    @pytest.mark.usefixtures("default_workspace_config")
     def test_start_workflow__journals_and_creates_task_and_initial_work_unit(self) -> None:
         state = MutableState.build()
         primary = make.artifact_section(primary=True, meta=WorkflowMeta())
         machine_context = MachineServices(artifact=make.artifact([primary]), state=state.freeze())
 
         with services_scope(machine_context):
-            state.start_workflow(make.PRIMARY_OPERATION_ID, {})
+            state.start_workflow(make.PRIMARY_OPERATION_ID, {}).unwrap()
 
         assert state.started
         [task] = state.tasks
@@ -397,6 +402,25 @@ class TestMutableState:
             cell.model_dump(include={"message", "actor_id"}) for cell in machine_context.output.journal_records
         ] == [{"message": "Start workflow `Workflow`", "actor_id": "human"}]
 
+    @pytest.mark.parametrize("limit", [1, 2])
+    def test_start_workflow__rejects_starts_at_or_above_the_limit_before_any_side_effects(self, limit: int) -> None:
+        state = make.mutable_state(tasks=[make.task(), make.task(id=TaskId("T-2-c"))], last_id=2)
+        before = state.freeze()
+        primary = make.artifact_section(primary=True, meta=WorkflowMeta())
+        services = MachineServices(artifact=make.artifact([primary]), state=before)
+        config = workspace_config.Config(max_workflow_depth=WorkflowDepth(limit))
+
+        with services_scope(services), workspace_config.config.scope(config):
+            [error] = state.start_workflow(make.PRIMARY_OPERATION_ID, {}).unwrap_err()
+
+        assert isinstance(error, machine_errors.WorkflowDepthExceeded)
+        assert error.workflow_id == make.PRIMARY_OPERATION_ID
+        assert error.attempted_depth == 3
+        assert error.max_workflow_depth == limit
+        assert state.freeze() == before
+        assert services.output.journal_records == []
+
+    @pytest.mark.usefixtures("default_workspace_config")
     @pytest.mark.parametrize(
         ("operations", "expected_error"),
         [
@@ -422,13 +446,8 @@ class TestMutableState:
         primary = make.artifact_section(id=make.SECONDARY_SECTION_ID, primary=True, meta=WorkflowMeta())
         machine_context = MachineServices(artifact=make.artifact([primary, *operations]), state=state.freeze())
 
-        @unwrap_to_error
-        def start() -> Result[None]:
-            state.start_workflow(make.PRIMARY_OPERATION_ID, {})
-            return Ok(None)
-
         with services_scope(machine_context):
-            [error] = start().unwrap_err()
+            [error] = state.start_workflow(make.PRIMARY_OPERATION_ID, {}).unwrap_err()
 
         assert error == expected_error
         assert state == MutableState.build()
@@ -521,6 +540,7 @@ class TestMutableState:
         }
         assert not execution_context.is_set()
 
+    @pytest.mark.usefixtures("default_workspace_config")
     def test_execute_next_work_unit__retains_the_executing_task_until_all_changes_are_applied(
         self, mocker: MockerFixture
     ) -> None:

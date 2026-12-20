@@ -47,7 +47,19 @@ class TestConfig:
         assert config.session_dir == pathlib.Path(".session/donna")
         assert config.workflow_dirs == [pathlib.Path("workflows"), pathlib.Path(".session/donna")]
         assert config.template_dirs == []
+        assert config.max_workflow_depth == 32
         assert config.journal == JournalConfig()
+
+    def test_validation__accepts_minimum_workflow_depth(self) -> None:
+        assert Config.model_validate({"max_workflow_depth": 1}).max_workflow_depth == 1
+
+    @pytest.mark.parametrize("depth", [0, -1, True, 2.0, 1.5, "2"])
+    def test_validation__requires_a_positive_integer_for_workflow_depth(self, depth: object) -> None:
+        with pytest.raises(pydantic.ValidationError) as caught:
+            Config.model_validate({"max_workflow_depth": depth})
+
+        [error] = caught.value.errors()
+        assert error["loc"] == ("max_workflow_depth",)
 
     @pytest.mark.parametrize("field", ["workflow_dirs", "template_dirs"])
     def test_validate_project_dirs__deduplicates_preserving_order(self, field: str) -> None:

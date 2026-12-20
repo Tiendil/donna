@@ -18,8 +18,12 @@ from donna.machine.changes import (
 from donna.machine.operations import WorkflowMeta
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, services_scope
+from donna.workspaces.tests.fixtures import default_workspace_config
+
+__all__ = ["default_workspace_config"]
 
 
+@pytest.mark.usefixtures("default_workspace_config")
 class TestChangeStartWorkflow:
     def test_apply_to__overrides_defaults_and_keeps_variables_local_to_the_new_task(self) -> None:
         x, y = VariableName("x"), VariableName("y")

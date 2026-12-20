@@ -377,6 +377,34 @@ kind = "donna.lib.finish"
         )
         return path
 
+    @pytest.mark.parametrize("protocol", ["human", "llm", "automation"])
+    def test_counts_each_run_of_the_same_workflow_and_preserves_the_session_at_the_limit(
+        self, tmp_path: pathlib.Path, input_workflow: pathlib.Path, protocol: str
+    ) -> None:
+        config = tmp_path / "donna.toml"
+        config.write_text("max_workflow_depth = 2\n", encoding="utf-8")
+        options = ["--config", str(config), "-p", protocol]
+        run = [*options, "run", str(input_workflow), "--var", "x=example"]
+        for _ in range(2):
+            started = helpers.invoke(run)
+            assert started.exit_code == 0, started.exception
+        state = tmp_path / ".session/donna/state.json"
+        before = state.read_bytes()
+        assert len(json.loads(before)["action_requests"]) == 2
+
+        rejected = helpers.invoke(run)
+
+        assert rejected.exit_code == 3, rejected.exception
+        assert not rejected.stderr
+        if protocol == "automation":
+            [error] = cell_payloads(helpers.json_lines(rejected.stdout))
+            assert error["code"] == "donna.machine.workflow_depth_exceeded"
+            assert error["workflow_id"] == "@/workflows/inputs.donna.md:primary"
+            assert error["attempted_depth"] == 3
+            assert error["max_workflow_depth"] == 2
+        assert "max_workflow_depth" in rejected.stdout
+        assert state.read_bytes() == before
+
     def test_saves_typed_inputs_and_copies_overrides_to_the_first_visit(
         self, tmp_path: pathlib.Path, input_workflow: pathlib.Path
     ) -> None:
@@ -1081,6 +1109,20 @@ inputs = ["result", "suffix"]
         parent, child = [r for r in helpers.json_lines(started.stdout) if "action_request_id" in r]
         assert parent["action_request_id"] == pending_request["action_request_id"]
         return str(parent["action_request_id"]), str(child["action_request_id"])
+
+    def test_lowering_the_depth_limit_allows_existing_workflows_to_finish(
+        self, tmp_path: pathlib.Path, options: list[str], nested_requests: tuple[str, str]
+    ) -> None:
+        parent, child = nested_requests
+        (tmp_path / "donna.toml").write_text("max_workflow_depth = 1\n", encoding="utf-8")
+        finish = "@/workflows/retry.donna.md:finish"
+
+        for request_id, remaining in ((child, 1), (parent, 0)):
+            result = helpers.invoke([*options, "complete-action-request", request_id, finish])
+
+            assert result.exit_code == 0, result.exception
+            _, _, status, *requests = _session_cells(result.stdout)
+            assert status["tasks"] == status["pending_action_requests"] == len(requests) == remaining
 
     def test_details_resolves_the_omitted_value_for_each_request_owner(
         self, options: list[str], nested_requests: tuple[str, str]

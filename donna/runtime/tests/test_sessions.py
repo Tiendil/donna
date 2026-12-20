@@ -21,6 +21,9 @@ from donna.machine.tasks import Task, WorkUnit
 from donna.primitives.sections import FinishWorkflow
 from donna.runtime import sessions
 from donna.runtime.tests import make
+from donna.workspaces.tests.fixtures import default_workspace_config
+
+__all__ = ["default_workspace_config"]
 
 ARTIFACT_ID = ArtifactId("@/workflows/runtime.donna.md")
 START_SECTION_ID = SectionId("start")
@@ -398,6 +401,7 @@ class TestEmitState:
         assert services.state.saved == []
 
 
+@pytest.mark.usefixtures("default_workspace_config")
 class TestStartWorkflow:
     @pytest.fixture
     def runtime_context(self) -> make.RuntimeServices:

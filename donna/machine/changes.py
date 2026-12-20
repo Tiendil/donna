@@ -47,15 +47,16 @@ class ChangeStartWorkflow(Change):
 
     Supply the full ID of the primary section and only the caller's assignments.
     The machine resolves the section through the artifact cache and applies its defaults at startup.
-    Return the change from an operation or apply it with caches, output and the saved task's
-    execution context bound. Use @unwrap_to_error to propagate lookup and journal failures.
+    Return the change from an operation or apply it with the workspace configuration, caches,
+    output and the saved task's execution context bound. Use @unwrap_to_error to propagate
+    depth, lookup and journal failures.
     """
 
     primary_section_id: ArtifactSectionId
     inputs: VariableValues
 
     def apply_to(self, state: "MutableState") -> None:
-        state.start_workflow(self.primary_section_id, self.inputs)
+        state.start_workflow(self.primary_section_id, self.inputs).unwrap()
 
 
 class ChangeRemoveTask(Change):

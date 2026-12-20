@@ -1,12 +1,14 @@
 import builtins
 from abc import ABC, abstractmethod
-from typing import ClassVar, Self
+from typing import Annotated, ClassVar, NewType, Self
 
 import pydantic
 from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.core.errors import FieldValidationError
 from llm_tool_cli.core.result import Result
 from pydantic_core import InitErrorDetails, core_schema
+
+WorkflowDepth = NewType("WorkflowDepth", Annotated[int, pydantic.Field(strict=True, gt=0)])
 
 
 class VariableTypeName(str):

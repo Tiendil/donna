@@ -4,7 +4,7 @@
 
 The configuration file has three main parts:
 
-- Top-level workspace settings configure schema version, session storage, artifact discovery, and template lookup.
+- Top-level workspace settings configure schema version, session storage, workflow depth, artifact discovery, and template lookup.
 - `defaults` configures fallback config for Markdown artifact sections. Most projects can omit this section.
 - `journal` configures optional forwarding of Donna journal records to an external command.
 
@@ -32,6 +32,8 @@ version = 1
 
 session_dir = ".session/donna"
 
+# max_workflow_depth = 32
+
 workflow_dirs = [
     "./workflows",
     "./.session/donna",
@@ -44,6 +46,7 @@ Top-level fields:
 
 - `version`: optional integer, currently `1`.
 - `session_dir`: optional relative path to Donna's session directory.
+- `max_workflow_depth` limits the number of unfinished workflows in a session.
 - `workflow_dirs`: optional list of relative directories scanned for `.donna.md` workflow artifacts.
 - `template_dirs` sets the optional search path for Jinja templates.
 - `defaults`: optional fallback config for Markdown artifact sections.
@@ -66,6 +69,17 @@ Fields:
 The path is resolved from the Donna project root.
 
 Use a directory ignored by version control unless the project intentionally tracks session artifacts.
+
+## Workflow Depth
+
+Set `max_workflow_depth` to a positive integer at the top level of `donna.toml`. The default is `32`.
+
+```toml
+max_workflow_depth = 2
+```
+
+This allows a parent and one child. A third `run` fails while both are unfinished, even if all three runs use the same file.
+Lowering the limit to `1` still lets the child and parent finish.
 
 ## Workflow Directories
 

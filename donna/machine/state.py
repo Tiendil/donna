@@ -10,6 +10,7 @@ from llm_tool_cli.output import output
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
 
 from donna.domain.artifact_ids import ArtifactSectionId
+from donna.domain.entities import WorkflowDepth
 from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId, InternalId, TaskId, WorkUnitId
 from donna.machine import errors as machine_errors
@@ -191,8 +192,23 @@ class MutableState(BaseState):
             self.apply_changes(changes)
         return Ok(task.id)
 
-    def start_workflow(self, primary_section_id: ArtifactSectionId, inputs: VariableValues) -> None:
-        """Start a validated workflow by its primary section ID with valid typed inputs."""
+    @unwrap_to_error
+    def start_workflow(self, primary_section_id: ArtifactSectionId, inputs: VariableValues) -> Result[None]:
+        """Start a validated workflow by its primary section ID with valid typed inputs.
+
+        Bind the workspace configuration, machine caches, output and execution context.
+        Exceeding the configured depth limit leaves the state and journal unchanged.
+        """
+        from donna.workspaces.config import config
+
+        limit = config.get().max_workflow_depth
+        attempted_depth = WorkflowDepth(len(self.tasks) + 1)
+        if attempted_depth > limit:
+            error = machine_errors.WorkflowDepthExceeded(
+                workflow_id=primary_section_id, attempted_depth=attempted_depth, max_workflow_depth=limit
+            )
+            return Err([error])
+
         primary_section = caches.get().artifacts.load_section_for_view(primary_section_id).unwrap()
         meta = get_workflow_meta(primary_section).unwrap()
         variables = variable_defaults(meta.vars) | inputs
@@ -205,6 +221,7 @@ class MutableState(BaseState):
             WorkUnit.build(id=self.next_work_unit_id(), task_id=task.id, operation_id=primary_section_id)
         )
         self.mark_started()
+        return Ok(None)
 
     def finish_workflow(self, task_id: TaskId) -> None:
         """Emit all declared outputs before removing the task. Propagate failures to the current visit."""
@@ -258,6 +275,7 @@ def run_work_units(state: ConsistentState, *, retry_first: bool = False) -> Resu
     """Run queued visits from the last saved state and save each successful transition.
 
     Bind the machine caches, output and execution context before calling.
+    Also bind the workspace configuration if a visit can start a workflow.
     The input snapshot stays unchanged. Load the resulting state from the state cache.
 
     A visit awaiting retry stops execution unless it is the first visit and retry_first is set.

@@ -2,7 +2,7 @@ from typing import ClassVar
 
 from donna.core import errors as core_errors
 from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId
-from donna.domain.entities import VariableTypeName
+from donna.domain.entities import VariableTypeName, WorkflowDepth
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.internal_ids import ActionRequestId
 from donna.domain.variable_types import BUILTIN_TYPES
@@ -121,6 +121,21 @@ class SessionStateChangedExternally(EnvironmentError):
         "Stop the current operation and reload the session state before continuing.",
         "Avoid running multiple Donna processes that mutate the same session at the same time.",
     ]
+
+
+class WorkflowDepthExceeded(EnvironmentError):
+    code: str = "donna.machine.workflow_depth_exceeded"
+    message: str = (
+        "Cannot start workflow `{error.workflow_id}` at depth {error.attempted_depth}. "
+        "The configured limit is {error.max_workflow_depth}."
+    )
+    ways_to_fix: list[str] = [
+        "Finish existing workflows to reduce the depth or raise `max_workflow_depth` "
+        "to at least {error.attempted_depth} in the active configuration file.",
+    ]
+    workflow_id: ArtifactSectionId
+    attempted_depth: WorkflowDepth
+    max_workflow_depth: WorkflowDepth
 
 
 class NoPendingRetry(EnvironmentError):

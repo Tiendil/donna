@@ -218,6 +218,10 @@ Only one workflow runs at a time. Starting a child workflow suspends its parent 
 Keep the parent's request id when starting a child, especially when both runs use the same workflow file.
 `donna -p llm details` lists all pending requests with their ids.
 
+The `tasks` count in `status` includes the active workflow and all suspended parents.
+If another `run` would exceed the project's depth limit, Donna rejects it and leaves the session unchanged.
+Once the limit allows the requested workflow, repeat the original `run` command. The rejected start queues no work for `continue`.
+
 If you have finished the work for a suspended request, you can report completion while the child is active.
 Donna applies the assignments to the parent, saves its next operation and returns the session details without running any operation or retrying a failed child script.
 When the child finishes, Donna automatically runs the operation you selected for the parent. This can run a script.

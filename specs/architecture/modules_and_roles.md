@@ -129,6 +129,11 @@ Tach MUST enforce the declared production dependencies and preserve the order of
 It MAY impose a finer order within a kind.
 Agents MUST NOT relax the dependency rules to silence a finding.
 
+As an exception to the module kind order above, `donna.machine` MAY import `config` from `donna.workspaces.config` to read the active workspace configuration.
+The import MUST be local to the function that reads the configuration.
+Tach MUST place `donna.machine` and `donna.workspaces` in the same layer.
+Only the resulting `donna.machine` → `donna.workspaces` → `donna.machine` cycle MAY violate the acyclicity requirement in `specs/programming/modules_and_roles.md`.
+
 ### Role dependencies
 
 Within a module, production roles MAY import one another subject to their responsibilities.

@@ -10,6 +10,7 @@ from llm_tool_cli.output.journal import JournalConfig
 from llm_tool_cli.paths import RelativeProjectPath
 
 from donna.domain.constants import DONNA_DEFAULT_SESSION_DIR, DONNA_DEFAULT_WORKFLOW_DIR
+from donna.domain.entities import WorkflowDepth
 from donna.domain.id_paths import NormalizedRawIdPath
 from donna.domain.ids import SectionId
 from donna.domain.python_path import PythonPath
@@ -31,6 +32,7 @@ def _default_workflow_dirs() -> list[RelativeProjectPath]:
 class Config(BaseEntity):
     version: ConfigVersion[Literal[1]] = 1
     session_dir: SessionDir = RelativeProjectPath(DONNA_DEFAULT_SESSION_DIR)
+    max_workflow_depth: WorkflowDepth = WorkflowDepth(32)
     defaults: DefaultsConfig = pydantic.Field(default_factory=DefaultsConfig)
     workflow_dirs: list[RelativeProjectPath] = pydantic.Field(default_factory=_default_workflow_dirs)
     template_dirs: list[RelativeProjectPath] = pydantic.Field(default_factory=list)

@@ -284,6 +284,11 @@ Omitted variables MUST keep their saved values or remain unassigned.
 
 Run MUST normalize/load `WORKFLOW` before starting it in the current session and execute until finish, failure, or an agent action request.
 
+The first workflow has depth one.
+Each nested run MUST count separately, even when it uses the same artifact as a suspended workflow.
+If starting the workflow would exceed the [configured depth limit](config.md#workflow-depth), Donna MUST report the attempted depth and the limit without logging a start or changing the session.
+Lowering the limit MUST allow existing workflows to resume and finish.
+
 ## `donna complete-action-request` command
 
 The command MUST:

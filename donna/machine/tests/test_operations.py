@@ -60,6 +60,9 @@ from donna.machine.primitives import Primitive
 from donna.machine.state import MutableState
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, native_values, services_scope
+from donna.workspaces.tests.fixtures import default_workspace_config
+
+__all__ = ["default_workspace_config"]
 
 
 def workflow_artifact(meta: WorkflowMeta) -> Artifact:
@@ -398,6 +401,7 @@ class TestPrepareWorkflowStart:
         assert prepare_workflow_start(artifact, {}).unwrap_err() == [failure]
         assert machine_context.output.journal_records == []
 
+    @pytest.mark.usefixtures("default_workspace_config")
     def test_uses_cached_defaults_and_title_on_application(self, machine_context: MachineServices) -> None:
         x = VariableName("x")
         workflow = WorkflowMeta(
@@ -427,6 +431,7 @@ class TestPrepareWorkflowStart:
         [record] = machine_context.output.journal_records
         assert record.message == "Start workflow `Cached workflow`"
 
+    @pytest.mark.usefixtures("default_workspace_config")
     @pytest.mark.parametrize("value", [" +000 ", make.variable(0)])
     def test_prepares_only_supplied_inputs_and_preserves_empty_overrides(
         self, value: str | VariableValue[object], machine_context: MachineServices

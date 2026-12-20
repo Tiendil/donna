@@ -265,6 +265,9 @@ A coding agent can help create or adapt workflow files after the project layout 
 
 The session directory stores Donna runtime state. Workflow directories are scanned recursively for `.donna.md` files; missing workflow directories are ignored.
 
+By default, Donna allows up to 32 unfinished workflows in a session, including suspended parents.
+To change the limit, set `max_workflow_depth` to a positive integer at the top level of `donna.toml`. A limit of `1` disables nesting.
+
 Detailed configuration behavior is specified in [./specs/behavior/config.md](./specs/behavior/config.md). Command behavior is specified in [./specs/behavior/cli.md](./specs/behavior/cli.md).
 
 Project agent instructions can include a short Donna rule like this:

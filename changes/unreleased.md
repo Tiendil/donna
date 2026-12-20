@@ -8,8 +8,10 @@
   - If you call `MutableState.complete_action_request` directly, pass the same three arguments with the machine caches, output and execution context bound. Handle its `Result[TaskId]`, save the updated state and check `state.is_task_active(task_id)` before continuing execution.
   - Use `state.status_cell()` to build the session summary. Check `failed_operation_id` before calling `donna.runtime.sessions.continue_()`. A failed visit also sets `can_continue` to true and requires an explicit retry.
 - When running Donna outside the CLI, bind the execution context alongside the machine caches and output. Import `ExecutionContext` and `execution_context` from `donna.machine.context` and wrap the invocation in `with execution_context.scope(ExecutionContext()):`.
-  - Keep the project configuration bound with `llm_tool_cli.config.load_project` throughout any runtime call that can emit pending requests. This includes `start_workflow`, `continue_`, `complete_action_request` and `details`.
-  - Bind the machine caches with `donna.machine.caches.caches.scope(...)`. If you use the built-in artifact or state cache, also bind the workspace configuration from `load_project` with `donna.workspaces.config.config.scope(loaded_config)` inside that context.
+  - In a standalone process, import `settings` from `llm_tool_cli.core` and `ToolName` from `llm_tool_cli.core.entities`. Call `settings.initialize(name=ToolName("donna"), config_filename=settings.ConfigFilename("donna.toml"))` before loading the project.
+  - Import `Config` and `config` from `donna.workspaces.config`. Keep `with llm_tool_cli.config.load_project(Config, cwd=cwd) as loaded:` open for calls that can emit pending requests, including `start_workflow`, `continue_`, `complete_action_request` and `details`.
+  - Handle any load errors first. On success, use `with config.scope(loaded.unwrap()):` inside the project scope for every workflow start and when using the built-in artifact or state cache. Workflow starts read `max_workflow_depth` from this scope even with custom caches.
+  - Bind the machine caches with `donna.machine.caches.caches.scope(...)`.
   - Donna sets the task ID during workflow execution and request completion. For direct journal calls or changes you apply yourself, use `with active_task_scope(state):` from `donna.runtime.sessions`. Pass the saved `ConsistentState` and enter a new scope after saving a task change.
 - Supply every workflow input that has no default, even if the first operation never reads it. Use `donna run WORKFLOW --var NAME=VALUE`, repeating `--var` for each input.
 - Use the completion block in human and LLM requests. Keep the supplied request id and replace typed placeholders. Omit unused bracketed arguments and remove the brackets around any you supply.
@@ -21,13 +23,15 @@
   - If constructing `ActionRequestCell` directly, pass the assigned request id, request text, config path and ordered transitions. Import `ActionRequestCell`, `ActionTransition` and `ActionInput` from `donna.protocol`.
 - Import `LocalVariableShadowsWorkflowVariable` and `UndeclaredOperationInput` from `donna.machine.errors` in Python code that handles these validation errors.
 - Call `donna.runtime.sessions.start_workflow(artifact_id, inputs)` with a mapping from `VariableName` to text. Pass `{}` when supplying no inputs.
+  - To detect a rejected start at the depth limit, import `WorkflowDepthExceeded` from `donna.machine.errors` and check `result.is_err(WorkflowDepthExceeded)`. This also works for direct calls to `MutableState.start_workflow`.
+  - If a custom operation starts a child workflow, check the saved session for a failed operation before retrying. Donna may have saved the parent before rejecting the child.
 - If you provide a custom artifact cache, implement `load_section_for_view(section_id: ArtifactSectionId) -> Result[ArtifactSection]`.
   - Split the full ID with `split_artifact_section_id` from `donna.domain.artifact_ids`. Load the artifact with `load_for_view(parts.artifact_id)`, then pass the local ID to `artifact.get_section(parts.section_id)`. Propagate errors from both calls unchanged.
 - In Python, read `.id` and `.inputs_from` on a configured workflow `start_operation_id` or `donna.lib.output` `next_operation_id`. Even a bare id becomes an `AutomaticTransition` with an empty mapping.
 - Replace `ChangeAddTask` with `ChangeStartWorkflow(primary_section_id=primary_section_id, inputs=inputs)` from `donna.machine.changes`. Build the full ID of the validated workflow's primary section with `artifact_section_id(workflow.id, primary.id)` from `donna.domain.artifact_ids`. Pass only supplied inputs, mapped from `VariableName` to matching `VariableValue` objects. The machine reads defaults from the artifact cache when it starts the task.
   - To validate the workflow and its inputs, load the artifact with `caches.get().artifacts.load_for_view(artifact_id)` so the render mode matches startup. Pass the loaded `Artifact` and text or typed inputs to `prepare_workflow_start(workflow, inputs)` from `donna.machine.operations`. Handle the returned `Result[ChangeStartWorkflow]`.
-  - Include the change in the list your operation returns. For direct state calls, `MutableState.start_workflow(primary_section_id, inputs)` takes the same validated arguments as the change and returns `None`.
-  - When applying changes directly, use `@unwrap_to_error` from `llm_tool_cli.core.result` on the enclosing function returning `Result` to propagate lookup and journal failures.
+  - Include the change in the list your operation returns. For direct state calls, pass the same validated arguments to `MutableState.start_workflow(primary_section_id, inputs)`. Check its `Result[None]` and save the state only on success.
+  - When applying changes directly, use `@unwrap_to_error` from `llm_tool_cli.core.result` on the enclosing function returning `Result` to propagate depth, lookup and journal failures.
 - For invalid entry targets, check for `donna.workflows.invalid_transition_destination` with `field = "start_operation_id"`. This replaces the separate missing-section and `donna.workflows.wrong_start_operation` errors for a missing target.
 - Replace `task.context` and `unit.context` with `task.variables` and `unit.variables` in Python operations and directives. Use `VariableName` from `donna.domain.ids` as the key.
   - In directives, look up the name on the current work unit first, then on the task, when available. Use `variables.get(name)` and handle missing assignments before reading `.value` because Donna renders the whole workflow.
@@ -41,6 +45,7 @@
 
 ### Changes
 
+- Added `max_workflow_depth` to `donna.toml` and limited sessions to 32 unfinished workflows by default, including suspended parents.
 - Added `arguments_from` and `environment_from` to `donna.lib.run_script` to pass workflow and local values as script arguments and environment variables.
 - Added a separate `workflow_result` cell for declared workflow outputs. Made `finish` retryable when an output is missing or has the wrong type.
 - Added repeatable `--var NAME=VALUE` assignments to `donna continue` for retries. Donna checks all assignments together and keeps accepted values if the operation fails again.
