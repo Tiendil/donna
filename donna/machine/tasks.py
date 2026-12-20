@@ -25,8 +25,17 @@ class Task(BaseEntity):
     variables: VariableValues
 
     @classmethod
-    def build(cls, id: TaskId, workflow_id: ArtifactSectionId) -> "Task":
-        return cls(id=id, workflow_id=workflow_id, variables={})
+    def build(
+        cls,
+        id: TaskId,
+        workflow_id: ArtifactSectionId,
+        variables: Mapping[VariableName, VariableValue[object]] | None = None,
+    ) -> "Task":
+        return cls(
+            id=id,
+            workflow_id=workflow_id,
+            variables=copy.deepcopy(dict(variables)) if variables is not None else {},
+        )
 
 
 class WorkUnit(BaseEntity):

@@ -12,7 +12,7 @@ from donna.machine import errors as machine_errors
 from donna.machine.action_requests import ActionRequest
 from donna.machine.artifacts import Artifact, ArtifactSection
 from donna.machine.changes import Change, ChangeAddActionRequest
-from donna.machine.operations import OperationKind, OperationMeta
+from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
 from donna.machine.state import ConsistentState, MutableState
 from donna.machine.tasks import Task, WorkUnit
 from donna.runtime import sessions
@@ -249,7 +249,12 @@ class TestDetails:
 
 class TestStartWorkflow:
     def test_starts_primary_workflow_operation_runs_it_and_returns_details(self) -> None:
-        runtime_context = _context(primitive=_RequestActionOperation())
+        primary = _operation_section(id=START_SECTION_ID, primary=True).replace(meta=WorkflowMeta())
+        runtime_context = make.RuntimeServices(
+            state=MutableState.build().freeze(),
+            artifact=Artifact(id=ARTIFACT_ID, sections=[primary]),
+            primitive=_RequestActionOperation(),
+        )
 
         with make.services_scope(runtime_context):
             result = sessions.start_workflow(ARTIFACT_ID)

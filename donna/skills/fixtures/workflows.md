@@ -180,13 +180,14 @@ Only the H1 section can use `donna.lib.workflow`. It describes the whole workflo
 ```toml donna
 id = "primary"
 kind = "donna.lib.workflow"
-start_operation_id = "start"
+start_operation_id = { id = "start", inputs_from = { z = "y" } }
 
 [vars.x]
 default = "hello"
 
 [vars.y]
 type = "integer"
+default = 42
 
 [contract]
 inputs = ["x"]
@@ -198,11 +199,15 @@ Fields:
 
 - `id`: optional, defaults to `primary`.
 - `kind`: optional, defaults to `donna.lib.workflow`.
-- `start_operation_id`: optional local id of the operation to run first.
+- `start_operation_id` selects the first operation and optionally supplies its inputs.
 - `vars` holds optional workflow variable declarations.
 - `contract` lists the workflow's inputs and outputs.
 
-If `start_operation_id` is omitted, Donna uses the first H2 section. If the workflow has no H2 section and no explicit start operation, validation fails.
+Omit `start_operation_id` to enter the first H2 section without bindings.
+Use a bare id such as `start_operation_id = "start"` to select an operation without bindings.
+The destination must be an H2 operation in either case.
+In the example, `start` requires a local input `z` with no default.
+The binding `z = "y"` copies the value of workflow variable `y` into `z`.
 
 Write the H1 body as a concise summary. It is what `donna -p llm list` shows for the workflow.
 
@@ -218,10 +223,20 @@ Quote a name containing dots in the table heading, as in `[vars."a.b"]`.
 
 Each declaration can specify a `type`, a text `description` and a `default`.
 The supported types are `string`, `integer`, `float`, `decimal`, `date` and `datetime`.
-`x` uses the implicit `string` type and `y` has no default.
+`x` uses the implicit `string` type.
 Donna checks defaults when loading the workflow. Quote fractional decimal defaults, for example `default = "12.3400"`, to preserve precision.
 
-Donna validates the workflow contract.
+Donna initializes all workflow defaults once when it creates the task, including defaults for variables outside `contract.inputs`.
+The first operation can read these values with `donna.lib.task_variable`.
+Later visits keep the latest assignments.
+
+At workflow entry, every source in `inputs_from` must be a workflow input or have a default.
+The same rule applies when the first operation lists a workflow variable in `contract.inputs` without a binding.
+Validation accepts a declared workflow input without knowing its value.
+The CLI cannot supply startup values yet, so give each value needed at entry a default when using `donna run`.
+If a value is missing at execution, Donna leaves the workflow entry queued and the first operation unstarted.
+`donna continue` reuses the saved workflow values. Adding a workflow default only affects new tasks.
+If another workflow variable already holds the required value, bind the input to it in `start_operation_id.inputs_from` before running `donna continue`.
 
 ## Operation Sections
 
@@ -243,7 +258,7 @@ The same rules for names, types, descriptions and defaults apply as in H1.
 Two operations may each declare `[vars.z]`. Neither may declare it if the workflow already declares `z`, even without a default.
 
 In an operation, the optional `[contract]` table lists variables that can receive an assignment on entry.
-In this example, the workflow declares `x` and the operation declares `z`.
+With the H1 defaults above, `start` keeps the workflow value `x = "hello"` and receives `42` from `y` as its local input `z`.
 
 ```toml
 id = "start"
@@ -263,12 +278,12 @@ Only the workflow can declare `outputs`.
 
 Each visit has its own local values.
 Reusing a local name in two operations does not pass its value between them.
-Transitions from `run_script` and `output` initialize destination inputs and local defaults.
-Workflow startup and action completion still queue operations without these assignments.
+Workflow entry and transitions from `run_script` and `output` initialize destination inputs and local defaults.
+Action completion still queues operations without these assignments.
 
 ### Automatic Transitions
 
-For `run_script` and `output`, use a local operation id to continue without passing values, or a table with `id` and `inputs_from` to pass values.
+For workflow entry, `run_script` and `output`, use a local operation id to continue without passing values, or a table with `id` and `inputs_from` to pass values.
 Each key in `inputs_from` names a destination input. Its value names a variable in the current operation or workflow.
 The source and destination input must have the same type.
 Only a script can also use its built-in streams as sources.
@@ -276,8 +291,8 @@ Only a script can also use its built-in streams as sources.
 Supply a binding for each local input that has no default.
 If the destination lists a workflow variable in `contract.inputs`, you can omit its binding when the variable already has a value or a default.
 Donna reads all sources before assigning any inputs. An explicit binding needs a source value even if the destination has a default.
-If a source variable has no assigned value, `inputs_from` can read its declared default.
-Reading that default alone does not save it for `task_variable`.
+When an action queues an operation without initializing its locals, `inputs_from` can still read a local source's declared default.
+Reading that local default alone does not save it for `task_variable`.
 
 ### `request_action`
 
@@ -540,7 +555,7 @@ Ordinary output, including `output` and `finish` messages, is buffered until the
 Execution loop:
 
 1. Donna loads the artifact and performs the same checks as `validate` before starting at the primary workflow section.
-2. The workflow section queues the start operation.
+2. Donna initializes the workflow defaults. The workflow section prepares the entry bindings and queues the first operation with its local values.
 3. Donna executes queued work units for the current task.
 4. Deterministic operations can queue the next operation immediately.
 5. `request_action` creates an action request and pauses.

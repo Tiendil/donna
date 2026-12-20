@@ -21,6 +21,7 @@ from donna.machine.changes import (
     ChangeRemoveWorkUnit,
 )
 from donna.machine.context import execution_context
+from donna.machine.operations import WorkflowMeta, variable_defaults
 from donna.machine.tasks import Task, WorkUnit
 from donna.protocol import SessionStateCell
 
@@ -176,14 +177,17 @@ class MutableState(BaseState):
 
     @unwrap_to_error
     def start_workflow(self, full_operation_id: ArtifactSectionId) -> Result[None]:
+        """Start a validated workflow whose primary section has WorkflowMeta."""
         operation_parts = split_artifact_section_id(full_operation_id)
         assert operation_parts is not None
         artifact = caches.get().artifacts.load_for_view(operation_parts.artifact_id).unwrap()
         workflow = artifact.get_section(operation_parts.section_id).unwrap()
+        assert isinstance(workflow.meta, WorkflowMeta)
 
         output.get().journal(f"Start workflow `{workflow.title}`").unwrap()
 
-        changes = [ChangeAddTask(operation_id=full_operation_id)]
+        variables = variable_defaults(workflow.meta.vars)
+        changes = [ChangeAddTask(operation_id=full_operation_id, variables=variables)]
         self.apply_changes(changes)
         return Ok(None)
 

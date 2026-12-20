@@ -20,15 +20,17 @@ class TestChangeAddTask:
     def test_apply_to__adds_task_initial_work_unit_and_marks_started(self) -> None:
         state = make.mutable_state(started=False)
 
-        ChangeAddTask(operation_id=make.PRIMARY_OPERATION_ID).apply_to(state)
+        ChangeAddTask(operation_id=make.PRIMARY_OPERATION_ID, variables=make.variables(count=0)).apply_to(state)
 
         assert state.started
         assert len(state.tasks) == 1
         assert state.tasks[0].id == "T-1-b"
+        assert state.tasks[0].variables == make.variables(count=0)
         assert len(state.work_units) == 1
         assert state.work_units[0].id == "WU-2-c"
         assert state.work_units[0].task_id == state.tasks[0].id
         assert state.work_units[0].operation_id == make.PRIMARY_OPERATION_ID
+        assert state.work_units[0].variables == {}
 
 
 class TestChangeFinishTask:

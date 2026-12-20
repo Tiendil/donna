@@ -211,11 +211,12 @@ class TestValidate:
         assert not result.stderr
         records = helpers.json_lines(result.stdout)
         diagnostics = [record for record in records if record.get("type") == "error"]
-        assert [
-            record["artifact_id"]
-            for record in diagnostics
-            if record["code"] == "donna.workflows.wrong_start_operation"
-        ] == artifact_ids
+        assert [record["artifact_id"] for record in diagnostics] == artifact_ids
+        for error in diagnostics:
+            assert error["code"] == "donna.workflows.invalid_transition_destination"
+            assert error["section_id"] == "workflow"
+            assert error["field"] == "start_operation_id"
+            assert error["destination_id"] == "missing"
         process.assert_called_once()
         assert process.call_args.args[1].message == records[0]["message"]
         assert "type" not in process.call_args.args[1].attributes

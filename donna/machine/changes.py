@@ -44,11 +44,13 @@ class ChangeAddWorkUnit(Change):
 
 class ChangeAddTask(Change):
     operation_id: ArtifactSectionId
+    variables: VariableValues = pydantic.Field(default_factory=dict)
 
     def apply_to(self, state: "MutableState") -> None:
         task = Task.build(
             state.next_task_id(),
             workflow_id=self.operation_id,
+            variables=self.variables,
         )
 
         state.add_task(task)

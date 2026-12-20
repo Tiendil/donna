@@ -7,7 +7,7 @@ from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from pydantic_core import InitErrorDetails
 
 from donna.core import errors as core_errors
-from donna.domain.artifact_ids import ArtifactId, artifact_section_id
+from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import SectionId, VariableName
 from donna.machine.artifacts import (
     Artifact,
@@ -19,7 +19,15 @@ from donna.machine.artifacts import (
     VariableConfig,
 )
 from donna.machine.errors import ArtifactValidationError
-from donna.machine.operations import FsmMode, OperationMeta, WorkflowMeta
+from donna.machine.operations import (
+    AutomaticTransition,
+    FsmMode,
+    NamedTransition,
+    OperationMeta,
+    WorkflowMeta,
+    prepare_transition,
+    validate_transition,
+)
 from donna.machine.primitives import Primitive
 from donna.workspaces import markdown
 from donna.workspaces.markdown_parser import MarkdownSectionMixin
@@ -67,13 +75,6 @@ class WorkflowOutsideH1(ArtifactValidationError):
         "If the H2 inherits its kind, check `defaults.tail_section_kind` in `donna.toml`.",
     ]
     section_title: str
-
-
-class WrongStartOperation(ArtifactValidationError):
-    code: str = "donna.workflows.wrong_start_operation"
-    message: str = "Can not find the start operation `{error.start_operation_id}` in the workflow."
-    ways_to_fix: list[str] = ["Ensure that the artifact contains the section with the specified start operation ID."]
-    start_operation_id: SectionId
 
 
 class StartOperationMissing(ArtifactValidationError):
@@ -153,7 +154,7 @@ class WorkflowContractConfig(InputContractConfig):
 
 
 class WorkflowConfig(ArtifactSectionConfig):
-    start_operation_id: SectionId | None = None
+    start_operation_id: AutomaticTransition | None = None
     vars: dict[VariableName, VariableConfig] = pydantic.Field(default_factory=dict)
     contract: WorkflowContractConfig = pydantic.Field(default_factory=WorkflowContractConfig)
 
@@ -228,49 +229,35 @@ class Workflow(MarkdownSectionMixin, Primitive):
     def execute_section(
         self, task: "Task", unit: "WorkUnit", artifact: Artifact, section_id: SectionId
     ) -> Result[list["Change"]]:
-        from donna.machine.changes import ChangeAddWorkUnit
-
         section = artifact.get_section(section_id).unwrap()
-        start_operation_id = self._resolve_start_operation_id(artifact, section).unwrap()
-        full_id = artifact_section_id(artifact.id, start_operation_id)
+        transition = self._resolve_start_transition(artifact, section).unwrap()
+        validate_transition(artifact, section, transition, extra_sources={}).unwrap()
+        return prepare_transition(artifact, task, unit, transition, extra_sources={}, workflow_updates={})
 
-        return Ok([ChangeAddWorkUnit(task_id=task.id, operation_id=full_id)])
-
-    def _resolve_start_operation_id(
-        self,
-        artifact: Artifact,
-        section: ArtifactSection,
-    ) -> Result[SectionId]:
+    @staticmethod
+    def _resolve_start_transition(artifact: Artifact, section: ArtifactSection) -> Result[NamedTransition]:
         if not isinstance(section.meta, WorkflowMeta):
             return Err([WorkflowSectionNotWorkflow(artifact_id=artifact.id, section_id=section.id)])
 
-        if section.meta.start_operation_id is not None:
-            return Ok(section.meta.start_operation_id)
-
-        for tail_section in artifact.sections:
-            if tail_section.primary:
-                continue
-
-            return Ok(tail_section.id)
-
-        return Err([StartOperationMissing(artifact_id=artifact.id, section_id=section.id)])
+        route = section.meta.start_operation_id
+        if route is None:
+            first = next((tail for tail in artifact.sections if not tail.primary), None)
+            if first is None:
+                return Err([StartOperationMissing(artifact_id=artifact.id, section_id=section.id)])
+            route = AutomaticTransition(id=first.id, inputs_from={})
+        return Ok(("start_operation_id", route))
 
     @unwrap_to_error
     def validate_section(self, artifact: Artifact, section_id: SectionId) -> Result[None]:
         section = artifact.get_section(section_id).unwrap()
-        start_operation_id = self._resolve_start_operation_id(artifact, section).unwrap()
+        transition = self._resolve_start_transition(artifact, section).unwrap()
 
         workflow_meta = cast(WorkflowMeta, section.meta)
         self._validate_variables(artifact, workflow_meta).unwrap()
+        validate_transition(artifact, section, transition, extra_sources={}).unwrap()
 
-        start_operation_result = artifact.get_section(start_operation_id)
-        if start_operation_result.is_err():
-            error = WrongStartOperation(
-                artifact_id=artifact.id, section_id=section_id, start_operation_id=start_operation_id
-            )
-            return Err([*start_operation_result.unwrap_err(), error])
-
-        return self._validate_transitions(artifact, section_id, start_operation_id)
+        _, route = transition
+        return self._validate_transitions(artifact, section_id, route.id)
 
     @staticmethod
     def _validate_variables(artifact: Artifact, workflow_meta: WorkflowMeta) -> Result[None]:  # noqa: CCR001

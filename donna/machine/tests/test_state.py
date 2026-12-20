@@ -11,9 +11,10 @@ from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.variable_types import DecimalType, StringType
 from donna.machine import errors as machine_errors
+from donna.machine.artifacts import VariableConfig
 from donna.machine.changes import Change, ChangeSetTaskVariable
 from donna.machine.context import ExecutionContext, execution_context
-from donna.machine.operations import OperationKind
+from donna.machine.operations import OperationKind, WorkflowMeta
 from donna.machine.state import ConsistentState, MutableState
 from donna.machine.tasks import Task, WorkUnit
 from donna.machine.tests import make
@@ -212,7 +213,7 @@ class TestMutableState:
 
     def test_start_workflow__creates_task_and_initial_work_unit(self) -> None:
         state = MutableState.build()
-        artifact = make.artifact()
+        artifact = make.artifact([make.artifact_section(primary=True, meta=WorkflowMeta())])
         machine_context = MachineServices(artifact=artifact, state=state.freeze())
 
         with services_scope(machine_context):
@@ -230,6 +231,20 @@ class TestMutableState:
         assert [
             cell.model_dump(include={"message", "actor_id"}) for cell in machine_context.output.journal_records
         ] == [{"message": "Start workflow `Workflow`", "actor_id": "human"}]
+
+    def test_start_workflow__initializes_defaults_only_on_the_new_task(self) -> None:
+        parent = make.task().replace(variables=make.variables(label="parent"))
+        state = make.mutable_state(tasks=[parent], last_id=2)
+        meta = WorkflowMeta(vars={VariableName("label"): VariableConfig(default="child")})
+        artifact = make.artifact([make.artifact_section(primary=True, meta=meta)])
+
+        with services_scope(MachineServices(artifact=artifact, state=state.freeze())):
+            state.start_workflow(make.PRIMARY_OPERATION_ID).unwrap()
+
+        previous, current = state.tasks
+        assert previous.variables == make.variables(label="parent")
+        assert current.variables == make.variables(label="child")
+        assert state.work_units[0].variables == {}
 
     def test_finish_workflow__removes_task_and_logs_workflow_title(self) -> None:
         task = make.task()

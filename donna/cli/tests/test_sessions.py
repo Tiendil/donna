@@ -42,6 +42,46 @@ class TestStatus:
 
 
 class TestRun:
+    def test_workflow_entry_renders_workflow_defaults_and_first_visit_values(self, tmp_path: pathlib.Path) -> None:
+        config_path = helpers.write_config(tmp_path)
+        path = tmp_path / "workflows/review.donna.md"
+        path.parent.mkdir()
+        path.write_text(
+            """# Review
+```toml donna
+start_operation_id = { id = "finish", inputs_from = { number = "pr" } }
+[vars.pr]
+type = "integer"
+default = 42
+[vars.repository]
+default = "team/project"
+```
+
+## Finish
+```toml donna
+id = "finish"
+kind = "donna.lib.finish"
+[vars.number]
+type = "integer"
+[vars.attempt]
+type = "integer"
+default = 0
+[contract]
+inputs = ["number", "attempt"]
+```
+{{ donna.lib.task_variable("repository") }} #{{ donna.lib.task_variable("number") }}
+Attempt {{ donna.lib.task_variable("attempt") }}
+""",
+            encoding="utf-8",
+        )
+
+        result = helpers.invoke(["--config", str(config_path), "-p", "automation", "run", str(path)])
+
+        assert result.exit_code == 0, result.exception
+        message, status = [record for record in helpers.json_lines(result.stdout) if "content" in record]
+        assert message["content"] == "team/project #42\nAttempt 0\n"
+        assert status["tasks"] == 0
+
     @pytest.fixture
     def report_workflow(self, tmp_path: pathlib.Path) -> pathlib.Path:
         path = tmp_path / "workflows/report.donna.md"

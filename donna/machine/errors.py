@@ -128,7 +128,7 @@ class ArtifactValidationError(EnvironmentError):
 class InvalidTransitionDestination(ArtifactValidationError):
     code: str = "donna.workflows.invalid_transition_destination"
     message: str = (
-        "Operation `{error.section_id}` uses `{error.field}` to enter `{error.destination_id}`, "
+        "Section `{error.section_id}` uses `{error.field}` to enter `{error.destination_id}`, "
         "which is not an operation in this workflow."
     )
     ways_to_fix: list[str] = ["Use the id of an existing H2 operation in this workflow."]
@@ -139,7 +139,7 @@ class InvalidTransitionDestination(ArtifactValidationError):
 class InvalidTransitionBinding(ArtifactValidationError):
     code: str = "donna.workflows.invalid_transition_binding"
     message: str = (
-        "Operation `{error.section_id}` uses `{error.field}` to enter `{error.destination_id}`. "
+        "Section `{error.section_id}` uses `{error.field}` to enter `{error.destination_id}`. "
         "Invalid binding for input `{error.input_name}`. {error.reason}"
     )
     ways_to_fix: list[str] = [
@@ -154,12 +154,14 @@ class InvalidTransitionBinding(ArtifactValidationError):
 class UnassignedTransitionSource(ArtifactValidationError):
     code: str = "donna.workflows.unassigned_transition_source"
     message: str = (
-        "Operation `{error.section_id}` cannot follow `{error.field}` to `{error.destination_id}`. "
+        "Section `{error.section_id}` cannot follow `{error.field}` to `{error.destination_id}`. "
         "Input `{error.input_name}` needs a value from unassigned variable `{error.variable_name}`."
     )
     ways_to_fix: list[str] = [
-        "Assign the variable before this transition or bind the input to a variable with a value.",
-        "Retrying with `donna continue` runs the operation again and can repeat its external effects.",
+        "Bind the input to a variable that has a value when the transition runs.",
+        "For workflow entry, set defaults before starting the workflow. "
+        "`donna continue` reuses saved values and cannot supply missing startup values.",
+        "Retrying a script with `donna continue` runs it again and can repeat its external effects.",
     ]
     field: str
     destination_id: SectionId

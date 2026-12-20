@@ -36,6 +36,17 @@ class TestTask:
 
         assert task.variables == {}
 
+    def test_build__copies_initial_values_for_each_workflow(self, mocker: MockerFixture) -> None:
+        name = VariableName("items")
+        items = [1]
+        variables = {name: VariableValue[object](type=mocker.Mock(spec=VariableType), value=items)}
+
+        task = Task.build(id=make.TASK_ID, workflow_id=make.PRIMARY_OPERATION_ID, variables=variables)
+        items.append(2)
+
+        assert variables[name].value == [1, 2]
+        assert task.variables[name].value == [1]
+
 
 class TestWorkUnit:
     def test_build__uses_empty_variables_by_default(self) -> None:

@@ -1,6 +1,5 @@
 import enum
-from collections.abc import Mapping, Set
-from typing import cast
+from collections.abc import Mapping, Sequence, Set
 
 import pydantic
 from llm_tool_cli.core.entities import BaseEntity
@@ -56,13 +55,35 @@ class AutomaticTransition(BaseEntity):
 type NamedTransition = tuple[str, AutomaticTransition]
 
 
-class WorkflowMeta(ArtifactSectionMeta):
-    """Declarations can have different value types. Only format values parsed by the corresponding type."""
+class VariableScopeMeta(ArtifactSectionMeta):
+    """Variables declared by a section and inputs it accepts on entry."""
 
-    start_operation_id: SectionId | None = None
     vars: VariableDeclarations = pydantic.Field(default_factory=dict)
     inputs: list[VariableName] = pydantic.Field(default_factory=list)
+
+    def bindings_to_check(
+        self, destination_inputs: Sequence[VariableName], route: AutomaticTransition
+    ) -> Mapping[VariableName, VariableName]:
+        """Return the input-to-source mapping for validation. Only explicit bindings assign values."""
+        return route.inputs_from
+
+    def local_values(self, visit_values: VariableValues) -> VariableValues:
+        """Return local sources for this transition. Workflow values live on the task."""
+        return {}
+
+
+class WorkflowMeta(VariableScopeMeta):
+    """Declarations can have different value types. Only format values parsed by the corresponding type."""
+
+    start_operation_id: AutomaticTransition | None = None
     outputs: list[VariableName] = pydantic.Field(default_factory=list)
+
+    def bindings_to_check(
+        self, destination_inputs: Sequence[VariableName], route: AutomaticTransition
+    ) -> Mapping[VariableName, VariableName]:
+        # At entry, unbound workflow inputs must already have startup values.
+        implicit = {name: name for name in destination_inputs if name in self.vars}
+        return implicit | route.inputs_from
 
 
 class OperationConfig(ArtifactSectionConfig):
@@ -71,13 +92,14 @@ class OperationConfig(ArtifactSectionConfig):
     contract: InputContractConfig = pydantic.Field(default_factory=InputContractConfig)
 
 
-class OperationMeta(ArtifactSectionMeta):
+class OperationMeta(VariableScopeMeta):
     """Pass vars=config.vars and inputs=config.contract.inputs when building metadata for workflow validation."""
 
     fsm_mode: FsmMode = FsmMode.normal
     allowed_transitions: set[SectionId]
-    vars: VariableDeclarations = pydantic.Field(default_factory=dict)
-    inputs: list[VariableName] = pydantic.Field(default_factory=list)
+
+    def local_values(self, visit_values: VariableValues) -> VariableValues:
+        return variable_defaults(self.vars) | visit_values
 
 
 @unwrap_to_error
@@ -94,10 +116,11 @@ def validate_transition(
     *,
     extra_sources: Mapping[VariableName, VariableTypeName],
 ) -> Result[None]:
-    """Check a source operation's route against the workflow and operation declarations.
+    """Check a route from a section with VariableScopeMeta to an operation.
 
     The caller pairs the routing field name with its transition and supplies the types of any
-    extra sources. Their names must be distinct from workflow and source operation variables.
+    extra sources. Only operations can supply extra sources. Their names must be distinct
+    from workflow and source operation variables.
     """
     field, route = transition
     target = artifact.get_section(route.id)
@@ -108,7 +131,7 @@ def validate_transition(
         )
         return Err([error])
 
-    operation = cast(OperationMeta, source.meta)
+    assert isinstance(source.meta, VariableScopeMeta)
     workflow_vars = _workflow_variables(artifact).unwrap()
 
     problems = {
@@ -116,8 +139,8 @@ def validate_transition(
         for name in destination.inputs
         if name in destination.vars and destination.vars[name].default is None and name not in route.inputs_from
     }
-    for name, variable in route.inputs_from.items():
-        reason = _binding_problem(operation, destination, workflow_vars, extra_sources, name, variable)
+    for name, variable in source.meta.bindings_to_check(destination.inputs, route).items():
+        reason = _binding_problem(source.meta, destination, workflow_vars, extra_sources, name, variable)
         if reason is not None:
             problems[name] = reason
 
@@ -139,7 +162,7 @@ def validate_transition(
 
 
 def _binding_problem(
-    operation: OperationMeta,
+    source: VariableScopeMeta,
     destination: OperationMeta,
     workflow_vars: VariableDeclarations,
     extra_sources: Mapping[VariableName, VariableTypeName],
@@ -151,19 +174,19 @@ def _binding_problem(
     target = destination.vars.get(name, workflow_vars.get(name))
     if target is None:
         return "The destination operation or workflow must declare this input."
-    local = operation.vars.get(variable)
-    declaration = workflow_vars.get(variable, local)
+    declared_here = source.vars.get(variable)
+    declaration = workflow_vars.get(variable, declared_here)
     source_type = declaration.type.name if declaration is not None else extra_sources.get(variable)
     if source_type is None:
-        return f"Source `{variable}` must be a visible variable or an output of the current operation."
+        return f"Source `{variable}` is not visible in the source section."
     if source_type != target.type.name:
         return f"Source `{variable}` has type `{source_type}` but this input has type `{target.type.name}`."
-    if local is not None and local.default is None and variable not in operation.inputs:
-        return f"Give local source `{variable}` a default or list it in `contract.inputs` and supply it on entry."
+    if declared_here is not None and declared_here.default is None and variable not in source.inputs:
+        return f"Give `{variable}` a default or list it in the source section's `contract.inputs` and supply a value."
     return None
 
 
-def _defaults(declarations: VariableDeclarations) -> VariableValues:
+def variable_defaults(declarations: VariableDeclarations) -> VariableValues:
     return {
         name: VariableValue(type=var.type, value=var.default)
         for name, var in declarations.items()
@@ -212,25 +235,28 @@ def prepare_transition(
 ) -> Result[list[Change]]:
     """Return changes for a validated transition without mutating the task or current visit.
 
-    The caller supplies the referenced extra sources with their declared types and validates
-    the targets and types of workflow_updates. All bindings read the same pending updates.
+    unit.operation_id must identify the source section passed to validate_transition.
+    At workflow entry this is the primary workflow section.
+
+    The task already holds its startup values, including workflow defaults. The caller supplies
+    the referenced extra sources with their declared types and validates the targets and types
+    of workflow_updates. All bindings read the same pending updates.
     """
     _, route = transition
     parts = split_artifact_section_id(unit.operation_id)
     assert parts is not None
     source = artifact.get_section(parts.section_id).unwrap()
-    operation = cast(OperationMeta, source.meta)
-    destination = cast(OperationMeta, artifact.get_section(route.id).unwrap().meta)
-    defaults = _defaults(_workflow_variables(artifact).unwrap())
+    assert isinstance(source.meta, VariableScopeMeta)
+    destination = artifact.get_section(route.id).unwrap().meta
+    assert isinstance(destination, OperationMeta)
 
     # Read every binding from the same snapshot, including pending workflow assignments.
-    sources = defaults | _defaults(operation.vars) | task.variables | unit.variables
+    sources = task.variables | source.meta.local_values(unit.variables)
     sources.update(extra_sources)
     sources.update(workflow_updates)
 
-    local_values = _defaults(destination.vars)
-    updates = {name: defaults[name] for name in destination.inputs if name in defaults and name not in task.variables}
-    updates.update(workflow_updates)
+    local_values = variable_defaults(destination.vars)
+    updates = dict(workflow_updates)
     assigned = local_values.keys() | task.variables.keys() | updates.keys()
     _validate_input_values(source, destination, transition, sources, assigned).unwrap()
 
