@@ -1,3 +1,4 @@
+from collections import deque
 from collections.abc import Iterator
 
 import pytest
@@ -11,7 +12,7 @@ from donna.domain.entities import VariableValue
 from donna.domain.errors import InvalidVariableText
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import IntegerType, StringType
-from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
+from donna.machine.artifacts import Artifact, ArtifactSection, AutomaticTransition, VariableConfig
 from donna.machine.errors import (
     ArtifactSectionNotFound,
     InvalidOperationInputValue,
@@ -26,6 +27,8 @@ from donna.machine.errors import (
     NoActionDestinations,
     NoPendingRetry,
     PrimitiveNotAvailable,
+    RunWorkflowInvalidOutput,
+    RunWorkflowMissingInput,
     UnassignedTransitionSource,
     UndeclaredOperationInput,
     UndeclaredRetryVariable,
@@ -36,28 +39,35 @@ from donna.machine.errors import (
     WorkflowSectionNotWorkflow,
 )
 from donna.machine.operations import (
-    AutomaticTransition,
     FsmMode,
     OperationConfig,
     OperationMeta,
     VariableScopeMeta,
+    WorkflowCallMeta,
     WorkflowMeta,
     _action_destination_meta,
     _operation_entry_changes,
     _parse_input,
     _parse_operation_inputs,
+    _queue_workflow_calls,
     _resolve_action_destination,
+    _workflow_output_errors,
     get_workflow_meta,
     prepare_action_transition,
     prepare_retry_assignments,
+    prepare_return_to_caller,
     prepare_transition,
+    prepare_workflow_return,
     prepare_workflow_start,
     resolve_action_destinations,
+    validate_artifacts,
     validate_transition,
+    validate_workflow_call,
     variable_defaults,
 )
 from donna.machine.primitives import Primitive
 from donna.machine.state import MutableState
+from donna.machine.tasks import ReturnToCaller, ReturnToCli
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, native_values, services_scope
 from donna.workspaces.tests.fixtures import default_workspace_config
@@ -117,36 +127,18 @@ def transition_artifact(*inputs: str) -> Artifact:
     return make.artifact([workflow, source, destination])
 
 
-class TestAutomaticTransition:
-    def test_model_validate__bare_id_has_no_bindings(self) -> None:
-        transition = AutomaticTransition.model_validate("review")
-
-        assert transition.id == SectionId("review")
-        assert transition.inputs_from == {}
-
-    def test_model_validate__parses_destination_inputs_and_source_names(self) -> None:
-        transition = AutomaticTransition.model_validate({"id": "review", "inputs_from": {"message": "report"}})
-
-        assert transition.id == SectionId("review")
-        assert transition.inputs_from == {VariableName("message"): VariableName("report")}
-
-    @pytest.mark.parametrize(
-        "invalid",
-        [
-            {"id": "review"},
-            {"inputs_from": {}},
-            {"id": "review", "inputs_from": {}, "extra": 1},
-            {"id": "review", "inputs_from": ["report"]},
-            {"id": "review", "inputs_from": {" bad": "report"}},
-            {"id": "review", "inputs_from": {"message": "bad "}},
-        ],
-    )
-    def test_model_validate__rejects_invalid_transition_tables(self, invalid: dict[str, object]) -> None:
-        with pytest.raises(ValidationError):
-            AutomaticTransition.model_validate(invalid)
-
-
 class TestVariableScopeMeta:
+    def test_provides_value__requires_a_default_or_input(self) -> None:
+        supplied, defaulted, absent = map(VariableName, ("supplied", "defaulted", "absent"))
+        scope = VariableScopeMeta(
+            vars={supplied: VariableConfig(), defaulted: VariableConfig(default=""), absent: VariableConfig()},
+            inputs=[supplied],
+        )
+
+        assert scope.provides_value(supplied)
+        assert scope.provides_value(defaulted)
+        assert not scope.provides_value(absent)
+
     def test_bindings_to_check__only_includes_explicit_bindings(self) -> None:
         report, message = VariableName("report"), VariableName("message")
         scope = VariableScopeMeta(vars={report: VariableConfig()})
@@ -161,6 +153,17 @@ class TestVariableScopeMeta:
 
 
 class TestWorkflowMeta:
+    def test_required_inputs__skips_defaults_and_private_variables_in_contract_order(self) -> None:
+        x, y, z, private = map(VariableName, ("x", "y", "z", "private"))
+        count = VariableConfig.model_validate({"type": "integer"})
+        text = VariableConfig()
+        meta = WorkflowMeta(
+            vars={x: text, y: VariableConfig(default=""), z: count, private: VariableConfig()},
+            inputs=[z, y, x],
+        )
+
+        assert list(meta.required_inputs()) == [(z, count), (x, text)]
+
     def test_bindings_to_check__adds_only_implicit_workflow_reads_without_changing_the_route(self) -> None:
         report, summary = VariableName("report"), VariableName("summary")
         workflow = WorkflowMeta(vars={report: VariableConfig(), summary: VariableConfig()})
@@ -385,6 +388,245 @@ class TestGetWorkflowMeta:
         ]
 
 
+_CHILD_ID = ArtifactId("@/workflows/child.donna.md")
+
+
+def _call(
+    name: str,
+    owner: ArtifactId = make.ARTIFACT_ID,
+    *,
+    outputs_to: dict[str, str],
+    inputs_from: dict[str, str] | None = None,
+) -> ArtifactSection:
+    route = AutomaticTransition.model_validate({"id": "next", "inputs_from": inputs_from or {}})
+    meta = WorkflowCallMeta(
+        workflow_id=_CHILD_ID,
+        outputs_to={VariableName(key): VariableName(value) for key, value in outputs_to.items()},
+        vars={VariableName("local"): VariableConfig(), VariableName("label"): VariableConfig(default="default")},
+        next_operation_id=route,
+        allowed_transitions=[route.id],
+    )
+    return make.artifact_section(id=SectionId(name), artifact_id=owner, meta=meta)
+
+
+def _child(meta: WorkflowMeta | None, *operations: ArtifactSection) -> Artifact:
+    primary = make.artifact_section(artifact_id=_CHILD_ID, primary=True, meta=meta)
+    return Artifact(id=_CHILD_ID, sections=[primary, *operations])
+
+
+class TestWorkflowCallMeta:
+    def test_provides_value__includes_mapped_locals_without_inputs_or_defaults(self) -> None:
+        local = VariableName("local")
+        mapped = _call("call", outputs_to={"result": "local"}).meta
+        ignored = _call("call", outputs_to={}).meta
+        assert isinstance(mapped, WorkflowCallMeta)
+        assert isinstance(ignored, WorkflowCallMeta)
+
+        assert mapped.provides_value(local)
+        assert mapped.provides_value(VariableName("label"))
+        assert not ignored.provides_value(local)
+
+
+class TestWorkflowOutputErrors:
+    @pytest.mark.parametrize(
+        ("bindings", "invalid"),
+        [
+            ({"missing": "result"}, "missing"),
+            ({"x": "unknown"}, "x"),
+            ({"x": "count"}, "x"),
+            ({"x": "local", "y": "local"}, "y"),
+            ({"x": "result", "y": "result"}, "y"),
+        ],
+    )
+    def test_identifies_invalid_output_and_target(self, bindings: dict[str, str], invalid: str) -> None:
+        call = _call("call", outputs_to=bindings)
+        output_types = {VariableName(key): StringType.name for key in ("x", "y")}
+        variables = {
+            VariableName("result"): VariableConfig(),
+            VariableName("count"): VariableConfig.model_validate({"type": "integer"}),
+        }
+
+        [error] = _workflow_output_errors(call, variables, output_types)
+
+        assert isinstance(error, RunWorkflowInvalidOutput)
+        assert error.artifact_id == make.ARTIFACT_ID
+        assert error.section_id == call.id
+        assert error.workflow_id == _CHILD_ID
+        assert error.output_name == invalid
+        assert error.variable_name == bindings[invalid]
+        assert error.reason
+
+
+class TestValidateWorkflowCall:
+    def test_accepts_selected_outputs_into_both_scopes_with_only_defaulted_child_inputs(self) -> None:
+        x, y, z = map(VariableName, "xyz")
+        call = _call("call", outputs_to={"x": "local", "y": "result"})
+        parent = WorkflowMeta(vars={VariableName("result"): VariableConfig()})
+        caller = make.artifact([make.artifact_section(primary=True, meta=parent), call])
+        child = _child(
+            WorkflowMeta(vars={key: VariableConfig(default="") for key in (x, y, z)}, inputs=[x], outputs=[x, y, z])
+        )
+
+        assert validate_workflow_call(caller, call, child).is_ok()
+
+    def test_rejects_a_declared_variable_outside_the_child_output_list(self) -> None:
+        call = _call("call", outputs_to={"private": "local"})
+        caller = make.artifact([make.artifact_section(primary=True, meta=WorkflowMeta()), call])
+        child = _child(WorkflowMeta(vars={VariableName("private"): VariableConfig(default="private")}))
+
+        [error] = validate_workflow_call(caller, call, child).unwrap_err()
+
+        assert isinstance(error, RunWorkflowInvalidOutput)
+        assert error.output_name == "private"
+        assert error.variable_name == "local"
+
+    def test_rejects_non_workflow_primary_section(self) -> None:
+        child = _child(None)
+        call = _call("call", outputs_to={})
+        caller = make.artifact([make.artifact_section(primary=True, meta=WorkflowMeta()), call])
+
+        assert validate_workflow_call(caller, call, child).unwrap_err() == [
+            WorkflowSectionNotWorkflow(artifact_id=child.id, section_id=make.PRIMARY_SECTION_ID)
+        ]
+
+
+class TestQueueWorkflowCalls:
+    def test_propagates_child_lookup_failure_without_queueing_an_artifact(self) -> None:
+        failure = EnvironmentError(code="unavailable", message="Cannot load workflow")
+        pending: deque[Artifact] = deque()
+
+        with services_scope(MachineServices(artifact_error=[failure])):
+            result = _queue_workflow_calls(make.artifact([_call("call", outputs_to={})]), pending)
+
+        assert result.unwrap_err() == [failure]
+        assert not pending
+
+
+class TestValidateArtifacts:
+    def test_checks_every_call_and_visits_a_shared_recursive_child_once_even_after_input_errors(self) -> None:
+        x = VariableName("x")
+        required = WorkflowMeta(vars={x: VariableConfig()}, inputs=[x])
+        first = _call("first", outputs_to={})
+        second = _call("second", outputs_to={})
+        recursive = _call("again", _CHILD_ID, outputs_to={})
+        caller = make.artifact([make.artifact_section(primary=True, meta=WorkflowMeta()), first, second])
+        child = _child(required, recursive)
+
+        with services_scope(MachineServices(artifact=child, primitive=Primitive())):
+            result = validate_artifacts([caller])
+
+        assert result.unwrap_err() == [
+            RunWorkflowMissingInput(
+                artifact_id=section.artifact_id,
+                section_id=section.id,
+                workflow_id=_CHILD_ID,
+                variable_name=x,
+                variable_type=StringType.name,
+            )
+            for section in (first, second, recursive)
+        ]
+
+
+def _return_artifact(*, source: str = "local") -> Artifact:
+    call = _call("call", outputs_to={"summary": "report", "text": "local"}, inputs_from={"copy": source})
+    workflow = WorkflowMeta(vars={VariableName(key): VariableConfig() for key in ("report", "pending")})
+    destination = OperationMeta(
+        allowed_transitions=[],
+        vars={VariableName("copy"): VariableConfig(default="fallback")},
+        inputs=[VariableName("report"), VariableName("copy")],
+    )
+    return make.artifact(
+        [
+            make.artifact_section(primary=True, meta=workflow),
+            call,
+            make.artifact_section(id=make.SECONDARY_SECTION_ID, meta=destination),
+        ]
+    )
+
+
+class TestPrepareReturnToCaller:
+    def test_counts_mapped_outputs_for_implicit_and_explicit_inputs(self) -> None:
+        artifact = _return_artifact()
+        call = artifact.get_section(SectionId("call")).unwrap()
+        task = make.task()
+        unit = make.work_unit(operation_id=artifact_section_id(artifact.id, call.id))
+
+        target = prepare_return_to_caller(artifact, call, task, unit.visit).unwrap()
+
+        assert target.caller == unit.visit
+        assert target.outputs_to == {"summary": "report", "text": "local"}
+        assert target.next_operation_id.inputs_from == {"copy": "local"}
+        assert task.variables == unit.visit.variables == {}
+
+    def test_unassigned_explicit_source_fails_even_with_a_destination_default(self) -> None:
+        artifact = _return_artifact(source="pending")
+        call = artifact.get_section(SectionId("call")).unwrap()
+        unit = make.work_unit(operation_id=artifact_section_id(artifact.id, call.id))
+
+        [error] = prepare_return_to_caller(artifact, call, make.task(), unit.visit).unwrap_err()
+
+        assert isinstance(error, UnassignedTransitionSource)
+        assert error.section_id == call.id
+        assert error.input_name == "copy"
+        assert error.variable_name == "pending"
+
+
+class TestPrepareWorkflowReturn:
+    def test_rechecks_that_saved_bindings_supply_the_local_used_by_the_transition(self) -> None:
+        artifact = _return_artifact()
+        unit = make.work_unit(operation_id=artifact_section_id(artifact.id, "call"))
+        saved = ReturnToCaller(
+            caller=unit.visit,
+            outputs_to={VariableName("summary"): VariableName("report")},
+            next_operation_id=AutomaticTransition.model_validate({"id": "next", "inputs_from": {"copy": "local"}}),
+        )
+
+        with services_scope(MachineServices(artifact=artifact)):
+            [error] = prepare_workflow_return(make.task(), saved, make.variables(summary="ready")).unwrap_err()
+
+        assert isinstance(error, InvalidTransitionBinding)
+        assert error.input_name == "copy"
+        assert error.section_id == "call"
+
+    def test_reads_saved_bindings_from_the_same_snapshot_before_overwriting_the_workflow_value(self) -> None:
+        artifact = _return_artifact()
+        unit = make.work_unit(
+            operation_id=artifact_section_id(artifact.id, "call"), variables=make.variables(label="visit")
+        )
+        task = make.task().replace(variables=make.variables(report="previous"))
+        saved = ReturnToCaller(
+            caller=unit.visit,
+            outputs_to={VariableName("text"): VariableName("report")},
+            next_operation_id=AutomaticTransition.model_validate(
+                {"id": "next", "inputs_from": {"report": "label", "copy": "report"}}
+            ),
+        )
+
+        with services_scope(MachineServices(artifact=artifact)):
+            changes = prepare_workflow_return(task, saved, make.variables(text="", summary="ignored")).unwrap()
+
+        assert native_values(task.variables) == {"report": "previous"}
+        state = make.mutable_state(tasks=[task])
+        state.apply_changes(changes)
+        assert native_values(state.tasks[0].variables) == {"report": "visit"}
+        [queued] = state.work_units
+        assert queued.visit.task_id == task.id
+        assert queued.visit.operation_id == make.SECONDARY_OPERATION_ID
+        assert native_values(queued.visit.variables) == {"copy": ""}
+
+    def test_failure_to_reload_the_caller_preserves_the_original_error(self) -> None:
+        failure = EnvironmentError(code="unavailable", message="Cannot load caller")
+        unit = make.work_unit(operation_id=artifact_section_id(make.ARTIFACT_ID, "call"))
+        target = ReturnToCaller(
+            caller=unit.visit, outputs_to={}, next_operation_id=AutomaticTransition.model_validate("next")
+        )
+
+        with services_scope(MachineServices(artifact_error=[failure])):
+            result = prepare_workflow_return(make.task(), target, {})
+
+        assert result.unwrap_err() == [failure]
+
+
 class TestPrepareWorkflowStart:
     @pytest.fixture(autouse=True)
     def machine_context(self) -> Iterator[MachineServices]:
@@ -419,6 +661,7 @@ class TestPrepareWorkflowStart:
 
         assert change.primary_section_id == make.PRIMARY_OPERATION_ID
         assert change.inputs == {}
+        assert isinstance(change.return_to, ReturnToCli)
         state = machine_context.caches.state.load().unwrap().mutator()
         assert state == MutableState.build()
         assert machine_context.output.journal_records == []
@@ -621,8 +864,8 @@ class TestOperationEntryChanges:
         state.apply_changes(changes)
 
         assert state.tasks[0].variables == make.variables(pending="workflow")
-        [visit] = state.work_units
-        assert visit.variables == make.variables(message="local", attempt=0)
+        [queued] = state.work_units
+        assert queued.visit.variables == make.variables(message="local", attempt=0)
 
 
 class TestPrepareActionTransition:
@@ -639,7 +882,7 @@ class TestPrepareActionTransition:
         state = make.mutable_state(tasks=[task])
         state.apply_changes(changes)
         assert state.tasks[0].variables == make.variables(report="new")
-        assert state.work_units[0].variables == make.variables(attempt=51)
+        assert state.work_units[0].visit.variables == make.variables(attempt=51)
 
     def test_propagates_artifact_lookup_failure(self) -> None:
         failure = EnvironmentError(code="unavailable", message="Cannot load workflow")
@@ -670,11 +913,12 @@ class TestPrepareRetryAssignments:
         with services_scope(MachineServices(artifact=artifact)):
             changes = prepare_retry_assignments(unit, assignments).unwrap()
 
-        assert unit.variables == make.variables(message="saved", attempt=9)
+        assert unit.visit.variables == make.variables(message="saved", attempt=9)
         state = make.mutable_state(tasks=[task], work_units=[unit])
         state.apply_changes(changes)
         assert state.tasks[0].variables == make.variables(report="current", pending=" a=b ")
-        assert state.work_units == [unit.replace(variables=make.variables(message="saved", copy="", attempt=51))]
+        expected = unit.visit.replace(variables=make.variables(message="saved", copy="", attempt=51))
+        assert state.work_units == [unit.replace(visit=expected)]
 
     def test_workflow_entry_updates_the_task_without_creating_locals(self) -> None:
         unit = make.work_unit().replace(awaiting_retry=True)
@@ -685,7 +929,7 @@ class TestPrepareRetryAssignments:
 
         state.apply_changes(changes)
         assert state.tasks[0].variables == make.variables(pending="value")
-        assert state.work_units[0].variables == {}
+        assert state.work_units[0].visit.variables == {}
 
     @pytest.mark.parametrize(("section", "name"), [("workflow", "attempt"), ("next", "incoming"), ("next", "unknown")])
     def test_rejects_names_outside_the_failed_visit(self, section: str, name: str) -> None:
@@ -695,7 +939,7 @@ class TestPrepareRetryAssignments:
             result = prepare_retry_assignments(unit, {VariableName(name): "1"})
 
         assert result.unwrap_err() == [
-            UndeclaredRetryVariable(operation_id=unit.operation_id, variable_name=VariableName(name))
+            UndeclaredRetryVariable(operation_id=unit.visit.operation_id, variable_name=VariableName(name))
         ]
 
     def test_checks_a_local_override_against_its_declared_type_before_changing_any_value(self) -> None:
@@ -706,10 +950,10 @@ class TestPrepareRetryAssignments:
             [error] = prepare_retry_assignments(unit, assignments).unwrap_err()
 
         assert isinstance(error, InvalidOperationInputValue)
-        assert error.operation_id == unit.operation_id
+        assert error.operation_id == unit.visit.operation_id
         assert error.variable_name == VariableName("attempt")
         assert error.variable_type == IntegerType.name
-        assert unit.variables == {}
+        assert unit.visit.variables == {}
 
     def test_propagates_workflow_lookup_failure(self) -> None:
         failure = EnvironmentError(code="unavailable", message="Cannot load workflow")
@@ -925,13 +1169,18 @@ class TestPrepareTransition:
         route = AutomaticTransition.model_validate({"id": "next", "inputs_from": {"message": "report"}})
 
         changes = prepare_transition(
-            artifact, task, make.work_unit(), ("start_operation_id", route), extra_sources={}, workflow_updates={}
+            artifact,
+            task,
+            make.work_unit().visit,
+            ("start_operation_id", route),
+            extra_sources={},
+            workflow_updates={},
         ).unwrap()
 
         state = make.mutable_state(tasks=[task])
         state.apply_changes(changes)
         assert state.tasks[0].variables == make.variables(report="current")
-        assert state.work_units[0].variables == make.variables(message="current", attempt=0)
+        assert state.work_units[0].visit.variables == make.variables(message="current", attempt=0)
 
     def test_all_bindings_read_the_same_pending_values_before_assigning_inputs(self) -> None:
         artifact = transition_artifact("report", "message", "copy")
@@ -947,7 +1196,7 @@ class TestPrepareTransition:
         changes = prepare_transition(
             artifact,
             task,
-            unit,
+            unit.visit,
             ("goto", route),
             extra_sources=make.variables(generated="replacement"),
             workflow_updates=updates,
@@ -958,10 +1207,10 @@ class TestPrepareTransition:
         state = make.mutable_state(tasks=[task])
         state.apply_changes(changes)
         assert native_values(state.tasks[0].variables) == {"report": "replacement"}
-        [visit] = state.work_units
-        assert visit.operation_id == make.SECONDARY_OPERATION_ID
-        assert native_values(visit.variables) == {"message": "published", "copy": "", "attempt": 0}
-        assert visit.variables[VariableName("attempt")].type.name == IntegerType.name
+        [queued] = state.work_units
+        assert queued.visit.operation_id == make.SECONDARY_OPERATION_ID
+        assert native_values(queued.visit.variables) == {"message": "published", "copy": "", "attempt": 0}
+        assert queued.visit.variables[VariableName("attempt")].type.name == IntegerType.name
 
     def test_keeps_workflow_values_and_applies_defaults_to_a_fresh_visit(self) -> None:
         artifact = transition_artifact("report", "message", "attempt")
@@ -971,13 +1220,15 @@ class TestPrepareTransition:
         )
         route = AutomaticTransition.model_validate({"id": "next", "inputs_from": {"message": "label"}})
 
-        changes = prepare_transition(artifact, task, unit, ("goto", route), extra_sources={}, workflow_updates={})
+        changes = prepare_transition(
+            artifact, task, unit.visit, ("goto", route), extra_sources={}, workflow_updates={}
+        )
 
         state = make.mutable_state(tasks=[task])
         state.apply_changes(changes.unwrap())
         assert native_values(state.tasks[0].variables) == {"report": "existing"}
         assert state.tasks[0].variables[VariableName("report")].type.name == StringType.name
-        assert native_values(state.work_units[0].variables) == {"message": "", "attempt": 0}
+        assert native_values(state.work_units[0].visit.variables) == {"message": "", "attempt": 0}
 
     @pytest.mark.parametrize(("name", "bindings"), [("report", {}), ("message", {"message": "report"})])
     def test_does_not_restore_missing_workflow_values_from_declaration_defaults(
@@ -989,7 +1240,7 @@ class TestPrepareTransition:
         route = AutomaticTransition.model_validate({"id": "next", "inputs_from": bindings})
 
         [error] = prepare_transition(
-            artifact, task, unit, ("goto", route), extra_sources={}, workflow_updates={}
+            artifact, task, unit.visit, ("goto", route), extra_sources={}, workflow_updates={}
         ).unwrap_err()
 
         assert isinstance(error, UnassignedTransitionSource)
@@ -1007,7 +1258,12 @@ class TestPrepareTransition:
         route = AutomaticTransition.model_validate({"id": "next", "inputs_from": bindings})
 
         result = prepare_transition(
-            artifact, task, unit, ("goto", route), extra_sources={}, workflow_updates=make.variables(report="new")
+            artifact,
+            task,
+            unit.visit,
+            ("goto", route),
+            extra_sources={},
+            workflow_updates=make.variables(report="new"),
         )
 
         [error] = result.unwrap_err()

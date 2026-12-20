@@ -1,4 +1,7 @@
 import pytest
+from llm_tool_cli.core.errors import EnvironmentError
+from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
+from pytest_mock import MockerFixture
 
 from donna.domain.ids import VariableName
 from donna.domain.internal_ids import TaskId, WorkUnitId
@@ -6,6 +9,7 @@ from donna.machine.artifacts import VariableConfig
 from donna.machine.changes import (
     ChangeAddActionRequest,
     ChangeAddWorkUnit,
+    ChangeEmitWorkflowResult,
     ChangeFinishTask,
     ChangeMarkWorkUnitAwaitingRetry,
     ChangeRemoveActionRequest,
@@ -16,6 +20,7 @@ from donna.machine.changes import (
     ChangeStartWorkflow,
 )
 from donna.machine.operations import WorkflowMeta
+from donna.machine.tasks import OperationVisit, ReturnToCli
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, services_scope
 from donna.workspaces.tests.fixtures import default_workspace_config
@@ -37,14 +42,16 @@ class TestChangeStartWorkflow:
         parent = make.task().replace(variables=make.variables(x=42, y="parent"))
         state = make.mutable_state(tasks=[parent], last_id=2)
         artifact = make.artifact([make.artifact_section(primary=True, meta=workflow)])
-        change = ChangeStartWorkflow(primary_section_id=make.PRIMARY_OPERATION_ID, inputs={x: parent.variables[x]})
+        change = ChangeStartWorkflow(
+            primary_section_id=make.PRIMARY_OPERATION_ID, inputs={x: parent.variables[x]}, return_to=ReturnToCli()
+        )
 
         with services_scope(MachineServices(artifact=artifact, state=state.freeze())):
             change.apply_to(state)
 
         previous, current = state.tasks
         assert current.variables == make.variables(x=42, y="child")
-        assert state.work_units[0].variables == {}
+        assert state.work_units[0].visit.variables == {}
         state.apply_changes([ChangeSetTaskVariable(task_id=current.id, name=x, value=make.variable(7))])
         assert current.variables == make.variables(x=7, y="child")
         assert previous.variables == make.variables(x=42, y="parent")
@@ -66,28 +73,51 @@ class TestChangeFinishTask:
         ] == [{"message": "Finish workflow `Workflow`", "actor_id": "human"}]
 
 
+class TestChangeEmitWorkflowResult:
+    def test_apply_to__propagates_the_delivery_failure(self, mocker: MockerFixture) -> None:
+        state = make.mutable_state()
+        services = MachineServices()
+        error = EnvironmentError(code="unavailable", message="Output unavailable")
+        mocker.patch.object(services.output, "emit", return_value=Err([error]))
+        change = ChangeEmitWorkflowResult(outputs=make.variables(message="ready"))
+
+        @unwrap_to_error
+        def deliver() -> Result[None]:
+            change.apply_to(state)
+            return Ok(None)
+
+        with services_scope(services):
+            assert deliver().unwrap_err() == [error]
+
+
 class TestChangeAddWorkUnit:
     def test_apply_to__adds_work_unit_with_next_id(self) -> None:
         state = make.mutable_state(last_id=2)
+        visit = OperationVisit(task_id=make.TASK_ID, operation_id=make.SECONDARY_OPERATION_ID, variables={})
 
-        ChangeAddWorkUnit(task_id=make.TASK_ID, operation_id=make.SECONDARY_OPERATION_ID).apply_to(state)
+        ChangeAddWorkUnit(visit=visit).apply_to(state)
 
-        assert len(state.work_units) == 1
-        assert state.work_units[0].id == "WU-3-d"
-        assert state.work_units[0].task_id == make.TASK_ID
-        assert state.work_units[0].operation_id == make.SECONDARY_OPERATION_ID
+        [unit] = state.work_units
+        assert unit.id == "WU-3-d"
+        assert unit.visit == visit
 
     def test_apply_to__keeps_variables_local_to_the_new_visit(self) -> None:
         task = make.task()
         state = make.mutable_state(tasks=[task])
-        ChangeAddWorkUnit(
+        visit = OperationVisit(
             task_id=task.id, operation_id=make.SECONDARY_OPERATION_ID, variables=make.variables(message="  fix this\n")
-        ).apply_to(state)
-        ChangeAddWorkUnit(task_id=task.id, operation_id=make.SECONDARY_OPERATION_ID).apply_to(state)
+        )
+        change = ChangeAddWorkUnit(visit=visit)
+        state.apply_changes([change, change])
 
         first, second = state.work_units
-        assert first.variables[VariableName("message")].value == "  fix this\n"
-        assert second.variables == {}
+        update = ChangeSetWorkUnitVariable(
+            work_unit_id=second.id, name=VariableName("message"), value=make.variable("new")
+        )
+        update.apply_to(state)
+
+        assert visit.variables == first.visit.variables == make.variables(message="  fix this\n")
+        assert second.visit.variables == make.variables(message="new")
         assert state.tasks[0].variables == {}
 
 
@@ -153,8 +183,8 @@ class TestChangeSetWorkUnitVariable:
         change = ChangeSetWorkUnitVariable(work_unit_id=second.id, name=VariableName("x"), value=make.variable(3))
         change.apply_to(state)
 
-        assert state.work_units[0].variables == make.variables(x=1)
-        assert state.work_units[1].variables == make.variables(x=3, y="keep")
+        assert state.work_units[0].visit.variables == make.variables(x=1)
+        assert state.work_units[1].visit.variables == make.variables(x=3, y="keep")
 
 
 class TestChangeSetTaskVariable:

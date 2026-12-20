@@ -95,6 +95,7 @@ Workflows MUST describe:
 
   - `request_action`.
   - `run_script`.
+  - `run_workflow`.
   - `output`.
   - `finish`.
 

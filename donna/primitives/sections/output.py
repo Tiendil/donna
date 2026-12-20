@@ -6,10 +6,9 @@ from llm_tool_cli.protocol import cell_shortcuts
 
 from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import SectionId
-from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta
+from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta, AutomaticTransition
 from donna.machine.errors import ArtifactValidationError
 from donna.machine.operations import (
-    AutomaticTransition,
     OperationConfig,
     OperationKind,
     OperationMeta,
@@ -76,7 +75,7 @@ class Output(MarkdownTailSectionMixin, OperationKind):
         changes = prepare_transition(
             artifact,
             task,
-            unit,
+            unit.visit,
             ("next_operation_id", meta.next_operation_id),
             extra_sources={},
             workflow_updates={},

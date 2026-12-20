@@ -13,11 +13,11 @@ from pytest_mock import MockerFixture
 
 from donna.domain.ids import VariableName
 from donna.domain.variable_types import StringType
-from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
+from donna.machine.artifacts import Artifact, ArtifactSection, AutomaticTransition, VariableConfig
 from donna.machine.changes import Change, ChangeAddWorkUnit, ChangeSetTaskVariable
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.errors import UnassignedTransitionSource
-from donna.machine.operations import AutomaticTransition, FsmMode, OperationMeta, WorkflowMeta, variable_defaults
+from donna.machine.operations import FsmMode, OperationMeta, WorkflowMeta, variable_defaults
 from donna.machine.tasks import Task
 from donna.machine.tests import make as machine_make
 from donna.machine.tests.helpers import MachineServices, native_values, services_scope
@@ -575,7 +575,9 @@ class TestRunScript:
             services_scope(machine_context),
             execution_context.scope(
                 ExecutionContext(
-                    current_task_id=unit.task_id, current_work_unit_id=unit.id, current_operation_id=unit.operation_id
+                    current_task_id=unit.visit.task_id,
+                    current_work_unit_id=unit.id,
+                    current_operation_id=unit.visit.operation_id,
                 )
             ),
         ):
@@ -609,7 +611,7 @@ class TestRunScript:
         assert changes[1].value.type.name == StringType.name
         assert changes[1].value.value == "\tstderr "
         assert isinstance(changes[2], ChangeAddWorkUnit)
-        assert changes[2].operation_id == machine_make.ARTIFACT_ID + ":other"
+        assert changes[2].visit.operation_id == machine_make.ARTIFACT_ID + ":other"
 
     def test_execute_section__reads_published_values_before_overwriting_workflow_input(self, tmp_path: Path) -> None:
         task = machine_make.task().replace(variables=machine_make.variables(result="previous"))
@@ -619,10 +621,10 @@ class TestRunScript:
         state.apply_changes(changes)
 
         assert native_values(state.tasks[0].variables) == {"result": "diagnostics"}
-        [visit] = state.work_units
-        assert visit.operation_id == make.operation_id("done")
-        assert native_values(visit.variables) == {"message": "report", "stdout": ""}
-        assert visit.variables[VariableName("message")].type.name == StringType.name
+        [queued] = state.work_units
+        assert queued.visit.operation_id == make.operation_id("done")
+        assert native_values(queued.visit.variables) == {"message": "report", "stdout": ""}
+        assert queued.visit.variables[VariableName("message")].type.name == StringType.name
 
     @pytest.mark.parametrize(
         ("output", "message", "result"),
@@ -636,7 +638,7 @@ class TestRunScript:
 
         state.apply_changes(execute_transfer(tmp_path, task, exit_code=0, output=output).unwrap())
 
-        assert state.work_units[0].variables[VariableName("message")].value == message
+        assert state.work_units[0].visit.variables[VariableName("message")].value == message
         assert state.tasks[0].variables[VariableName("result")].value == result
 
     def test_execute_section__ignores_invalid_utf8_on_an_unselected_route(self, tmp_path: Path) -> None:
@@ -647,7 +649,7 @@ class TestRunScript:
         state.apply_changes(changes)
 
         assert native_values(state.tasks[0].variables) == {"result": ""}
-        assert state.work_units[0].operation_id == make.operation_id("stop")
+        assert state.work_units[0].visit.operation_id == make.operation_id("stop")
 
     @pytest.mark.parametrize(
         ("output", "stream"),

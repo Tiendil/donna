@@ -17,7 +17,7 @@ from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.variable_types import DecimalType, IntegerType, StringType
 from donna.machine import errors as machine_errors
 from donna.machine.action_requests import ActionRequest
-from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
+from donna.machine.artifacts import Artifact, ArtifactSection, AutomaticTransition, VariableConfig
 from donna.machine.changes import (
     Change,
     ChangeAddActionRequest,
@@ -29,7 +29,7 @@ from donna.machine.changes import (
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
 from donna.machine.state import ConsistentState, MutableState, _record_failure, run_work_units
-from donna.machine.tasks import Task, WorkUnit
+from donna.machine.tasks import ReturnToCaller, ReturnToCli, Task, WorkflowReturn, WorkUnit
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, native_values, services_scope
 from donna.protocol import ActionRequestCell, SessionStateCell, WorkflowResultCell
@@ -58,6 +58,7 @@ class TestBaseState:
         state = make.mutable_state(tasks=[parent, child], work_units=[make.work_unit(task_id=parent.id)])
 
         assert not state.has_work()
+        assert state.status_cell().queued_work_units == 1
         state.remove_task(child.id)
         assert state.has_work()
         state.remove_work_unit(make.WORK_UNIT_ID)
@@ -89,6 +90,16 @@ class TestBaseState:
 
         assert state.get_task(parent.id) == parent
         assert state.get_task(child.id) == child
+
+    def test_get_work_unit__resolves_active_and_suspended_visits_by_id(self) -> None:
+        parent = make.task()
+        child = make.task(id=TaskId("T-3-d"))
+        waiting = make.work_unit(task_id=parent.id)
+        active = make.work_unit(id=WorkUnitId("WU-4-e"), task_id=child.id)
+        state = make.mutable_state(tasks=[parent, child], work_units=[waiting, active])
+
+        assert state.get_work_unit(waiting.id) == waiting
+        assert state.get_work_unit(active.id) == active
 
     def test_get_action_request__returns_matching_request(self) -> None:
         request = make.action_request()
@@ -206,7 +217,7 @@ class TestConsistentState:
         assert saved.type.name == DecimalType.name
         assert isinstance(saved.value, Decimal)
         assert saved.value.as_tuple() == amount.as_tuple()
-        local = restored.mutator().work_units[0].variables
+        local = restored.mutator().work_units[0].visit.variables
         assert local[VariableName("label")].type.name == StringType.name
         assert native_values(local) == {"label": "12.3400", "message": "  fix this\r\n"}
 
@@ -305,9 +316,9 @@ class TestMutableState:
         assert state.action_requests == []
         assert len(state.work_units) == 1
         assert state.work_units[0].id == "WU-3-d"
-        assert state.work_units[0].task_id == task.id
-        assert state.work_units[0].operation_id == make.SECONDARY_OPERATION_ID
-        assert state.work_units[0].variables == make.variables(attempt=0, label="private")
+        assert state.work_units[0].visit.task_id == task.id
+        assert state.work_units[0].visit.operation_id == make.SECONDARY_OPERATION_ID
+        assert state.work_units[0].visit.variables == make.variables(attempt=0, label="private")
         assert task.variables == make.variables(result="")
         assert [
             cell.model_dump(include={"message", "actor_id"}) for cell in completion_context.output.journal_records
@@ -337,9 +348,9 @@ class TestMutableState:
         assert state.tasks[1].variables == {}
         assert state.action_requests == [child_request]
         [unit] = state.work_units
-        assert unit.task_id == parent.id
-        assert unit.operation_id == make.SECONDARY_OPERATION_ID
-        assert unit.variables == make.variables(attempt=2, label="private")
+        assert unit.visit.task_id == parent.id
+        assert unit.visit.operation_id == make.SECONDARY_OPERATION_ID
+        assert unit.visit.variables == make.variables(attempt=2, label="private")
         [record] = completion_context.output.journal_records
         assert record.current_task_id == parent.id
         assert record.current_work_unit_id == outer.current_work_unit_id
@@ -387,17 +398,18 @@ class TestMutableState:
         machine_context = MachineServices(artifact=make.artifact([primary]), state=state.freeze())
 
         with services_scope(machine_context):
-            state.start_workflow(make.PRIMARY_OPERATION_ID, {}).unwrap()
+            state.start_workflow(make.PRIMARY_OPERATION_ID, {}, return_to=ReturnToCli()).unwrap()
 
         assert state.started
         [task] = state.tasks
         assert task.id == make.TASK_ID
         assert task.workflow_id == make.PRIMARY_OPERATION_ID
+        assert isinstance(task.return_to, ReturnToCli)
         [unit] = state.work_units
         assert unit.id == make.WORK_UNIT_ID
-        assert unit.task_id == task.id
-        assert unit.operation_id == make.PRIMARY_OPERATION_ID
-        assert unit.variables == {}
+        assert unit.visit.task_id == task.id
+        assert unit.visit.operation_id == make.PRIMARY_OPERATION_ID
+        assert unit.visit.variables == {}
         assert [
             cell.model_dump(include={"message", "actor_id"}) for cell in machine_context.output.journal_records
         ] == [{"message": "Start workflow `Workflow`", "actor_id": "human"}]
@@ -411,7 +423,7 @@ class TestMutableState:
         config = workspace_config.Config(max_workflow_depth=WorkflowDepth(limit))
 
         with services_scope(services), workspace_config.config.scope(config):
-            [error] = state.start_workflow(make.PRIMARY_OPERATION_ID, {}).unwrap_err()
+            [error] = state.start_workflow(make.PRIMARY_OPERATION_ID, {}, return_to=ReturnToCli()).unwrap_err()
 
         assert isinstance(error, machine_errors.WorkflowDepthExceeded)
         assert error.workflow_id == make.PRIMARY_OPERATION_ID
@@ -447,7 +459,7 @@ class TestMutableState:
         machine_context = MachineServices(artifact=make.artifact([primary, *operations]), state=state.freeze())
 
         with services_scope(machine_context):
-            [error] = state.start_workflow(make.PRIMARY_OPERATION_ID, {}).unwrap_err()
+            [error] = state.start_workflow(make.PRIMARY_OPERATION_ID, {}, return_to=ReturnToCli()).unwrap_err()
 
         assert error == expected_error
         assert state == MutableState.build()
@@ -493,12 +505,92 @@ class TestMutableState:
         assert list(result.outputs) == [y, x]
         assert result.outputs == make.variables(y=0, x="")
 
-    def test_finish_workflow__invalid_output_keeps_task_and_emits_nothing(self) -> None:
+    @pytest.mark.usefixtures("default_workspace_config")
+    def test_execute_next_work_unit__resumes_from_the_childs_saved_call_after_reload(
+        self, mocker: MockerFixture
+    ) -> None:
+        parent = make.task().replace(variables=make.variables(x="parent"))
+        unit = make.work_unit(
+            operation_id=artifact_section_id(make.ARTIFACT_ID, "call"), variables=make.variables(label="saved")
+        )
+        state = make.mutable_state(tasks=[parent], work_units=[unit], last_id=2)
+        services = MachineServices(
+            artifact=make.recursive_workflow(), primitive=_StateOperation(), state=state.freeze()
+        )
+        target = ReturnToCaller(
+            caller=unit.visit,
+            outputs_to={VariableName("x"): VariableName("x")},
+            next_operation_id=AutomaticTransition.model_validate({"id": "next", "inputs_from": {"copy": "label"}}),
+        )
+        change = ChangeStartWorkflow(primary_section_id=make.PRIMARY_OPERATION_ID, inputs={}, return_to=target)
+        execute = mocker.patch.object(_StateOperation, "execute_section", return_value=Ok([change]))
+
+        with services_scope(services):
+            state.execute_next_work_unit().unwrap()
+            restored = ConsistentState.from_json(state.freeze().to_json()).mutator()
+            waiting, child = restored.tasks
+            assert waiting == parent
+            assert child.return_to == target
+            [entry] = restored.work_units
+            assert entry.visit.task_id == child.id
+            assert entry.visit.operation_id == make.PRIMARY_OPERATION_ID
+            execute.return_value = Ok([ChangeFinishTask(task_id=child.id)])
+            restored.execute_next_work_unit().unwrap()
+
+        [resumed] = restored.tasks
+        assert resumed.id == parent.id
+        assert resumed.variables == make.variables(x="child")
+        [queued] = restored.work_units
+        assert queued.visit.task_id == parent.id
+        assert queued.visit.operation_id == make.SECONDARY_OPERATION_ID
+        assert queued.visit.variables == make.variables(copy="saved")
+        assert services.output.cells == []
+
+    def test_finish_workflow__failed_transition_preserves_the_child_and_all_caller_values(self) -> None:
+        parent = make.task().replace(variables=make.variables(x="parent"))
+        unit = make.work_unit(operation_id=artifact_section_id(make.ARTIFACT_ID, "call"))
+        target = ReturnToCaller(
+            caller=unit.visit,
+            outputs_to={VariableName("x"): VariableName("x")},
+            next_operation_id=AutomaticTransition.model_validate({"id": "next", "inputs_from": {"copy": "pending"}}),
+        )
+        child = make.task(id=TaskId("T-3-d")).replace(variables=make.variables(x="child"), return_to=target)
+        finish = make.work_unit(id=WorkUnitId("WU-4-e"), task_id=child.id, operation_id=make.SECONDARY_OPERATION_ID)
+        state = make.mutable_state(tasks=[parent, child], work_units=[finish], last_id=4)
+        before = state.freeze()
+        services = MachineServices(artifact=make.recursive_workflow(), state=before)
+
+        @unwrap_to_error
+        def finish_child() -> Result[None]:
+            state.finish_workflow(child.id)
+            return Ok(None)
+
+        with services_scope(services):
+            [error] = finish_child().unwrap_err()
+
+        assert isinstance(error, machine_errors.UnassignedTransitionSource)
+        assert error.input_name == "copy"
+        assert error.variable_name == "pending"
+        assert state.freeze() == before
+        assert services.output.cells == services.output.journal_records == []
+
+    @pytest.mark.parametrize(
+        "return_to",
+        [
+            ReturnToCli(),
+            ReturnToCaller(
+                caller=make.work_unit(operation_id=artifact_section_id(make.ARTIFACT_ID, "call")).visit,
+                outputs_to={},
+                next_operation_id=AutomaticTransition.model_validate("next"),
+            ),
+        ],
+    )
+    def test_finish_workflow__invalid_output_keeps_task_and_emits_nothing(self, return_to: WorkflowReturn) -> None:
         x, y = VariableName("x"), VariableName("y")
         meta = WorkflowMeta(vars={x: VariableConfig(), y: VariableConfig()}, outputs=[x, y])
         workflow = make.artifact_section(primary=True, meta=meta)
-        task = make.task().replace(variables=make.variables(x="ready", y=1))
-        state = make.mutable_state(tasks=[task])
+        task = make.task(id=TaskId("T-3-d")).replace(variables=make.variables(x="ready", y=1), return_to=return_to)
+        state = make.mutable_state(tasks=[make.task(), task])
         before = state.freeze()
         services = MachineServices(artifact=make.artifact([workflow]), state=before)
 
@@ -535,7 +627,7 @@ class TestMutableState:
         assert state.work_units == []
         assert native_values(state.tasks[0].variables) == {
             "execution": ExecutionContext(
-                current_task_id=task.id, current_work_unit_id=unit.id, current_operation_id=unit.operation_id
+                current_task_id=task.id, current_work_unit_id=unit.id, current_operation_id=unit.visit.operation_id
             ).to_json()
         }
         assert not execution_context.is_set()
@@ -554,7 +646,7 @@ class TestMutableState:
         )
         changes = [
             ChangeFinishTask(task_id=child.id),
-            ChangeStartWorkflow(primary_section_id=child.workflow_id, inputs={}),
+            ChangeStartWorkflow(primary_section_id=child.workflow_id, inputs={}, return_to=ReturnToCli()),
         ]
         mocker.patch.object(_StateOperation, "execute_section", return_value=Ok(changes))
 

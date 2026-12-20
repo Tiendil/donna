@@ -3,15 +3,19 @@ from llm_tool_cli.core.errors import EnvironmentError
 from llm_tool_cli.core.result import Ok, Result
 from pytest_mock import MockerFixture
 
+from donna.domain.artifact_ids import artifact_section_id
 from donna.domain.entities import VariableType, VariableValue
 from donna.domain.ids import VariableName
 from donna.domain.internal_ids import TaskId, WorkUnitId
+from donna.machine.artifacts import AutomaticTransition
 from donna.machine.changes import Change, ChangeSetTaskVariable
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.operations import OperationKind
-from donna.machine.tasks import Task, WorkUnit
+from donna.machine.state import MutableState
+from donna.machine.tasks import OperationVisit, ReturnToCaller, ReturnToCli, Task, WorkUnit
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, native_values, services_scope
+from donna.protocol import WorkflowResultCell
 
 
 class _VariableSettingOperation(OperationKind):
@@ -30,9 +34,76 @@ class _VariableSettingOperation(OperationKind):
         )
 
 
+class TestReturnToCli:
+    def test_prepare_return__empty_outputs_require_no_changes(self) -> None:
+        assert ReturnToCli().prepare_return(make.mutable_state(), {}).unwrap() == []
+
+    def test_prepare_return__defers_delivery_until_the_changes_are_applied(self) -> None:
+        state = make.mutable_state()
+        services = MachineServices()
+        outputs = make.variables(count=0, message="")
+
+        with services_scope(services):
+            changes = ReturnToCli().prepare_return(state, outputs).unwrap()
+            assert services.output.cells == []
+            state.apply_changes(changes)
+
+        [result] = services.output.cells
+        assert isinstance(result, WorkflowResultCell)
+        assert result.outputs == outputs
+
+
+class TestReturnToCaller:
+    @pytest.fixture
+    def target(self) -> ReturnToCaller:
+        return ReturnToCaller(
+            caller=OperationVisit(
+                task_id=make.TASK_ID, operation_id=artifact_section_id(make.ARTIFACT_ID, "call"), variables={}
+            ),
+            outputs_to={VariableName("x"): VariableName("x")},
+            next_operation_id=AutomaticTransition.model_validate({"id": "next", "inputs_from": {"copy": "x"}}),
+        )
+
+    @pytest.fixture
+    def state(self, target: ReturnToCaller) -> MutableState:
+        caller = make.task()
+        child = make.task(id=TaskId("T-3-d")).replace(return_to=target)
+        active = make.work_unit(id=WorkUnitId("WU-4-e"), task_id=child.id)
+        return make.mutable_state(tasks=[caller, child], work_units=[active], last_id=4)
+
+    def test_prepare_return__queues_the_callers_next_visit_only_when_applied(
+        self, target: ReturnToCaller, state: MutableState
+    ) -> None:
+        before = state.freeze()
+        [active] = before.work_units
+
+        with services_scope(MachineServices(artifact=make.recursive_workflow(), state=before)):
+            changes = target.prepare_return(state, make.variables(x="ready")).unwrap()
+            assert state.freeze() == before
+            state.apply_changes(changes)
+
+        remaining, resumed = state.work_units
+        assert remaining == active
+        assert resumed.visit.task_id == make.TASK_ID
+        assert resumed.visit.operation_id == make.SECONDARY_OPERATION_ID
+        assert resumed.visit.variables == make.variables(copy="ready")
+
+    def test_prepare_return__preserves_the_saved_visit_and_propagates_the_caller_load_error(
+        self, target: ReturnToCaller, state: MutableState
+    ) -> None:
+        before = state.freeze()
+        failure = EnvironmentError(code="unavailable", message="Cannot load caller")
+
+        with services_scope(MachineServices(artifact_error=[failure], state=before)):
+            result = target.prepare_return(state, make.variables(x="ready"))
+
+        assert result.unwrap_err() == [failure]
+        assert state.freeze() == before
+
+
 class TestTask:
     def test_build__creates_empty_variables(self) -> None:
-        task = Task.build(id=TaskId("T-1-b"), workflow_id=make.PRIMARY_OPERATION_ID)
+        task = Task.build(id=TaskId("T-1-b"), workflow_id=make.PRIMARY_OPERATION_ID, return_to=ReturnToCli())
 
         assert task.variables == {}
 
@@ -41,7 +112,9 @@ class TestTask:
         items = [1]
         variables = {name: VariableValue[object](type=mocker.Mock(spec=VariableType), value=items)}
 
-        task = Task.build(id=make.TASK_ID, workflow_id=make.PRIMARY_OPERATION_ID, variables=variables)
+        task = Task.build(
+            id=make.TASK_ID, workflow_id=make.PRIMARY_OPERATION_ID, variables=variables, return_to=ReturnToCli()
+        )
         items.append(2)
 
         assert variables[name].value == [1, 2]
@@ -49,30 +122,28 @@ class TestTask:
 
 
 class TestWorkUnit:
-    def test_build__uses_empty_variables_by_default(self) -> None:
-        unit = WorkUnit.build(
-            id=WorkUnitId("WU-1-b"),
-            task_id=TaskId("T-1-b"),
-            operation_id=make.PRIMARY_OPERATION_ID,
-        )
+    def test_build__creates_a_work_unit_without_a_pending_retry(self) -> None:
+        visit = OperationVisit(task_id=make.TASK_ID, operation_id=make.PRIMARY_OPERATION_ID, variables={})
 
-        assert unit.variables == {}
+        unit = WorkUnit.build(id=make.WORK_UNIT_ID, visit=visit)
+
+        assert unit.visit == visit
+        assert not unit.awaiting_retry
 
     def test_build__deep_copies_variable_values(self, mocker: MockerFixture) -> None:
         name = VariableName("items")
         items = [1]
         variable = VariableValue[object](type=mocker.Mock(spec=VariableType), value=items)
 
-        unit = WorkUnit.build(
-            id=WorkUnitId("WU-1-b"),
-            task_id=TaskId("T-1-b"),
-            operation_id=make.PRIMARY_OPERATION_ID,
-            variables={name: variable},
+        visit = OperationVisit(
+            task_id=make.TASK_ID, operation_id=make.PRIMARY_OPERATION_ID, variables={name: variable}
         )
+
+        unit = WorkUnit.build(id=make.WORK_UNIT_ID, visit=visit)
         items.append(2)
 
-        assert variable.value == [1, 2]
-        assert unit.variables[name].value == [1]
+        assert visit.variables[name].value == [1, 2]
+        assert unit.visit.variables[name].value == [1]
 
     @pytest.mark.parametrize(
         "outer",
@@ -106,14 +177,16 @@ class TestWorkUnit:
         assert native_values(state.tasks[0].variables) == {
             "unit_id": unit.id,
             "section_id": make.PRIMARY_SECTION_ID,
-            "execution": outer.replace(current_task_id=task.id, current_operation_id=unit.operation_id).to_json(),
+            "execution": outer.replace(
+                current_task_id=task.id, current_operation_id=unit.visit.operation_id
+            ).to_json(),
         }
         assert machine_context.artifacts.executed == [(make.ARTIFACT_ID, task, unit)]
         assert machine_context.primitives.resolved == [make.PRIMITIVE_PATH]
         record = machine_context.output.journal_records[0]
         assert record.current_task_id == task.id
         assert record.current_work_unit_id == outer.current_work_unit_id
-        assert record.current_operation_id == unit.operation_id
+        assert record.current_operation_id == unit.visit.operation_id
         assert [
             cell.model_dump(include={"message", "actor_id"}) for cell in machine_context.output.journal_records
         ] == [{"message": "Workflow", "actor_id": "donna"}]

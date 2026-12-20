@@ -151,7 +151,7 @@ In automation output, `describe` keeps the workflow summary in `content`. The `i
 Each entry gives its `name`, `type` and any declared `description`. Only optional inputs have a `default`, expressed as text.
 Pass only startup inputs to `run`.
 
-`run` validates the workflow and all supplied inputs before starting it in the current session.
+`run` validates the workflow, the workflows it calls and all supplied inputs before starting it in the current session.
 If startup validation fails, Donna leaves existing work unchanged. Correct the workflow or the assignments and retry `run`.
 `continue` advances work that was already queued.
 
@@ -195,7 +195,7 @@ If the operation fails, use `donna -p llm continue` to retry it with the saved v
 ### Workflow Results
 
 Read the output of the command that finishes the workflow. It can be `run`, `complete-action-request` or `continue`.
-If `describe` listed outputs, Donna returns their final values in a separate `workflow_result` cell after the finish message.
+If you started the workflow with `run` and `describe` listed outputs, Donna returns their final values in a separate `workflow_result` cell after the finish message.
 For example, the workflow above could return `z (string) = "All checks passed"`.
 Donna quotes strings so you can see empty strings, surrounding spaces and line breaks.
 
@@ -215,10 +215,24 @@ When the workflow is finished, report the result to the developer before startin
 ### Nested Workflows
 
 Only one workflow runs at a time. Starting a child workflow suspends its parent until the child finishes.
+The `tasks` count in `status` includes the active workflow and all suspended parents.
+
+#### Automatic calls
+
+`donna.lib.run_workflow` starts the child automatically. Handle any action requests from the child as usual.
+Donna queues the parent's next operation only after the child finishes successfully.
+While the child waits for an action, `status` can show `tasks=2`, `queued_work_units=0` and `pending_action_requests=1`.
+Donna shows the child's messages and checks its declared outputs without emitting a `workflow_result` cell for the child.
+When the child finishes, Donna copies the outputs selected by the parent and runs the parent's next operation in the same command.
+If the child's `finish` fails, the parent keeps its previous values.
+To [retry a missing output](#workflow-results), use the child's output name in `donna -p llm continue --var NAME=VALUE`.
+If the parent's next operation fails, `continue` retries that operation with the returned values and skips the completed child.
+If the call exceeds the project's depth limit, the parent stays at `run_workflow`. Once the limit permits the call, retry with `donna -p llm continue`.
+
+#### Starting a child with `run`
+
 Keep the parent's request id when starting a child, especially when both runs use the same workflow file.
 `donna -p llm details` lists all pending requests with their ids.
-
-The `tasks` count in `status` includes the active workflow and all suspended parents.
 If another `run` would exceed the project's depth limit, Donna rejects it and leaves the session unchanged.
 Once the limit allows the requested workflow, repeat the original `run` command. The rejected start queues no work for `continue`.
 
@@ -278,7 +292,7 @@ Inspect the current session:
 donna -p llm status
 ```
 
-Check `can_continue` before using `continue`. The `queued_work_units` count includes suspended workflows.
+Check `can_continue` before using `continue`. The `queued_work_units` count includes operations queued on suspended workflows.
 When `can_continue=False`, `continue` has no work to run. If `pending_action_requests` is greater than zero, use `donna -p llm details` to see the requests.
 When `can_continue=True`, `donna -p llm continue` runs the active workflow's queued work.
 If `status` or `details` shows `failed_operation_id`, `continue` retries that operation with its saved values.

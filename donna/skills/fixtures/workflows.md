@@ -257,6 +257,7 @@ Standard operation kinds are:
 
 - `donna.lib.request_action`: stop and ask the agent to do work.
 - `donna.lib.run_script`: run a deterministic shell script from the project root.
+- `donna.lib.run_workflow` calls a child workflow and continues when it finishes.
 - `donna.lib.output`: add information to the command output, then continue automatically.
 - `donna.lib.finish`: add final information to the command output and finish the workflow task.
 
@@ -295,7 +296,7 @@ Omitting a workflow variable keeps its current value.
 
 ### Automatic Transitions
 
-For workflow entry, `run_script` and `output`, use a local operation id to continue without passing values, or a table with `id` and `inputs_from` to pass values.
+For workflow entry, `run_script`, `run_workflow` and `output`, use a local operation id to continue without passing values, or a table with `id` and `inputs_from` to pass values.
 Each key in `inputs_from` names a destination input. Its value names a variable in the current operation or workflow.
 The source and destination input must have the same type.
 Only a script can also use its built-in streams as sources.
@@ -470,6 +471,58 @@ Running `donna -p llm continue` repeats the script and can repeat its external e
 The receiving operation can read its own input or the saved workflow variable with `donna.lib.task_variable`.
 Pending action requests preserve the rendered text.
 
+### `run_workflow`
+
+Use `donna.lib.run_workflow` when the parent always calls the same child and continues at the same operation.
+Set `workflow` to a visible workflow under a configured workflow directory.
+Relative paths start in the calling workflow's directory. You can also use a project path such as `@/workflows/child.donna.md`.
+Donna starts the child with its own defaults. Every child startup input needs a default.
+
+Suppose `child.donna.md` declares a string output `x` in its H1 `contract.outputs`.
+This parent saves `x` as workflow variable `y`, then copies the new value of `y` into the next operation's local input `z`.
+
+````markdown
+# Parent
+
+```toml donna
+[vars.y]
+```
+
+## Call child
+
+```toml donna
+id = "call_child"
+kind = "donna.lib.run_workflow"
+workflow = "./child.donna.md"
+outputs_to = { x = "y" }
+next_operation_id = { id = "after_child", inputs_from = { z = "y" } }
+```
+
+## Finish
+
+```toml donna
+id = "after_child"
+kind = "donna.lib.finish"
+
+[vars.z]
+
+[contract]
+inputs = ["z"]
+```
+
+The child returned {{ donna.lib.task_variable("z") }}.
+````
+
+Each key in `outputs_to` names a child output. Each value names a distinct variable of the same type declared in the parent's H1 or the calling H2.
+Omit `outputs_to` to ignore all child outputs. Donna still checks every declared output at `finish`.
+To keep `y` only for this call, move its declaration into the `call_child` config. The binding to `z` still copies its value before the visit ends.
+
+Use a bare local id for `next_operation_id` when the next operation needs no assignments.
+The `inputs_from` table belongs inside `next_operation_id` and supplies the parent's next operation.
+Before starting the child, Donna checks that every source and every unbound workflow input has a value or will receive one through `outputs_to`.
+If the child pauses, the parent waits with its local values intact.
+Donna applies the returned values and the next operation's input assignments together. An explicit input binding can replace a workflow value just assigned by `outputs_to`.
+
 ### `output`
 
 Use `donna.lib.output` when Donna should add information to the command output and then continue automatically.
@@ -551,8 +604,9 @@ kind = "donna.lib.finish"
 It adds the section body to the command output and completes the active workflow task. It must not have outgoing transitions.
 
 A workflow can have several `finish` operations. At each one, every variable in the H1 `contract.outputs` must have a value of its declared type.
-Donna returns those values in a separate `workflow_result` cell in the order listed. It omits the cell if the list is empty.
+For a workflow started with `run`, Donna returns those values in a separate `workflow_result` cell in the order listed. It omits the cell if the list is empty.
 For example, the workflow in [Workflow Section](#workflow-section) returns `y (integer) = 42` unless an operation changes `y`.
+For a child started by `run_workflow`, Donna shows the usual messages and checks every output without emitting a result cell.
 The finish message can describe the outcome, but its text does not assign any values.
 
 To collect an output from an agent on the transition to `finish`, list the workflow variable in that operation's `contract.inputs`.
@@ -575,7 +629,7 @@ Outgoing transitions come from operation metadata:
 
 - `request_action`: every `{{ donna.lib.goto("...") }}` in the analyzed request body.
 - `run_script`: `goto_on_success`, `goto_on_failure`, and all `goto_on_code` values.
-- `output`: `next_operation_id`.
+- `output` and `run_workflow` both use `next_operation_id`.
 - `finish`: no transitions.
 
 Validation rules for the reachable graph:
@@ -586,6 +640,8 @@ Validation rules for the reachable graph:
 - Every reachable final operation must have no outgoing transitions.
 
 Primitive-specific validation also runs for all sections.
+Both `validate` and `run` check all workflows called through `run_workflow` before execution.
+Recursive calls are allowed. The workflow depth limit applies when Donna starts each child.
 
 Run validation after every workflow edit:
 
@@ -639,14 +695,9 @@ If the parent's request is still pending, the agent can complete it using its or
 If a parent operation failed before the child started, it stays queued with its saved values when the child finishes.
 Use `donna -p llm continue` with the parent active to retry that operation.
 
-A child workflow may be started by the developer, by the agent while following a parent action request, or by future Donna operations. This is useful when a parent workflow delegates a substantial subtask to a specialized workflow.
-
-The primary way to start a child workflow from a parent workflow is to ask the agent in a `request_action` operation. There are two common ways to write that request:
-
-- Specify the workflow path explicitly when the parent workflow requires one exact child workflow.
-- Specify the task to complete and ask the agent to choose the best workflow for it.
-
-Prefer task-based delegation when possible. It allows dynamic behavior: the parent workflow depends on the child workflow's role, not on one concrete workflow artifact. This works like a simple form of polymorphism.
+Use [`run_workflow`](#run_workflow) for an automatic call.
+Use `request_action` when the agent needs to choose a child, supply its startup inputs or use its result to choose the next operation.
+The agent starts the child with `donna -p llm run`. The request can name the child or describe the task.
 
 Example with an explicit child workflow:
 
@@ -880,7 +931,7 @@ If validation says an operation has no outgoing transitions:
 
 1. For `request_action`, add `{{ donna.lib.goto("next") }}` in the request body.
 2. For `run_script`, set `goto_on_success` and `goto_on_failure`.
-3. For `output`, set `next_operation_id`.
+3. For `output` or `run_workflow`, set `next_operation_id`.
 4. For terminal operations, use `kind = "donna.lib.finish"`.
 
 If an action request cannot transition to the chosen operation:

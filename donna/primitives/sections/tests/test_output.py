@@ -4,10 +4,10 @@ from llm_tool_cli.protocol.logic_cells import ContentCell
 
 from donna.context.tests.helpers import FakeOutputEmitter
 from donna.domain.ids import VariableName
-from donna.machine.artifacts import Artifact, VariableConfig
+from donna.machine.artifacts import Artifact, AutomaticTransition, VariableConfig
 from donna.machine.changes import ChangeAddWorkUnit
 from donna.machine.errors import InvalidTransitionBinding, UnassignedTransitionSource
-from donna.machine.operations import AutomaticTransition, FsmMode, OperationMeta, WorkflowMeta
+from donna.machine.operations import FsmMode, OperationMeta, WorkflowMeta
 from donna.machine.tests import make as machine_make
 from donna.primitives.sections.output import Output, OutputConfig, OutputMeta, OutputMissingNextOperation
 from donna.primitives.tests import make
@@ -131,8 +131,8 @@ class TestOutput:
         assert cell.content == "Agent message"
         [change] = result.unwrap()
         assert isinstance(change, ChangeAddWorkUnit)
-        assert change.operation_id == machine_make.SECONDARY_OPERATION_ID
-        assert change.variables == machine_make.variables(message="ready")
+        assert change.visit.operation_id == machine_make.SECONDARY_OPERATION_ID
+        assert change.visit.variables == machine_make.variables(message="ready")
 
     def test_execute_section__unassigned_source_prevents_emission_even_with_a_destination_default(self) -> None:
         emitter = FakeOutputEmitter()

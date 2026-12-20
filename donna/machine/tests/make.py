@@ -6,9 +6,10 @@ from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.python_path import PythonPath
 from donna.domain.variable_types import IntegerType, StringType
 from donna.machine.action_requests import ActionRequest
-from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionMeta
+from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionMeta, AutomaticTransition, VariableConfig
+from donna.machine.operations import OperationMeta, WorkflowCallMeta, WorkflowMeta
 from donna.machine.state import MutableState
-from donna.machine.tasks import Task, VariableValues, WorkUnit
+from donna.machine.tasks import OperationVisit, ReturnToCli, Task, VariableValues, WorkUnit
 from donna.machine.templates import ArtifactRenderContext, RenderMode
 from donna.machine.templates_context import DirectiveContext
 
@@ -51,6 +52,26 @@ def artifact(sections: list[ArtifactSection] | None = None) -> Artifact:
     return Artifact(id=ARTIFACT_ID, sections=sections)
 
 
+def recursive_workflow() -> Artifact:
+    x, pending, copy = map(VariableName, ("x", "pending", "copy"))
+    workflow = WorkflowMeta(vars={x: VariableConfig(default="child"), pending: VariableConfig()}, outputs=[x])
+    call = WorkflowCallMeta(
+        workflow_id=ARTIFACT_ID,
+        allowed_transitions=[SECONDARY_SECTION_ID],
+        vars={VariableName("label"): VariableConfig(default="default")},
+        outputs_to={x: x},
+        next_operation_id=AutomaticTransition(id=SECONDARY_SECTION_ID, inputs_from={copy: x}),
+    )
+    destination = OperationMeta(allowed_transitions=[], vars={copy: VariableConfig()}, inputs=[copy])
+    return artifact(
+        [
+            artifact_section(primary=True, meta=workflow),
+            artifact_section(id=SectionId("call"), meta=call),
+            artifact_section(id=SECONDARY_SECTION_ID, meta=destination),
+        ]
+    )
+
+
 def directive_context(
     *,
     artifact_id: ArtifactId = ARTIFACT_ID,
@@ -79,7 +100,7 @@ def variables(**values: str | int) -> VariableValues:
 
 
 def task(*, id: TaskId = TASK_ID, workflow_id: ArtifactSectionId = PRIMARY_OPERATION_ID) -> Task:
-    return Task.build(id=id, workflow_id=workflow_id)
+    return Task.build(id=id, workflow_id=workflow_id, return_to=ReturnToCli())
 
 
 def work_unit(
@@ -89,7 +110,8 @@ def work_unit(
     operation_id: ArtifactSectionId = PRIMARY_OPERATION_ID,
     variables: VariableValues | None = None,
 ) -> WorkUnit:
-    return WorkUnit.build(id=id, task_id=task_id, operation_id=operation_id, variables=variables)
+    visit = OperationVisit(task_id=task_id, operation_id=operation_id, variables=variables or {})
+    return WorkUnit.build(id=id, visit=visit)
 
 
 def action_request(

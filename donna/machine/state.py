@@ -25,8 +25,8 @@ from donna.machine.changes import (
 )
 from donna.machine.context import execution_context
 from donna.machine.operations import get_workflow_meta, prepare_action_transition, variable_defaults
-from donna.machine.tasks import Task, VariableValues, WorkUnit
-from donna.protocol import SessionStateCell, WorkflowResultCell
+from donna.machine.tasks import OperationVisit, Task, VariableValues, WorkflowReturn, WorkUnit
+from donna.protocol import SessionStateCell
 
 
 class BaseState(BaseEntity):
@@ -48,7 +48,7 @@ class BaseState(BaseEntity):
             queued_work_units=len(self.work_units),
             can_continue=unit is not None,
             pending_action_requests=len(self.action_requests),
-            failed_operation_id=unit.operation_id if unit is not None and unit.awaiting_retry else None,
+            failed_operation_id=unit.visit.operation_id if unit is not None and unit.awaiting_retry else None,
         )
 
     @unwrap_to_error
@@ -80,6 +80,12 @@ class BaseState(BaseEntity):
         assert task is not None
         return task
 
+    def get_work_unit(self, work_unit_id: WorkUnitId) -> WorkUnit:
+        """Resolve a visit known to be queued in this session, including one on a suspended task."""
+        unit = next((unit for unit in self.work_units if unit.id == work_unit_id), None)
+        assert unit is not None
+        return unit
+
     def get_action_request(self, request_id: ActionRequestId) -> Result[ActionRequest]:
         for request in self.action_requests:
             if request.id == request_id:
@@ -90,7 +96,7 @@ class BaseState(BaseEntity):
     def get_next_work_unit(self) -> WorkUnit | None:
         """The shared queue preserves insertion order within each task."""
         for work_unit in self.work_units:
-            if self.is_task_active(work_unit.task_id):
+            if self.is_task_active(work_unit.visit.task_id):
                 return work_unit
 
         return None
@@ -193,10 +199,17 @@ class MutableState(BaseState):
         return Ok(task.id)
 
     @unwrap_to_error
-    def start_workflow(self, primary_section_id: ArtifactSectionId, inputs: VariableValues) -> Result[None]:
+    def start_workflow(
+        self,
+        primary_section_id: ArtifactSectionId,
+        inputs: VariableValues,
+        *,
+        return_to: WorkflowReturn,
+    ) -> Result[None]:
         """Start a validated workflow by its primary section ID with valid typed inputs.
 
         Bind the workspace configuration, machine caches, output and execution context.
+        Pass ReturnToCli() for CLI results or ReturnToCaller with the suspended visit and its bindings.
         Exceeding the configured depth limit leaves the state and journal unchanged.
         """
         from donna.workspaces.config import config
@@ -215,26 +228,26 @@ class MutableState(BaseState):
 
         output.get().journal(f"Start workflow `{primary_section.title}`").unwrap()
 
-        task = Task.build(id=self.next_task_id(), workflow_id=primary_section_id, variables=variables)
-        self.add_task(task)
-        self.add_work_unit(
-            WorkUnit.build(id=self.next_work_unit_id(), task_id=task.id, operation_id=primary_section_id)
+        task = Task.build(
+            id=self.next_task_id(), workflow_id=primary_section_id, variables=variables, return_to=return_to
         )
+        self.add_task(task)
+        visit = OperationVisit(task_id=task.id, operation_id=primary_section_id, variables={})
+        self.add_work_unit(WorkUnit.build(id=self.next_work_unit_id(), visit=visit))
         self.mark_started()
         return Ok(None)
 
     def finish_workflow(self, task_id: TaskId) -> None:
-        """Emit all declared outputs before removing the task. Propagate failures to the current visit."""
+        """Check every output and prepare the return before recording a successful finish."""
         task = self.get_task(task_id)
         workflow = caches.get().artifacts.load_section_for_view(task.workflow_id).unwrap()
         meta = get_workflow_meta(workflow).unwrap()
         outputs = meta.collect_outputs(task.workflow_id, task.variables).unwrap()
+        changes = task.return_to.prepare_return(self, outputs).unwrap()
 
         output.get().journal(f"Finish workflow `{workflow.title}`").unwrap()
-        if outputs:
-            output.get().emit([WorkflowResultCell(outputs=outputs)]).unwrap()
 
-        changes = [ChangeRemoveTask(task_id=task_id)]
+        changes.append(ChangeRemoveTask(task_id=task_id))
         self.apply_changes(changes)
 
     @unwrap_to_error
@@ -256,6 +269,7 @@ class MutableState(BaseState):
         # A change can switch tasks. The whole batch belongs to the task that ran the operation.
         with execution_context.scope(execution_context.get().replace(current_task_id=current_task.id)):
             self.apply_changes(changes)
+
         return Ok(None)
 
 

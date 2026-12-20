@@ -7,7 +7,7 @@ from donna.domain.entities import VariableTypeName
 from donna.domain.errors import InvalidIdentifierFormat, InvalidVariableDefault
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import BUILTIN_TYPES, DecimalType, IntegerType, StringType
-from donna.machine.artifacts import ArtifactSection
+from donna.machine.artifacts import ArtifactSection, AutomaticTransition
 from donna.machine.changes import ChangeAddWorkUnit
 from donna.machine.errors import (
     ArtifactSectionNotFound,
@@ -20,7 +20,7 @@ from donna.machine.errors import (
     UnknownVariableType,
     WorkflowSectionNotWorkflow,
 )
-from donna.machine.operations import AutomaticTransition, FsmMode, OperationMeta, WorkflowMeta
+from donna.machine.operations import FsmMode, OperationMeta, WorkflowMeta
 from donna.machine.tests import make as machine_make
 from donna.primitives.artifacts.workflow import (
     FinalOperationHasTransitions,
@@ -346,8 +346,8 @@ class TestWorkflow:
         assert result.is_ok()
         change = result.unwrap()[0]
         assert isinstance(change, ChangeAddWorkUnit)
-        assert change.task_id == machine_make.TASK_ID
-        assert change.operation_id == make.operation_id(expected)
+        assert change.visit.task_id == machine_make.TASK_ID
+        assert change.visit.operation_id == make.operation_id(expected)
 
     def test_execute_section__workflow_input_can_validate_but_needs_a_value_on_entry(self) -> None:
         header = construct_workflow(

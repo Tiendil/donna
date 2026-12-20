@@ -1,15 +1,16 @@
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
-import pydantic
 from llm_tool_cli.core.entities import BaseEntity
+from llm_tool_cli.output import output
 
 from donna.domain.artifact_ids import ArtifactSectionId
 from donna.domain.entities import VariableValue
 from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.machine.action_requests import ActionRequest
-from donna.machine.tasks import VariableValues, WorkUnit
+from donna.machine.tasks import OperationVisit, VariableValues, WorkflowReturn, WorkUnit
+from donna.protocol import WorkflowResultCell
 
 if TYPE_CHECKING:
     from donna.machine.state import MutableState
@@ -27,19 +28,20 @@ class ChangeFinishTask(Change):
         state.finish_workflow(self.task_id)
 
 
-class ChangeAddWorkUnit(Change):
-    task_id: TaskId
-    operation_id: ArtifactSectionId
-    variables: VariableValues = pydantic.Field(default_factory=dict)
+class ChangeEmitWorkflowResult(Change):
+    """Emit the completed workflow's nonempty, validated outputs."""
+
+    outputs: VariableValues
 
     def apply_to(self, state: "MutableState") -> None:
-        work_unit = WorkUnit.build(
-            id=state.next_work_unit_id(),
-            task_id=self.task_id,
-            operation_id=self.operation_id,
-            variables=self.variables,
-        )
-        state.add_work_unit(work_unit)
+        output.get().emit([WorkflowResultCell(outputs=self.outputs)]).unwrap()
+
+
+class ChangeAddWorkUnit(Change):
+    visit: OperationVisit
+
+    def apply_to(self, state: "MutableState") -> None:
+        state.add_work_unit(WorkUnit.build(id=state.next_work_unit_id(), visit=self.visit))
 
 
 class ChangeStartWorkflow(Change):
@@ -47,6 +49,10 @@ class ChangeStartWorkflow(Change):
 
     Supply the full ID of the primary section and only the caller's assignments.
     The machine resolves the section through the artifact cache and applies its defaults at startup.
+    Pass ReturnToCli() for CLI results. For a WorkflowCallMeta section,
+    validate the transition and child contract, then pass the ReturnToCaller produced by
+    donna.machine.operations.prepare_return_to_caller. Return only this start change.
+    Donna saves the calling visit on the child and queues the caller's next operation when the child finishes.
     Return the change from an operation or apply it with the workspace configuration, caches,
     output and the saved task's execution context bound. Use @unwrap_to_error to propagate
     depth, lookup and journal failures.
@@ -54,9 +60,10 @@ class ChangeStartWorkflow(Change):
 
     primary_section_id: ArtifactSectionId
     inputs: VariableValues
+    return_to: WorkflowReturn
 
     def apply_to(self, state: "MutableState") -> None:
-        state.start_workflow(self.primary_section_id, self.inputs).unwrap()
+        state.start_workflow(self.primary_section_id, self.inputs, return_to=self.return_to).unwrap()
 
 
 class ChangeRemoveTask(Change):
@@ -116,6 +123,4 @@ class ChangeSetWorkUnitVariable(Change):
     value: VariableValue[object]
 
     def apply_to(self, state: "MutableState") -> None:
-        unit = next((unit for unit in state.work_units if unit.id == self.work_unit_id), None)
-        assert unit is not None
-        unit.variables[self.name] = self.value
+        state.get_work_unit(self.work_unit_id).visit.variables[self.name] = self.value

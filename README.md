@@ -339,7 +339,7 @@ donna run @/workflows/polish.donna.md
 
 For workflows that declare inputs, append `--var NAME=VALUE` for each input you supply. Inputs without defaults are required.
 
-The command that finishes a workflow returns its declared outputs separately from the final message.
+For workflows started with `donna run`, the command that finishes the workflow returns its declared outputs separately from the final message.
 If an output is missing, supply it with `donna continue --var NAME=VALUE` to retry `finish` without repeating earlier operations in that workflow.
 
 Inspect the current session:
@@ -413,6 +413,7 @@ Common built-in operation kinds:
 
 - `donna.lib.request_action` pauses and asks the agent to perform work.
 - `donna.lib.run_script` runs a script from the project root. Use `arguments_from` and `environment_from` to pass workflow or local values as arguments and environment variables.
+- `donna.lib.run_workflow` starts a child workflow using its defaults. Use `outputs_to` to copy selected child outputs into the parent before Donna follows `next_operation_id`.
 - `donna.lib.output` prints information and continues.
 - `donna.lib.finish` finishes the workflow task.
 

@@ -78,8 +78,8 @@ class TaskVariable(Directive):
         self, context: DirectiveContext, variable_name: VariableName
     ) -> Result[VariableValue[object] | None]:
         unit = context.render_context.current_work_unit
-        if unit is not None and variable_name in unit.variables:
-            return Ok(unit.variables[variable_name])
+        if unit is not None and variable_name in unit.visit.variables:
+            return Ok(unit.visit.variables[variable_name])
 
         task = context.render_context.current_task
         if task is None:

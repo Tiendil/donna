@@ -17,7 +17,7 @@ from donna.machine.changes import Change, ChangeAddActionRequest
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
 from donna.machine.state import ConsistentState, MutableState
-from donna.machine.tasks import Task, WorkUnit
+from donna.machine.tasks import OperationVisit, ReturnToCli, Task, WorkUnit
 from donna.primitives.sections import FinishWorkflow
 from donna.runtime import sessions
 from donna.runtime.tests import make
@@ -108,11 +108,12 @@ def _context(
 
 
 def _task() -> Task:
-    return Task.build(id=TASK_ID, workflow_id=START_OPERATION_ID)
+    return Task.build(id=TASK_ID, workflow_id=START_OPERATION_ID, return_to=ReturnToCli())
 
 
-def _work_unit() -> WorkUnit:
-    return WorkUnit.build(id=WORK_UNIT_ID, task_id=TASK_ID, operation_id=START_OPERATION_ID)
+def _work_unit(id: WorkUnitId, task_id: TaskId, operation_id: ArtifactSectionId) -> WorkUnit:
+    visit = OperationVisit(task_id=task_id, operation_id=operation_id, variables={})
+    return WorkUnit.build(id=id, visit=visit)
 
 
 def _action_request(operation_id: ArtifactSectionId = START_OPERATION_ID) -> ActionRequest:
@@ -264,7 +265,7 @@ class TestContinue:
         )
         state = MutableState.build()
         state.add_task(_task())
-        state.add_work_unit(_work_unit().replace(awaiting_retry=True))
+        state.add_work_unit(_work_unit(WORK_UNIT_ID, TASK_ID, START_OPERATION_ID).replace(awaiting_retry=True))
         return make.RuntimeServices(
             state=state.freeze(), artifact=Artifact(id=ARTIFACT_ID, sections=[primary]), primitive=_NoopOperation()
         )
@@ -279,7 +280,9 @@ class TestContinue:
 
         accepted, completed = failed_entry.state.saved
         assert accepted.tasks[0].variables[name].value == "new"
-        assert accepted.work_units == [_work_unit().replace(awaiting_retry=True)]
+        assert accepted.work_units == [
+            _work_unit(WORK_UNIT_ID, TASK_ID, START_OPERATION_ID).replace(awaiting_retry=True)
+        ]
         assert failed_entry.artifacts.executed == [(ARTIFACT_ID, accepted.tasks[0], accepted.work_units[0])]
         assert completed.work_units == []
 
@@ -299,10 +302,10 @@ class TestContinue:
         child = _task().replace(id=TaskId("T-3-d"))
         state = MutableState.build()
         state.add_task(_task())
-        state.add_work_unit(_work_unit().replace(awaiting_retry=True))
+        state.add_work_unit(_work_unit(WORK_UNIT_ID, TASK_ID, START_OPERATION_ID).replace(awaiting_retry=True))
         state.add_task(child)
         if queued:
-            state.add_work_unit(_work_unit().replace(id=WorkUnitId("WU-4-e"), task_id=child.id))
+            state.add_work_unit(_work_unit(WorkUnitId("WU-4-e"), child.id, START_OPERATION_ID))
         services = _context(state=state.freeze())
 
         with make.services_scope(services):
@@ -317,7 +320,7 @@ class TestContinue:
     def test_runs_queued_work_until_action_request_and_returns_details(self) -> None:
         state = MutableState(
             tasks=[_task()],
-            work_units=[_work_unit()],
+            work_units=[_work_unit(WORK_UNIT_ID, TASK_ID, START_OPERATION_ID)],
             action_requests=[],
             started=True,
             last_id=2,
@@ -499,7 +502,7 @@ class TestCompleteActionRequest:
     def test_journal_follows_the_finishing_child_then_the_resumed_parent(self) -> None:
         parent = _task().replace(workflow_id=OTHER_OPERATION_ID)
         child = parent.replace(id=TaskId("T-4-e"))
-        parent_unit = _work_unit().replace(operation_id=NEXT_OPERATION_ID)
+        parent_unit = _work_unit(WORK_UNIT_ID, TASK_ID, NEXT_OPERATION_ID)
         state = MutableState(
             tasks=[parent, child],
             work_units=[parent_unit],
@@ -533,7 +536,7 @@ class TestCompleteActionRequest:
 
     def test_saves_suspended_completion_without_executing_active_work(self) -> None:
         child = _task().replace(id=TaskId("T-4-e"))
-        queued = _work_unit().replace(id=WorkUnitId("WU-5-f"), task_id=child.id)
+        queued = _work_unit(WorkUnitId("WU-5-f"), child.id, START_OPERATION_ID)
         state = MutableState(
             tasks=[_task(), child], work_units=[queued], action_requests=[_action_request()], started=True, last_id=5
         )
@@ -549,8 +552,8 @@ class TestCompleteActionRequest:
         assert saved.action_requests == []
         active, deferred = saved.work_units
         assert active == queued
-        assert deferred.task_id == TASK_ID
-        assert deferred.operation_id == NEXT_OPERATION_ID
+        assert deferred.visit.task_id == TASK_ID
+        assert deferred.visit.operation_id == NEXT_OPERATION_ID
 
     def test_completes_request_runs_next_operation_and_returns_details(self) -> None:
         state = MutableState(

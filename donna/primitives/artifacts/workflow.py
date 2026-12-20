@@ -14,13 +14,13 @@ from donna.machine.artifacts import (
     ArtifactSection,
     ArtifactSectionConfig,
     ArtifactSectionMeta,
+    AutomaticTransition,
     InputContractConfig,
     UniqueVariableNames,
     VariableConfig,
 )
 from donna.machine.errors import ArtifactValidationError, WorkflowSectionNotWorkflow
 from donna.machine.operations import (
-    AutomaticTransition,
     FsmMode,
     NamedTransition,
     OperationMeta,
@@ -207,7 +207,7 @@ class Workflow(MarkdownSectionMixin, Primitive):
         section = artifact.get_section(section_id).unwrap()
         transition = self._resolve_start_transition(artifact, section).unwrap()
         validate_transition(artifact, section, transition, extra_sources={}).unwrap()
-        return prepare_transition(artifact, task, unit, transition, extra_sources={}, workflow_updates={})
+        return prepare_transition(artifact, task, unit.visit, transition, extra_sources={}, workflow_updates={})
 
     @staticmethod
     def _resolve_start_transition(artifact: Artifact, section: ArtifactSection) -> Result[NamedTransition]:

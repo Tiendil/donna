@@ -19,10 +19,15 @@ from donna.domain.artifact_ids import ArtifactId
 from donna.domain.entities import VariableValue
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import StringType
-from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig, ArtifactSectionMeta
+from donna.machine.artifacts import (
+    Artifact,
+    ArtifactSection,
+    ArtifactSectionConfig,
+    ArtifactSectionMeta,
+    AutomaticTransition,
+)
 from donna.machine.errors import ArtifactValidationError
 from donna.machine.operations import (
-    AutomaticTransition,
     NamedTransition,
     OperationConfig,
     OperationKind,
@@ -330,7 +335,7 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
         script = meta.script
         assert script is not None
 
-        arguments, environment = _script_inputs(operation, task.variables | unit.variables).unwrap()
+        arguments, environment = _script_inputs(operation, task.variables | unit.visit.variables).unwrap()
         output.get().journal(f"Run script `{operation.title}`", actor_id="donna").unwrap()
 
         project_dir = project_config.get().project_dir
@@ -359,7 +364,7 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
         return prepare_transition(
             artifact,
             task,
-            unit,
+            unit.visit,
             (field, route),
             extra_sources=streams,
             workflow_updates={name: streams[VariableName(stream.value)] for stream, name in meta.outputs_to.items()},

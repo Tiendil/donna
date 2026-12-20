@@ -75,7 +75,7 @@ class RequestAction(MarkdownTailSectionMixin, OperationKind):
 
         operation = artifact.get_section(section_id).unwrap()
         request = ActionRequest.build(
-            title=operation.title, request=operation.description, operation_id=unit.operation_id, task_id=task.id
+            title=operation.title, request=operation.description, operation_id=unit.visit.operation_id, task_id=task.id
         )
 
         return Ok([ChangeAddActionRequest(action_request=request)])

@@ -1,9 +1,9 @@
 import enum
+from collections import deque
 from collections.abc import Iterator, Mapping, Sequence, Set
 
 import pydantic
-from llm_tool_cli.core.entities import BaseEntity
-from llm_tool_cli.core.errors import EnvironmentErrors, FieldValidationError
+from llm_tool_cli.core.errors import EnvironmentErrors, error_scope
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 
 from donna.domain.artifact_ids import (
@@ -22,6 +22,7 @@ from donna.machine.artifacts import (
     ArtifactSection,
     ArtifactSectionConfig,
     ArtifactSectionMeta,
+    AutomaticTransition,
     InputContractConfig,
     VariableConfig,
 )
@@ -45,6 +46,8 @@ from donna.machine.errors import (
     MissingWorkflowOutput,
     NoActionDestinations,
     NoPendingRetry,
+    RunWorkflowInvalidOutput,
+    RunWorkflowMissingInput,
     UnassignedTransitionSource,
     UndeclaredOperationInput,
     UndeclaredRetryVariable,
@@ -55,7 +58,7 @@ from donna.machine.errors import (
     WorkflowSectionNotWorkflow,
 )
 from donna.machine.primitives import Primitive
-from donna.machine.tasks import Task, VariableValues, WorkUnit
+from donna.machine.tasks import OperationVisit, ReturnToCaller, ReturnToCli, Task, VariableValues, WorkUnit
 
 type VariableDeclarations = Mapping[VariableName, VariableDeclaration[object]]
 type NamedVariableDeclaration = tuple[VariableName, VariableDeclaration[object]]
@@ -71,23 +74,6 @@ class OperationKind(Primitive):
     pass
 
 
-class AutomaticTransition(BaseEntity):
-    id: SectionId
-    inputs_from: dict[VariableName, VariableName]
-
-    @pydantic.model_validator(mode="before")
-    @classmethod
-    def expand_bare_id(cls, value: object) -> object:
-        if not isinstance(value, str):
-            return value
-
-        # Keep a malformed bare id's diagnostic on the routing field itself.
-        section_id = SectionId.parse(value)
-        if section_id.is_err():
-            raise FieldValidationError(section_id.unwrap_err()[0])
-        return {"id": section_id.unwrap(), "inputs_from": {}}
-
-
 type NamedTransition = tuple[str, AutomaticTransition]
 
 
@@ -96,6 +82,10 @@ class VariableScopeMeta(ArtifactSectionMeta):
 
     vars: VariableDeclarations = pydantic.Field(default_factory=dict)
     inputs: list[VariableName] = pydantic.Field(default_factory=list)
+
+    def provides_value(self, name: VariableName) -> bool:
+        """Whether a variable declared here has a value when the section takes its transition."""
+        return self.vars[name].default is not None or name in self.inputs
 
     def bindings_to_check(
         self, destination_inputs: Sequence[VariableName], route: AutomaticTransition
@@ -128,6 +118,13 @@ class WorkflowMeta(VariableScopeMeta):
         """
         for name in self.outputs:
             yield name, self.vars[name]
+
+    def required_inputs(self) -> Iterator[NamedVariableDeclaration]:
+        """Yield startup inputs that have no default, in contract order."""
+        for name in self.inputs:
+            declaration = self.vars[name]
+            if declaration.default is None:
+                yield name, declaration
 
     def collect_outputs(
         self, workflow_id: ArtifactSectionId, variables: Mapping[VariableName, VariableValue[object]]
@@ -212,6 +209,17 @@ class OperationMeta(VariableScopeMeta):
         return name not in assigned_workflow_vars
 
 
+class WorkflowCallMeta(OperationMeta):
+    """A call names the child artifact, the outputs to keep and the transition in the caller."""
+
+    workflow_id: ArtifactId
+    outputs_to: dict[VariableName, VariableName]
+    next_operation_id: AutomaticTransition
+
+    def provides_value(self, name: VariableName) -> bool:
+        return name in self.outputs_to.values() or super().provides_value(name)
+
+
 @unwrap_to_error
 def _workflow_variables(artifact: Artifact) -> Result[VariableDeclarations]:
     primary = artifact.primary_section().unwrap().meta
@@ -245,7 +253,7 @@ def validate_transition(
     workflow_vars = _workflow_variables(artifact).unwrap()
 
     problems = {
-        name: "This local input needs a binding in `inputs_from` or a default."
+        name: "This local input has no default or binding."
         for name in destination.inputs
         if name in destination.vars and destination.vars[name].default is None and name not in route.inputs_from
     }
@@ -291,7 +299,7 @@ def _binding_problem(
         return f"Source `{variable}` is not visible in the source section."
     if source_type != target.type.name:
         return f"Source `{variable}` has type `{source_type}` but this input has type `{target.type.name}`."
-    if declared_here is not None and declared_here.default is None and variable not in source.inputs:
+    if declared_here is not None and not source.provides_value(variable):
         return f"Give `{variable}` a default or list it in the source section's `contract.inputs` and supply a value."
     return None
 
@@ -344,18 +352,115 @@ def get_workflow_meta(section: ArtifactSection) -> Result[WorkflowMeta]:
     return Ok(section.meta)
 
 
+def _workflow_output_errors(
+    section: ArtifactSection,
+    workflow_vars: VariableDeclarations,
+    output_types: Mapping[VariableName, VariableTypeName],
+) -> Iterator[RunWorkflowInvalidOutput]:
+    call = section.meta
+    assert isinstance(call, WorkflowCallMeta)
+    seen: set[VariableName] = set()
+    for output, name in call.outputs_to.items():
+        target = call.vars.get(name, workflow_vars.get(name))
+        if output not in output_types:
+            reason = "The child must list this output in `contract.outputs`."
+        elif target is None:
+            reason = "The calling operation or its workflow must declare this variable."
+        elif name in seen:
+            reason = "Another child output already targets this variable."
+        elif output_types[output] != target.type.name:
+            reason = (
+                f"The child output has type `{output_types[output]}` but the target has type `{target.type.name}`."
+            )
+        else:
+            seen.add(name)
+            continue
+        yield RunWorkflowInvalidOutput(
+            artifact_id=section.artifact_id,
+            section_id=section.id,
+            workflow_id=call.workflow_id,
+            output_name=output,
+            variable_name=name,
+            reason=reason,
+        )
+
+
+@unwrap_to_error
+def validate_workflow_call(caller: Artifact, section: ArtifactSection, child: Artifact) -> Result[None]:
+    """Check the child's startup requirements and every output binding at this call site."""
+    meta = get_workflow_meta(child.primary_section().unwrap()).unwrap()
+    errors: EnvironmentErrors = [
+        RunWorkflowMissingInput(
+            artifact_id=section.artifact_id,
+            section_id=section.id,
+            workflow_id=child.id,
+            variable_name=name,
+            variable_type=declaration.type.name,
+        )
+        for name, declaration in meta.required_inputs()
+    ]
+    output_types = {name: declaration.type.name for name, declaration in meta.output_declarations()}
+    errors.extend(_workflow_output_errors(section, _workflow_variables(caller).unwrap(), output_types))
+    if errors:
+        return Err(errors)
+    return Ok(None)
+
+
+def _queue_workflow_calls(artifact: Artifact, pending: deque[Artifact]) -> Result[None]:
+    """Check each call and queue every loadable child, even if the call has invalid inputs."""
+    errors: EnvironmentErrors = []
+    for section in artifact.sections:
+        if not isinstance(section.meta, WorkflowCallMeta):
+            continue
+        with error_scope(artifact_section_id(artifact.id, section.id), environment=True):
+            loaded = caches.get().artifacts.load_for_view(section.meta.workflow_id)
+        if loaded.is_err():
+            errors.extend(loaded.unwrap_err())
+            continue
+        child = loaded.unwrap()
+        pending.append(child)
+        errors.extend(validate_workflow_call(artifact, section, child).err() or [])
+    if errors:
+        return Err(errors)
+    return Ok(None)
+
+
+def validate_artifacts(artifacts: Sequence[Artifact]) -> Result[None]:
+    """Validate each artifact once and check every workflow call, including calls back to an ancestor.
+
+    Pass artifacts loaded in view mode. Bind the machine caches and the project and workspace
+    configuration so Donna can resolve the called workflows in the same workspace.
+    """
+    pending = deque(artifacts)
+    visited: set[ArtifactId] = set()
+    errors: EnvironmentErrors = []
+    while pending:
+        artifact = pending.popleft()
+        if artifact.id in visited:
+            continue
+        visited.add(artifact.id)
+
+        errors.extend(artifact.validate_artifact().err() or [])
+        errors.extend(_queue_workflow_calls(artifact, pending).err() or [])
+
+    if errors:
+        return Err(errors)
+    return Ok(None)
+
+
 @unwrap_to_error
 def prepare_workflow_start(
     workflow: Artifact, inputs: Mapping[VariableName, str | VariableValue[object]]
 ) -> Result[ChangeStartWorkflow]:
-    """Validate the workflow and its inputs and build a change without accessing session state.
+    """Validate the workflow and its inputs and build a start change that returns results to the CLI.
 
+    This function does not access session state.
     Use caches.get().artifacts.load_for_view(artifact_id) to load the workflow in the same
     render mode the machine uses to resolve its primary section when applying the change.
     Raw text is parsed by the declared type. Bound values must already have that type.
     Callers that already meet these preconditions can construct ChangeStartWorkflow directly.
     """
-    workflow.validate_artifact().unwrap()
+    validate_artifacts([workflow]).unwrap()
     primary = workflow.primary_section().unwrap()
     meta = get_workflow_meta(primary).unwrap()
 
@@ -363,9 +468,9 @@ def prepare_workflow_start(
         UnexpectedWorkflowInput(variable_name=name) for name in inputs if name not in meta.inputs
     ]
     errors.extend(
-        MissingWorkflowInput(variable_name=name, variable_type=meta.vars[name].type.name)
-        for name in meta.inputs
-        if name not in inputs and meta.vars[name].default is None
+        MissingWorkflowInput(variable_name=name, variable_type=declaration.type.name)
+        for name, declaration in meta.required_inputs()
+        if name not in inputs
     )
     if errors:
         return Err(errors)
@@ -383,7 +488,7 @@ def prepare_workflow_start(
         typed_inputs[name] = value
 
     primary_section_id = artifact_section_id(workflow.id, primary.id)
-    return Ok(ChangeStartWorkflow(primary_section_id=primary_section_id, inputs=typed_inputs))
+    return Ok(ChangeStartWorkflow(primary_section_id=primary_section_id, inputs=typed_inputs, return_to=ReturnToCli()))
 
 
 def _operation_entry_changes(
@@ -398,7 +503,8 @@ def _operation_entry_changes(
         else:
             changes.append(ChangeSetTaskVariable(task_id=task_id, name=name, value=value))
 
-    changes.append(ChangeAddWorkUnit(task_id=task_id, operation_id=operation_id, variables=local_values))
+    visit = OperationVisit(task_id=task_id, operation_id=operation_id, variables=local_values)
+    changes.append(ChangeAddWorkUnit(visit=visit))
     return changes
 
 
@@ -521,7 +627,8 @@ def prepare_retry_assignments(unit: WorkUnit | None, assignments: Mapping[Variab
     if unit is None or not unit.awaiting_retry:
         return Err([NoPendingRetry()])
 
-    parts = split_artifact_section_id(unit.operation_id)
+    visit = unit.visit
+    parts = split_artifact_section_id(visit.operation_id)
     assert parts is not None
     artifact = caches.get().artifacts.load_for_view(parts.artifact_id).unwrap()
     workflow_vars = _workflow_variables(artifact).unwrap()
@@ -533,7 +640,7 @@ def prepare_retry_assignments(unit: WorkUnit | None, assignments: Mapping[Variab
 
     declarations = {**workflow_vars, **local_vars}
     errors: EnvironmentErrors = [
-        UndeclaredRetryVariable(operation_id=unit.operation_id, variable_name=name)
+        UndeclaredRetryVariable(operation_id=visit.operation_id, variable_name=name)
         for name in assignments
         if name not in declarations
     ]
@@ -542,11 +649,11 @@ def prepare_retry_assignments(unit: WorkUnit | None, assignments: Mapping[Variab
 
     changes: list[Change] = []
     for name, text in assignments.items():
-        value = _parse_input(name, declarations[name].type, text, operation_id=unit.operation_id).unwrap()
+        value = _parse_input(name, declarations[name].type, text, operation_id=visit.operation_id).unwrap()
         changes.append(
             ChangeSetWorkUnitVariable(work_unit_id=unit.id, name=name, value=value)
             if name in local_vars
-            else ChangeSetTaskVariable(task_id=unit.task_id, name=name, value=value)
+            else ChangeSetTaskVariable(task_id=visit.task_id, name=name, value=value)
         )
     return Ok(changes)
 
@@ -555,7 +662,7 @@ def _validate_input_values(
     source: ArtifactSection,
     destination: OperationMeta,
     transition: NamedTransition,
-    sources: Mapping[VariableName, VariableValue[object]],
+    sources: Set[VariableName],
     assigned_workflow_vars: Set[VariableName],
 ) -> Result[None]:
     field, route = transition
@@ -584,7 +691,7 @@ def _validate_input_values(
 def prepare_transition(
     artifact: Artifact,
     task: Task,
-    unit: WorkUnit,
+    visit: OperationVisit,
     transition: NamedTransition,
     *,
     extra_sources: Mapping[VariableName, VariableValue[object]],
@@ -592,7 +699,7 @@ def prepare_transition(
 ) -> Result[list[Change]]:
     """Return changes for a validated transition without mutating the task or current visit.
 
-    unit.operation_id must identify the source section passed to validate_transition.
+    visit.operation_id must identify the source section passed to validate_transition.
     At workflow entry this is the primary workflow section.
 
     The task already holds its startup values, including workflow defaults. The caller supplies
@@ -600,7 +707,7 @@ def prepare_transition(
     of workflow_updates. All bindings read the same pending updates.
     """
     _, route = transition
-    parts = split_artifact_section_id(unit.operation_id)
+    parts = split_artifact_section_id(visit.operation_id)
     assert parts is not None
     source = artifact.get_section(parts.section_id).unwrap()
     assert isinstance(source.meta, VariableScopeMeta)
@@ -608,14 +715,78 @@ def prepare_transition(
     assert isinstance(destination, OperationMeta)
 
     # Read every binding from the same snapshot, including pending workflow assignments.
-    sources = task.variables | source.meta.local_values(unit.variables)
+    sources = task.variables | source.meta.local_values(visit.variables)
     sources.update(extra_sources)
     sources.update(workflow_updates)
 
     assigned = task.variables.keys() | workflow_updates.keys()
-    _validate_input_values(source, destination, transition, sources, assigned).unwrap()
+    _validate_input_values(source, destination, transition, sources.keys(), assigned).unwrap()
 
     assignments = dict(workflow_updates)
     assignments.update({name: sources[variable] for name, variable in route.inputs_from.items()})
     operation_id = artifact_section_id(artifact.id, route.id)
     return Ok(_operation_entry_changes(task.id, operation_id, destination, assignments))
+
+
+@unwrap_to_error
+def prepare_return_to_caller(
+    artifact: Artifact, section: ArtifactSection, task: Task, visit: OperationVisit
+) -> Result[ReturnToCaller]:
+    """Check the caller's next inputs before starting the child, counting its mapped outputs as available.
+
+    Pass the current WorkflowCallMeta section after validate_transition. Check the child's
+    contract with validate_workflow_call before applying the returned bindings.
+    """
+    call = section.meta
+    assert isinstance(call, WorkflowCallMeta)
+    route = call.next_operation_id
+    destination = artifact.get_section(route.id).unwrap().meta
+    assert isinstance(destination, OperationMeta)
+
+    targets = set(call.outputs_to.values())
+    sources = task.variables.keys() | call.local_values(visit.variables).keys() | targets
+    assigned = task.variables.keys() | (targets - call.vars.keys())
+    _validate_input_values(section, destination, ("next_operation_id", route), sources, assigned).unwrap()
+    return Ok(ReturnToCaller(caller=visit, outputs_to=call.outputs_to, next_operation_id=route))
+
+
+@unwrap_to_error
+def prepare_workflow_return(caller: Task, return_to: ReturnToCaller, outputs: VariableValues) -> Result[list[Change]]:
+    """Apply validated results to the suspended visit's sources and prepare the next visit in one batch.
+
+    Bind the artifact cache and supply all declared child outputs. Only workflow assignments
+    survive the calling visit. A local result can reach the next visit through an explicit binding.
+    """
+    visit = return_to.caller
+    parts = split_artifact_section_id(visit.operation_id)
+    assert parts is not None
+    artifact = caches.get().artifacts.load_for_view(parts.artifact_id).unwrap()
+    section = artifact.get_section(parts.section_id).unwrap()
+    assert isinstance(section.meta, WorkflowCallMeta)
+
+    # Bindings belong to the saved visit. Check them against the values and declarations available at finish.
+    call = section.meta.replace(outputs_to=return_to.outputs_to, next_operation_id=return_to.next_operation_id)
+    source = section.replace(meta=call)
+    output_types = {name: value.type.name for name, value in outputs.items()}
+    errors: EnvironmentErrors = list(
+        _workflow_output_errors(source, _workflow_variables(artifact).unwrap(), output_types)
+    )
+    if errors:
+        return Err(errors)
+    transition = ("next_operation_id", call.next_operation_id)
+    validate_transition(artifact, source, transition, extra_sources={}).unwrap()
+
+    local_updates: VariableValues = {}
+    workflow_updates: VariableValues = {}
+    for output, target in call.outputs_to.items():
+        updates = local_updates if target in call.vars else workflow_updates
+        updates[target] = outputs[output]
+
+    return prepare_transition(
+        artifact,
+        caller,
+        visit,
+        transition,
+        extra_sources=local_updates,
+        workflow_updates=workflow_updates,
+    )

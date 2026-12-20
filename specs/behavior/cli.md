@@ -130,7 +130,8 @@ Consumers MUST NOT treat generated ids as deterministic.
 
 For each workflow started with `run` that declares outputs, the successful command that completes `finish` MUST return one `workflow_result` cell separate from the workflow's messages.
 This can be `run`, `complete-action-request` or `continue`.
-When one command finishes multiple workflows, Donna MUST return their results in completion order.
+When one command finishes multiple workflows started with `run`, Donna MUST return their results in completion order.
+Donna MUST check the declared outputs of a child started by `donna.lib.run_workflow` without emitting a `workflow_result` cell for that child.
 Donna MUST omit the cell for a workflow with no declared outputs.
 If any declared output is unassigned or has the wrong type, Donna MUST report the affected outputs, return no partial result and keep `finish` queued for [retry](#donna-continue-command).
 
@@ -246,6 +247,7 @@ It MUST emit one `rendered_artifact` cell with `text/markdown`, `type = rendered
 
 Validate MUST require exactly one of explicit artifact arguments or `--all`, rejecting their combination or absence.
 Explicit inputs MUST each normalize/validate; `--all` MUST validate every discovered artifact.
+Validation MUST include every workflow called through `donna.lib.run_workflow` and check each call even in a cycle.
 Success MUST emit a success cell.
 
 ## `donna new-session` command
@@ -283,6 +285,7 @@ Omitted variables MUST keep their saved values or remain unassigned.
 ## `donna run` command
 
 Run MUST normalize/load `WORKFLOW` before starting it in the current session and execute until finish, failure, or an agent action request.
+Before starting the workflow, Donna MUST perform the same checks as [`validate`](#donna-validate-command).
 
 The first workflow has depth one.
 Each nested run MUST count separately, even when it uses the same artifact as a suspended workflow.

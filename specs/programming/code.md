@@ -84,6 +84,13 @@ Callers MUST NOT rely on behavior outside the interface’s contract, including 
 
 A module MAY expose a public interface before it has production callers if a current requirement calls for the capability and direct tests verify the interface’s documented contract.
 
+### Default values
+
+Function parameters, method parameters and data fields SHOULD require explicit values.
+A default SHOULD be provided only when omission has a defined meaning in the interface's contract.
+Defaults SHOULD NOT be introduced solely to simplify construction, shorten calls or reduce changes to existing callers.
+When several layers pass the same value, the default SHOULD be defined only at the boundary that owns its meaning.
+
 ### Visibility
 
 A code element's visibility MUST follow its intended interface contract.

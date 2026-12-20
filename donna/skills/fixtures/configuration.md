@@ -78,7 +78,7 @@ Set `max_workflow_depth` to a positive integer at the top level of `donna.toml`.
 max_workflow_depth = 2
 ```
 
-This allows a parent and one child. A third `run` fails while both are unfinished, even if all three runs use the same file.
+This allows a parent and one child. The limit applies to both `run` and `donna.lib.run_workflow`, even when they start the same workflow file again.
 Lowering the limit to `1` still lets the child and parent finish.
 
 ## Workflow Directories

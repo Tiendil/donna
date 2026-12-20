@@ -3,7 +3,6 @@ from typing import Annotated
 import click
 import typer
 from llm_tool_cli.config.project import project_config
-from llm_tool_cli.core.result import Err
 from llm_tool_cli.output import output
 from llm_tool_cli.paths import PathInput
 from llm_tool_cli.protocol.cell_shortcuts import operation_succeeded
@@ -18,6 +17,7 @@ from donna.cli.types import (
 )
 from donna.cli.utils import command_context
 from donna.machine.caches import caches
+from donna.machine.operations import validate_artifacts
 from donna.machine.templates import RENDER_CONTEXT_VIEW
 from donna.runtime import artifacts as runtime_artifacts
 from donna.runtime import sessions
@@ -88,14 +88,5 @@ def validate(  # noqa: CCR001
                     for artifact_id in artifact_ids
                 ]
 
-            errors = []
-
-            for artifact in artifacts:
-                result = artifact.validate_artifact()
-                if result.is_err():
-                    errors.extend(result.unwrap_err())
-
-            if errors:
-                Err(errors).unwrap()
-
+            validate_artifacts(artifacts).unwrap()
             output.get().emit([operation_succeeded("All artifacts are valid")]).unwrap()

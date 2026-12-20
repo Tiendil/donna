@@ -130,8 +130,10 @@ class WorkflowDepthExceeded(EnvironmentError):
         "The configured limit is {error.max_workflow_depth}."
     )
     ways_to_fix: list[str] = [
-        "Finish existing workflows to reduce the depth or raise `max_workflow_depth` "
-        "to at least {error.attempted_depth} in the active configuration file.",
+        "For a queued `run_workflow` call, check for unintended recursion. If the depth is intentional, "
+        "raise `max_workflow_depth` to at least {error.attempted_depth} in the active configuration file. "
+        "Retry the call with `donna continue`.",
+        "For a rejected `donna run`, finish existing workflows or raise the limit, then repeat the command.",
     ]
     workflow_id: ArtifactSectionId
     attempted_depth: WorkflowDepth
@@ -283,6 +285,39 @@ class WorkflowSectionNotWorkflow(ArtifactValidationError):
     ]
 
 
+class RunWorkflowMissingInput(ArtifactValidationError):
+    code: str = "donna.workflows.run_workflow_missing_input"
+    message: str = (
+        "Operation `{error.artifact_id}:{error.section_id}` cannot call `{error.workflow_id}`. "
+        "The child requires input `{error.variable_name}` of type `{error.variable_type}`."
+    )
+    ways_to_fix: list[str] = [
+        "Give this input a default in the child workflow or use `request_action` to ask the agent to run it with "
+        "`--var {error.variable_name}=VALUE`.",
+    ]
+    workflow_id: ArtifactId
+    variable_name: VariableName
+    variable_type: VariableTypeName
+
+
+class RunWorkflowInvalidOutput(ArtifactValidationError):
+    code: str = "donna.workflows.run_workflow_invalid_output"
+    message: str = (
+        "Operation `{error.artifact_id}:{error.section_id}` cannot map `outputs_to.{error.output_name}` "
+        "from `{error.workflow_id}` to `{error.variable_name}`. {error.reason}"
+    )
+    ways_to_fix: list[str] = [
+        "Map each selected child output to a different variable of the same type declared in the calling "
+        "operation or its workflow.",
+        "If the child is waiting at `finish`, restore the declarations for the saved binding and retry "
+        "with `donna continue`.",
+    ]
+    workflow_id: ArtifactId
+    output_name: VariableName
+    variable_name: VariableName
+    reason: str
+
+
 class NoActionDestinations(ArtifactValidationError):
     code: str = "donna.workflows.no_action_destinations"
     message: str = "The pending action in `{error.artifact_id}:{error.section_id}` has no available destinations."
@@ -307,7 +342,8 @@ class InvalidTransitionBinding(ArtifactValidationError):
         "Invalid binding for input `{error.input_name}`. {error.reason}"
     )
     ways_to_fix: list[str] = [
-        "In `inputs_from`, map each required input to a visible source variable of the same type.",
+        "Give an unbound local input a default in the destination operation.",
+        "On routes that accept `inputs_from`, bind each input to a visible variable of the same type.",
     ]
     field: str
     destination_id: SectionId
@@ -322,7 +358,7 @@ class UnassignedTransitionSource(ArtifactValidationError):
         "Input `{error.input_name}` needs a value from unassigned variable `{error.variable_name}`."
     )
     ways_to_fix: list[str] = [
-        "Bind the input to a variable that has a value when the transition runs.",
+        "Assign the source variable before the transition runs.",
         "To supply the missing value on retry, use `donna continue --var {error.variable_name}=VALUE`.",
         "Retrying a script with `donna continue` runs it again and can repeat its external effects.",
     ]
