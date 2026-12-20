@@ -18,12 +18,14 @@
   - Use the `transitions` array for automation. Read each destination's `next_operation` and `inputs`. A missing `default` means the input is required.
   - Keep the workflow available while requests are pending. Donna reads the current destinations and inputs when displaying a request.
 - Pass an ordered list of distinct local section ids to `OperationMeta.allowed_transitions` in custom operations.
-- In custom Markdown operations, import `extract_task_variables` from `donna.primitives.sections`. In `markdown_construct_meta`, pass `referenced_variables=extract_task_variables(source)` to `OperationMeta` to validate direct references in the operation body.
+- In custom Markdown operations, import `extract_task_variables` from `donna.primitives.sections`. In `markdown_construct_meta`, pass `referenced_variables=extract_task_variables(source)` to `OperationMeta`. Donna checks these names against declarations at startup and checks for values before executing the operation.
 - Call `state.details_cells()` on the current saved session and handle its `Result[list[LogicCell]]`. Use `donna.runtime.sessions.details()` to emit the cells.
   - Bind the machine caches and project configuration when projecting pending requests. For one request, call `request.to_cell()` and handle its `Result[ActionRequestCell]`. Donna looks up the issuing task by `request.task_id`.
   - If constructing `ActionRequestCell` directly, pass the assigned request id, request text, config path and ordered transitions. Import `ActionRequestCell`, `ActionTransition` and `ActionInput` from `donna.protocol`.
 - Import `LocalVariableShadowsWorkflowVariable`, `UndeclaredOperationInput` and `UndeclaredTaskVariable` from `donna.machine.errors` in Python code that handles these validation errors.
   - Check `result.is_err(UndeclaredTaskVariable)` on the workflow validation result to identify a reference outside the operation's scope.
+- Assign each variable before an operation reads it with `task_variable` in its body. To supply a missing value on retry, use `donna continue --var NAME=VALUE`.
+  - In Python, import `UnassignedTaskVariable` from `donna.machine.errors` and check `result.is_err(UnassignedTaskVariable)` on the execution result.
 - Call `donna.runtime.sessions.start_workflow(artifact_id, inputs)` with a mapping from `VariableName` to text. Pass `{}` when supplying no inputs.
   - To detect a rejected start at the depth limit, import `WorkflowDepthExceeded` from `donna.machine.errors` and check `result.is_err(WorkflowDepthExceeded)`. This also works for direct calls to `MutableState.start_workflow`.
   - If a custom operation starts a child workflow, check the saved session for a failed operation before retrying. Donna may have saved the parent before rejecting the child.
@@ -56,6 +58,7 @@
 
 ### Changes
 
+- Changed execution to stop before an operation runs if a direct `task_variable` reference in its body has no value. The error identifies the operation and variable.
 - Added validation of direct `task_variable` references in operation bodies. Both `validate` and `run` now reject names outside the operation's local and workflow declarations before execution.
 - Added `donna.lib.run_workflow` with `inputs_from` to supply typed child inputs and `outputs_to` to save selected results. Added `inputs_from` inside `next_operation_id` to pass values to the parent's next operation. Extended validation to check every call, including recursive calls.
 - Added `max_workflow_depth` to `donna.toml` and limited sessions to 32 unfinished workflows by default, including suspended parents.

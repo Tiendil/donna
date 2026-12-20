@@ -8,7 +8,13 @@ from donna.domain.entities import VariableTypeName
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import BUILTIN_TYPES, StringType
 from donna.machine import errors as machine_errors
-from donna.machine.artifacts import Artifact, AutomaticTransition, InputContractConfig, VariableConfig
+from donna.machine.artifacts import (
+    Artifact,
+    ArtifactSectionMeta,
+    AutomaticTransition,
+    InputContractConfig,
+    VariableConfig,
+)
 from donna.machine.primitives import Primitive
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, services_scope
@@ -75,6 +81,11 @@ class TestInputContractConfig:
             assert isinstance(failure, FieldValidationError)
             assert isinstance(failure.diagnostic, machine_errors.DuplicateVariableReference)
             assert failure.diagnostic.variable_name == VariableName("source")
+
+
+class TestArtifactSectionMeta:
+    def test_validate_visit__requires_no_values_by_default(self) -> None:
+        assert ArtifactSectionMeta().validate_visit(make.task(), make.work_unit().visit).is_ok()
 
 
 class TestArtifact:

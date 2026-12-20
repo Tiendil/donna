@@ -7,10 +7,11 @@ from donna.domain.artifact_ids import artifact_section_id
 from donna.domain.entities import VariableType, VariableValue
 from donna.domain.ids import VariableName
 from donna.domain.internal_ids import TaskId, WorkUnitId
-from donna.machine.artifacts import AutomaticTransition
+from donna.machine.artifacts import AutomaticTransition, VariableConfig
 from donna.machine.changes import Change, ChangeSetTaskVariable
 from donna.machine.context import ExecutionContext, execution_context
-from donna.machine.operations import OperationKind
+from donna.machine.errors import UnassignedTaskVariable
+from donna.machine.operations import OperationKind, OperationMeta
 from donna.machine.state import MutableState
 from donna.machine.tasks import OperationVisit, ReturnToCaller, ReturnToCli, Task, WorkUnit
 from donna.machine.tests import make
@@ -191,6 +192,36 @@ class TestWorkUnit:
             cell.model_dump(include={"message", "actor_id"}) for cell in machine_context.output.journal_records
         ] == [{"message": "Workflow", "actor_id": "donna"}]
         assert not execution_context.is_set()
+
+    def test_run__accepts_empty_local_text_and_workflow_zero_in_the_operation_body(self) -> None:
+        message, count = VariableName("message"), VariableName("count")
+        meta = OperationMeta(
+            allowed_transitions=[], vars={message: VariableConfig()}, referenced_variables=[message, count]
+        )
+        artifact = make.artifact([make.artifact_section(id=make.SECONDARY_SECTION_ID, meta=meta)])
+        task = make.task().replace(variables=make.variables(count=0))
+        unit = make.work_unit(operation_id=make.SECONDARY_OPERATION_ID, variables=make.variables(message=""))
+
+        with services_scope(MachineServices(artifact=artifact, primitive=_VariableSettingOperation())):
+            result = unit.run(task)
+
+        assert result.is_ok()
+
+    def test_run__reports_the_first_unassigned_body_reference(self) -> None:
+        x, y = VariableName("x"), VariableName("y")
+        meta = OperationMeta(
+            allowed_transitions=[], vars={x: VariableConfig(), y: VariableConfig()}, referenced_variables=[y, x]
+        )
+        artifact = make.artifact([make.artifact_section(id=make.SECONDARY_SECTION_ID, meta=meta)])
+        unit = make.work_unit(operation_id=make.SECONDARY_OPERATION_ID)
+
+        with services_scope(MachineServices(artifact=artifact, primitive=_VariableSettingOperation())):
+            result = unit.run(make.task())
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, UnassignedTaskVariable)
+        assert error.operation_id == make.SECONDARY_OPERATION_ID
+        assert error.variable_name == y
 
     @pytest.mark.parametrize("source", ["artifact", "primitive"])
     def test_run__restores_scope_after_environment_error(self, source: str) -> None:

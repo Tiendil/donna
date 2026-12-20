@@ -418,7 +418,8 @@ Common built-in operation kinds:
 - `donna.lib.finish` finishes the workflow task.
 
 Workflow text can use directives such as `donna.lib.goto(...)` for transitions, `donna.lib.task_variable(...)` for workflow and local values, and `donna.lib.path(...)` for normalized project paths.
-Before execution, Donna checks that each direct `task_variable` reference in an operation body names a variable declared by the workflow or that operation.
+Before starting a workflow, Donna checks that each direct `task_variable` reference in an operation body names a variable declared by the workflow or that operation.
+When Donna reaches that operation, it checks that each referenced variable has a value. If one is missing, use `donna continue --var NAME=VALUE` to retry the operation.
 
 ## Specifications
 

@@ -49,6 +49,7 @@ from donna.machine.errors import (
     RunWorkflowInvalidInput,
     RunWorkflowInvalidOutput,
     RunWorkflowMissingInput,
+    UnassignedTaskVariable,
     UnassignedTransitionSource,
     UndeclaredOperationInput,
     UndeclaredRetryVariable,
@@ -214,6 +215,13 @@ class OperationMeta(VariableScopeMeta):
             if name not in self.vars and name not in workflow_vars:
                 missing = UndeclaredTaskVariable(artifact_id=artifact_id, section_id=section_id, variable_name=name)
                 return Err([missing])
+        return Ok(None)
+
+    def validate_visit(self, task: Task, visit: OperationVisit) -> Result[None]:
+        """Require values only for direct references in the current operation's body."""
+        for name in self.referenced_variables:
+            if name not in visit.variables and name not in task.variables:
+                return Err([UnassignedTaskVariable(operation_id=visit.operation_id, variable_name=name)])
         return Ok(None)
 
     def local_values(self, visit_values: VariableValues) -> VariableValues:

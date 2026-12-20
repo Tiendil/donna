@@ -30,6 +30,7 @@ from donna.machine.errors import (
     RunWorkflowInvalidInput,
     RunWorkflowInvalidOutput,
     RunWorkflowMissingInput,
+    UnassignedTaskVariable,
     UnassignedTransitionSource,
     UndeclaredOperationInput,
     UndeclaredRetryVariable,
@@ -317,6 +318,26 @@ class TestOperationMeta:
                 artifact_id=make.ARTIFACT_ID, section_id=make.SECONDARY_SECTION_ID, variable_name=other
             )
         ]
+
+    def test_validate_visit__requires_only_referenced_values_from_either_scope(self) -> None:
+        x, y, z = map(VariableName, "xyz")
+        operation = OperationMeta(
+            allowed_transitions=[], vars={x: VariableConfig(), z: VariableConfig()}, referenced_variables=[x, y]
+        )
+        task = make.task().replace(variables=make.variables(y=""))
+        visit = make.work_unit(operation_id=make.SECONDARY_OPERATION_ID, variables=make.variables(x="local")).visit
+
+        assert operation.validate_visit(task, visit).is_ok()
+
+    def test_validate_visit__reports_the_first_missing_value_in_body_order(self) -> None:
+        x, y, z = map(VariableName, "xyz")
+        operation = OperationMeta(allowed_transitions=[], referenced_variables=[x, z, y])
+        task = make.task().replace(variables=make.variables(x=0))
+        visit = make.work_unit(operation_id=make.SECONDARY_OPERATION_ID).visit
+
+        result = operation.validate_visit(task, visit)
+
+        assert result.unwrap_err() == [UnassignedTaskVariable(operation_id=visit.operation_id, variable_name=z)]
 
     def test_local_values__visit_overrides_defaults_without_changing_the_visit(self) -> None:
         operation = OperationMeta(

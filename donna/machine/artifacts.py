@@ -1,4 +1,4 @@
-from typing import Annotated, TypeAlias
+from typing import TYPE_CHECKING, Annotated, TypeAlias
 
 import pydantic
 from llm_tool_cli.core.entities import BaseEntity
@@ -21,6 +21,9 @@ from donna.machine.errors import (
     UnknownVariableType,
 )
 from donna.protocol import ArtifactStatusCell
+
+if TYPE_CHECKING:
+    from donna.machine.tasks import OperationVisit, Task
 
 
 class VariableConfig(VariableDeclaration[object]):
@@ -91,7 +94,13 @@ class ArtifactSectionConfig(BaseEntity):
 
 
 class ArtifactSectionMeta(BaseEntity):
-    pass
+    def validate_visit(self, task: "Task", visit: "OperationVisit") -> Result[None]:
+        """Check the current visit without changing it or its task.
+
+        The machine calls this after rendering and before dispatch on every attempt, including retries.
+        Sections have no visit requirements by default.
+        """
+        return Ok(None)
 
 
 class ArtifactSection(BaseEntity):

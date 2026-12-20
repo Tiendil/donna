@@ -292,6 +292,19 @@ class UndeclaredTaskVariable(ArtifactValidationError):
     variable_name: VariableName
 
 
+class UnassignedTaskVariable(EnvironmentError):
+    code: str = "donna.workflows.unassigned_task_variable"
+    message: str = (
+        'Operation `{error.operation_id}` cannot run because `task_variable("{error.variable_name}")` '
+        "refers to a variable with no value."
+    )
+    ways_to_fix: list[str] = [
+        "Retry the operation with `donna continue --var '{error.variable_name}=VALUE'` using the same global options."
+    ]
+    operation_id: ArtifactSectionId
+    variable_name: VariableName
+
+
 class WorkflowSectionNotWorkflow(ArtifactValidationError):
     code: str = "donna.workflows.section_not_workflow"
     message: str = "Section `{error.section_id}` is not a workflow section."

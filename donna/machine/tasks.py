@@ -103,6 +103,8 @@ class WorkUnit(BaseEntity):
             assert operation_parts is not None
             artifact = caches.get().artifacts.load_for_execution(operation_parts.artifact_id, task, self).unwrap()
             operation = artifact.get_section(operation_parts.section_id).unwrap()
+            operation.meta.validate_visit(task, self.visit).unwrap()
+
             operation_kind = caches.get().primitives.resolve(operation.kind).unwrap()
 
             output.get().journal(operation.title, actor_id="donna").unwrap()

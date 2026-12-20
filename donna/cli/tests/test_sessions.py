@@ -5,9 +5,9 @@ import pytest
 from llm_tool_cli.protocol.tests.helpers import cell_payloads
 
 from donna.cli.tests import helpers
-from donna.domain.artifact_ids import ArtifactId
+from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId
 from donna.domain.ids import SectionId, VariableName
-from donna.machine.errors import UndeclaredTaskVariable
+from donna.machine.errors import UnassignedTaskVariable, UndeclaredTaskVariable
 
 
 def _session_cells(stdout: str) -> list[dict[str, object]]:
@@ -638,7 +638,7 @@ outputs = ["y", "x"]
 id = "finish"
 kind = "donna.lib.finish"
 ```
-Received {{ donna.lib.task_variable("x") }}.
+Child finished.
 """,
             encoding="utf-8",
         )
@@ -664,7 +664,7 @@ Received {{ donna.lib.task_variable("x") }}.
 
         assert retried.exit_code == 0, retried.exception
         child, parent, result, idle = _session_cells(retried.stdout)
-        assert [child["content"], parent["content"]] == ["Received fixed.\n", "Finished ready.\n"]
+        assert [child["content"], parent["content"]] == ["Child finished.\n", "Finished ready.\n"]
         assert result["outputs"] == {"x": {"type": "string", "value": "ready"}}
         assert idle["tasks"] == idle["queued_work_units"] == 0
 
@@ -1312,6 +1312,70 @@ inputs = ["message", "attempt"]
         assert json.loads(state_path.read_bytes())["tasks"][0]["variables"] == {
             "log": {"type": "string", "value": "  fix this  \n"}
         }
+
+    def test_unassigned_body_reference_stops_the_script_before_launch(
+        self, tmp_path: pathlib.Path, stream_workflow: pathlib.Path
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        source = stream_workflow.read_text(encoding="utf-8")
+        source = source.replace("# Checks", "# Checks\n```toml donna\n[vars.x]\n```")
+        source = source.replace("```sh donna script", '{{ donna.lib.task_variable("x") }}\n```sh donna script')
+        stream_workflow.write_text(source, encoding="utf-8")
+
+        failed = helpers.invoke([*options, "run", str(stream_workflow)])
+
+        assert failed.exit_code == 3, failed.exception
+        expected = UnassignedTaskVariable(
+            operation_id=ArtifactSectionId("@/workflows/checks.donna.md:check"), variable_name=VariableName("x")
+        )
+        [error] = _session_cells(failed.stdout)
+        assert error["code"] == expected.code
+        assert error["operation_id"] == expected.operation_id
+        assert error["variable_name"] == expected.variable_name
+        assert not (tmp_path / "script_started").exists()
+
+    @pytest.mark.parametrize("protocol", ["human", "llm", "automation"])
+    def test_unassigned_body_reference_blocks_only_the_current_action_until_retry(
+        self, tmp_path: pathlib.Path, stream_workflow: pathlib.Path, protocol: str
+    ) -> None:
+        config = helpers.write_config(tmp_path)
+        options = ["--config", str(config), "-p", "automation"]
+        source = stream_workflow.read_text(encoding="utf-8")
+        source = source.replace(": > script_started", "printf x >> script_started")
+        source = source.replace("[vars.message]", "[vars.message]\n[vars.detail]")
+        source = source.replace("```text\n", '```text\n{{ donna.lib.task_variable("detail") }}\n')
+        stream_workflow.write_text(source, encoding="utf-8")
+        validated = helpers.invoke([*options, "validate", str(stream_workflow)])
+        assert validated.exit_code == 0, validated.exception
+
+        failed = helpers.invoke(["--config", str(config), "-p", protocol, "run", str(stream_workflow)])
+
+        assert failed.exit_code == 3, failed.exception
+        assert not failed.stderr
+        review = ArtifactSectionId("@/workflows/checks.donna.md:review")
+        if protocol == "automation":
+            expected = UnassignedTaskVariable(operation_id=review, variable_name=VariableName("detail"))
+            [error] = _session_cells(failed.stdout)
+            assert error["code"] == expected.code
+            assert error["operation_id"] == review
+            assert error["variable_name"] == expected.variable_name
+        assert "donna continue --var" in failed.stdout
+        assert "detail=" in failed.stdout
+        assert (tmp_path / "script_started").read_bytes() == b"x"
+        details = helpers.invoke([*options, "details"])
+        assert details.exit_code == 0, details.exception
+        [status] = _session_cells(details.stdout)
+        assert status["failed_operation_id"] == review
+        assert status["pending_action_requests"] == 0
+
+        resumed = helpers.invoke([*options, "continue", "--var", "detail=ready"])
+
+        assert resumed.exit_code == 0, resumed.exception
+        status, request = _session_cells(resumed.stdout)
+        assert status["pending_action_requests"] == 1
+        assert "failed_operation_id" not in status
+        assert "ready\npassed\n" in str(request["content"])
+        assert (tmp_path / "script_started").read_bytes() == b"x"
 
     @pytest.mark.parametrize("command", ["validate", "run"])
     @pytest.mark.parametrize("name", ["missing", "success"], ids=["undeclared", "another-operation"])
