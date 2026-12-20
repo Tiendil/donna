@@ -86,6 +86,18 @@ class ChangeRemoveWorkUnit(Change):
         state.remove_work_unit(self.work_unit_id)
 
 
+class ChangeMarkWorkUnitAwaitingRetry(Change):
+    """Apply to a fresh mutator of the last saved state after a failed visit."""
+
+    work_unit_id: WorkUnitId
+
+    def apply_to(self, state: "MutableState") -> None:
+        for index, unit in enumerate(state.work_units):
+            if unit.id == self.work_unit_id:
+                state.work_units[index] = unit.replace(awaiting_retry=True)
+                return
+
+
 class ChangeSetTaskVariable(Change):
     task_id: TaskId
     name: VariableName

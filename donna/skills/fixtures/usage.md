@@ -208,7 +208,10 @@ Keep the parent's request id when starting a child, especially when both runs us
 
 If you have finished the work for a suspended request, you can report completion while the child is active.
 Donna applies the assignments to the parent, saves its next operation and returns the session details without running any operation or retrying a failed child script.
-The command that finishes the child automatically runs the parent's queued operation, which may run a script.
+When the child finishes, Donna automatically runs the operation you selected for the parent. This can run a script.
+
+If you started the child after a parent operation failed, finishing the child leaves that operation waiting.
+Even if `continue` finished the child, retrying the parent requires a separate `donna -p llm continue` with the parent active.
 
 If the parent request depends on a child's result, wait for the child to finish before completing the parent request.
 For example, if the parent asks you to run a check in a child workflow, start the child with `donna -p llm run ...`.
@@ -258,7 +261,10 @@ donna -p llm status
 
 Check `can_continue` before using `continue`. The `queued_work_units` count includes suspended workflows.
 When `can_continue=False`, `continue` has no work to run. If `pending_action_requests` is greater than zero, use `donna -p llm details` to see the requests.
-When `can_continue=True`, `donna -p llm continue` runs the active workflow's queued work and may retry a failed operation.
+When `can_continue=True`, `donna -p llm continue` runs the active workflow's queued work.
+If `status` or `details` shows `failed_operation_id`, `continue` retries that operation with its saved inputs.
+Check what a failed script already did before retrying it. Running it again can repeat its external effects.
+If the retry fails, Donna waits for another `continue`.
 
 ```bash
 donna -p llm continue

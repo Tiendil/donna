@@ -243,6 +243,8 @@ New-session MUST create fresh state and emit resulting session cells.
 Status MUST report concise session state, including idle versus pending action requests.
 `queued_work_units` MUST count work across all workflows.
 `can_continue` MUST indicate whether the active workflow has queued work.
+When the active workflow awaits a retry, the session summary MUST identify the failed operation by its full artifact section id in `failed_operation_id` and direct the caller to `donna continue`.
+Otherwise the summary MUST omit `failed_operation_id`.
 
 ## `donna details` command
 
@@ -251,6 +253,9 @@ Details MUST emit the session summary followed by one action request cell for ea
 ## `donna continue` command
 
 Continue MUST advance queued work for the active workflow until finish, failure, or an agent action request, and emit resulting cells.
+After an execution failure, Donna MUST keep the failed operation queued with its saved values.
+Only a new `continue` command that starts with that workflow active MAY retry the failed operation.
+Finishing a nested workflow MUST leave the failed operation waiting, even when `continue` finishes the nested workflow.
 
 ## `donna run` command
 

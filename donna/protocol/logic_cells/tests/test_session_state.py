@@ -2,11 +2,30 @@ import pydantic
 import pytest
 from llm_tool_cli.protocol import Protocol
 
+from donna.domain.artifact_ids import ArtifactSectionId
 from donna.protocol import SessionStateCell
 from donna.protocol.logic_cells.tests.helpers import project
 
 
 class TestSessionStateCell:
+    @pytest.mark.parametrize("protocol", [Protocol.human, Protocol.llm])
+    def test_render__identifies_the_failed_operation_and_retry_command(self, protocol: Protocol) -> None:
+        failed = ArtifactSectionId("@/workflows/retry.donna.md:capture")
+        cell = SessionStateCell(
+            started=True,
+            tasks=1,
+            queued_work_units=1,
+            pending_action_requests=0,
+            can_continue=True,
+            failed_operation_id=failed,
+        )
+
+        output = project(cell, protocol)
+
+        assert output.content is not None
+        assert failed in output.content
+        assert "donna continue" in output.content
+
     def test_model_validate__rejects_journal_delivery(self) -> None:
         with pytest.raises(pydantic.ValidationError, match="is_journal"):
             SessionStateCell.model_validate(

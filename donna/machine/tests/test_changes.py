@@ -1,12 +1,13 @@
 import pytest
 
 from donna.domain.ids import VariableName
-from donna.domain.internal_ids import TaskId
+from donna.domain.internal_ids import TaskId, WorkUnitId
 from donna.machine.artifacts import VariableConfig
 from donna.machine.changes import (
     ChangeAddActionRequest,
     ChangeAddWorkUnit,
     ChangeFinishTask,
+    ChangeMarkWorkUnitAwaitingRetry,
     ChangeRemoveActionRequest,
     ChangeRemoveTask,
     ChangeRemoveWorkUnit,
@@ -82,6 +83,21 @@ class TestChangeAddWorkUnit:
         assert first.variables[VariableName("message")].value == "  fix this\n"
         assert second.variables == {}
         assert state.tasks[0].variables == {}
+
+
+class TestChangeMarkWorkUnitAwaitingRetry:
+    def test_apply_to__marks_only_the_selected_visit_of_the_same_operation(self) -> None:
+        parent = make.task()
+        child = make.task(id=TaskId("T-3-d"))
+        first = make.work_unit(task_id=parent.id, variables=make.variables(x="parent"))
+        second = make.work_unit(id=WorkUnitId("WU-4-e"), task_id=child.id, variables=make.variables(x="child"))
+        saved = make.mutable_state(tasks=[parent, child], work_units=[first, second], last_id=4).freeze()
+        state = saved.mutator()
+
+        ChangeMarkWorkUnitAwaitingRetry(work_unit_id=second.id).apply_to(state)
+
+        assert state.work_units == [first, second.replace(awaiting_retry=True)]
+        assert saved.work_units == [first, second]
 
 
 class TestChangeAddActionRequest:

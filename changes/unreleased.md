@@ -6,7 +6,7 @@
 - Use `state.has_work()` to check for queued work on the active task. Use `len(state.work_units)` for the total across all tasks.
   - Use `donna.runtime.sessions.complete_action_request(request_id, next_operation_id, inputs)` to validate the transition, save the completion and continue only if the issuing task is active. Map each supplied `VariableName` to text. Pass `{}` when supplying no inputs.
   - If you call `MutableState.complete_action_request` directly, pass the same three arguments with the machine caches, output and execution context bound. Handle its `Result[TaskId]`, save the updated state and check `state.is_task_active(task_id)` before continuing execution.
-  - When building a `SessionStateCell` directly, pass `can_continue=state.has_work()`.
+  - Use `state.status_cell()` to build the session summary. Check `failed_operation_id` before calling `donna.runtime.sessions.continue_()`. A failed visit also sets `can_continue` to true and requires an explicit retry.
 - When running Donna outside the CLI, bind the execution context alongside the machine caches and output. Import `ExecutionContext` and `execution_context` from `donna.machine.context` and wrap the invocation in `with execution_context.scope(ExecutionContext()):`.
   - Keep the project configuration bound with `llm_tool_cli.config.load_project` throughout any runtime call that can emit pending requests. This includes `start_workflow`, `continue_`, `complete_action_request` and `details`.
   - Bind the machine caches with `donna.machine.caches.caches.scope(...)`. If you use the built-in artifact or state cache, also bind the workspace configuration from `load_project` with `donna.workspaces.config.config.scope(loaded_config)` inside that context.
@@ -41,6 +41,7 @@
 
 ### Changes
 
+- Stopped Donna from retrying a failed operation when a nested workflow finished. Added `failed_operation_id` to session summaries while the active workflow waits for `donna continue`.
 - Added `donna describe WORKFLOW` to show the run command, startup inputs and declared outputs for one workflow. Kept `donna list` summaries compact.
 - Stopped creating an empty session directory when checking for an active task in `list`, `describe`, `render` and `validate`.
 - Changed `goto` to render the local destination id. Grouped complete commands and input descriptions in one block per request and exposed the same choices as structured automation data.

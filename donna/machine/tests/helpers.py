@@ -91,11 +91,8 @@ class MachineServices:
     ) -> None:
         self.artifacts = FakeArtifacts(artifact=artifact, error=artifact_error)
         self.primitives = FakePrimitives(primitive=primitive, error=primitive_error)
-        self.caches = Caches(
-            artifacts=self.artifacts,
-            primitives=self.primitives,
-            state=FakeStateStore(state=state if state is not None else MutableState.build().freeze()),
-        )
+        self.state = FakeStateStore(state=state if state is not None else MutableState.build().freeze())
+        self.caches = Caches(artifacts=self.artifacts, primitives=self.primitives, state=self.state)
         self.output = FakeOutputEmitter()
 
 

@@ -4,6 +4,7 @@ from typing import Sequence, cast
 
 import pydantic
 from llm_tool_cli.core.entities import BaseEntity
+from llm_tool_cli.core.errors import EnvironmentErrors
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.output import output
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
@@ -16,6 +17,7 @@ from donna.machine.action_requests import ActionRequest
 from donna.machine.caches import caches
 from donna.machine.changes import (
     Change,
+    ChangeMarkWorkUnitAwaitingRetry,
     ChangeRemoveActionRequest,
     ChangeRemoveTask,
     ChangeRemoveWorkUnit,
@@ -34,16 +36,18 @@ class BaseState(BaseEntity):
     last_id: int
 
     def has_work(self) -> bool:
-        """Only work belonging to the active task can run."""
+        """The active task has queued work, including a visit waiting for an explicit retry."""
         return self.get_next_work_unit() is not None
 
     def status_cell(self) -> SessionStateCell:
+        unit = self.get_next_work_unit()
         return SessionStateCell(
             started=self.started,
             tasks=len(self.tasks),
             queued_work_units=len(self.work_units),
-            can_continue=self.has_work(),
+            can_continue=unit is not None,
             pending_action_requests=len(self.action_requests),
+            failed_operation_id=unit.operation_id if unit is not None and unit.awaiting_retry else None,
         )
 
     @unwrap_to_error
@@ -214,6 +218,11 @@ class MutableState(BaseState):
 
     @unwrap_to_error
     def execute_next_work_unit(self) -> Result[None]:
+        """Execute one queued visit. The caller decides when to retry.
+
+        Save this mutator only on success. On failure, discard it and use a fresh mutator
+        of the last saved state to apply ChangeMarkWorkUnitAwaitingRetry if needed.
+        """
         next_work_unit = self.get_next_work_unit()
         assert next_work_unit is not None
         current_task = self.current_task
@@ -227,3 +236,39 @@ class MutableState(BaseState):
         with execution_context.scope(execution_context.get().replace(current_task_id=current_task.id)):
             self.apply_changes(changes)
         return Ok(None)
+
+
+def _record_failure(state: ConsistentState, unit: WorkUnit, errors: EnvironmentErrors) -> Result[None]:
+    # Applying changes can fail midway. Mark the visit on the last saved state.
+    if not unit.awaiting_retry:
+        mutator = state.mutator()
+        mutator.apply_changes([ChangeMarkWorkUnitAwaitingRetry(work_unit_id=unit.id)])
+        saved = caches.get().state.save(mutator.freeze())
+        if saved.is_err():
+            return Err(errors + saved.unwrap_err())
+    return Err(errors)
+
+
+@unwrap_to_error
+def run_work_units(state: ConsistentState, *, retry_first: bool = False) -> Result[None]:
+    """Run queued visits from the last saved state and save each successful transition.
+
+    Bind the machine caches, output and execution context before calling.
+    The input snapshot stays unchanged. Load the resulting state from the state cache.
+
+    A visit awaiting retry stops execution unless it is the first visit and retry_first is set.
+    On execution failure, mark the visit for retry on the last saved state.
+    If saving the retry marker also fails, return both errors.
+    """
+    mutator = state.mutator()
+    while (unit := state.get_next_work_unit()) is not None:
+        if unit.awaiting_retry and not retry_first:
+            break
+        retry_first = False
+        result = mutator.execute_next_work_unit()
+        if result.is_err():
+            return _record_failure(state, unit, result.unwrap_err())
+        state = mutator.freeze()
+        caches.get().state.save(state).unwrap()
+
+    return Ok(None)

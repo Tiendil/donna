@@ -43,6 +43,7 @@ class WorkUnit(BaseEntity):
     task_id: TaskId
     operation_id: ArtifactSectionId
     variables: VariableValues
+    awaiting_retry: bool = False
 
     @classmethod
     def build(

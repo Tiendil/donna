@@ -24,20 +24,20 @@ def new_session(context: typer.Context) -> None:
 
 @app.command(
     name="continue",
-    help="Continue queued work for the active workflow and show pending action requests.",
+    help="Retry a failed operation or advance queued work for the active workflow. Show pending action requests.",
 )
 def continue_(context: typer.Context) -> None:
     with command_context(context):
         sessions.continue_().unwrap()
 
 
-@app.command(help="Show a concise status summary for the current session, including pending action requests.")
+@app.command(help="Show pending request counts and whether the active workflow is waiting for a retry.")
 def status(context: typer.Context) -> None:
     with command_context(context):
         sessions.status().unwrap()
 
 
-@app.command(help="Show detailed session state, including action requests.")
+@app.command(help="Show session status and full action requests, including completion commands.")
 def details(context: typer.Context) -> None:
     with command_context(context):
         sessions.details().unwrap()

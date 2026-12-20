@@ -595,8 +595,11 @@ Starting a child workflow suspends the parent. Finishing the child makes the par
 
 An agent can complete a suspended parent's request if the requested work is done.
 Donna queues the selected operation for that parent, even if the child uses the same workflow file.
-The child keeps its current state. When the child finishes, Donna automatically runs the parent's queued operation.
+The child keeps its current state. When the child finishes, Donna automatically runs the operation selected for the parent.
 If the parent's request is still pending, the agent can complete it using its original id.
+
+If a parent operation failed before the child started, it stays queued with its saved values when the child finishes.
+Use `donna -p llm continue` with the parent active to retry that operation.
 
 A child workflow may be started by the developer, by the agent while following a parent action request, or by future Donna operations. This is useful when a parent workflow delegates a substantial subtask to a specialized workflow.
 

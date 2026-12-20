@@ -6,6 +6,7 @@ import pytest
 from llm_tool_cli.config.project import ProjectConfig, project_config
 from llm_tool_cli.core.errors import EnvironmentError
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
+from llm_tool_cli.output.errors import JournalCommandFailed
 from llm_tool_cli.paths import ProjectConfigPath
 from pytest_mock import MockerFixture
 
@@ -17,10 +18,17 @@ from donna.domain.variable_types import DecimalType, IntegerType, StringType
 from donna.machine import errors as machine_errors
 from donna.machine.action_requests import ActionRequest
 from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
-from donna.machine.changes import Change, ChangeFinishTask, ChangeSetTaskVariable, ChangeStartWorkflow
+from donna.machine.changes import (
+    Change,
+    ChangeAddActionRequest,
+    ChangeFinishTask,
+    ChangeMarkWorkUnitAwaitingRetry,
+    ChangeSetTaskVariable,
+    ChangeStartWorkflow,
+)
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
-from donna.machine.state import ConsistentState, MutableState
+from donna.machine.state import ConsistentState, MutableState, _record_failure, run_work_units
 from donna.machine.tasks import Task, WorkUnit
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, native_values, services_scope
@@ -518,3 +526,100 @@ class TestMutableState:
         assert state.work_units == [unit]
         assert state.tasks[0].variables == {}
         assert not execution_context.is_set()
+
+
+def _queued_state(*, awaiting_retry: bool = False) -> ConsistentState:
+    state = make.mutable_state(tasks=[make.task()], work_units=[make.work_unit()], last_id=2)
+    if awaiting_retry:
+        state.apply_changes([ChangeMarkWorkUnitAwaitingRetry(work_unit_id=make.WORK_UNIT_ID)])
+    return state.freeze()
+
+
+class TestRecordFailure:
+    def test_reports_both_the_execution_error_and_the_failure_to_save_the_retry(self, mocker: MockerFixture) -> None:
+        state = _queued_state()
+        services = MachineServices(state=state)
+        failure = JournalCommandFailed(command=["journal"], returncode=1, details="unavailable")
+        conflict = machine_errors.SessionStateChangedExternally()
+        mocker.patch.object(services.state, "save", return_value=Err([conflict]))
+
+        with services_scope(services):
+            result = _record_failure(state, state.work_units[0], [failure])
+
+        assert result.unwrap_err() == [failure, conflict]
+        assert services.state.state == state
+
+    def test_repeated_failure_keeps_the_saved_marker_without_another_write(self) -> None:
+        state = _queued_state(awaiting_retry=True)
+        services = MachineServices(state=state)
+        failure = JournalCommandFailed(command=["journal"], returncode=1, details="unavailable")
+
+        with services_scope(services):
+            result = _record_failure(state, state.work_units[0], [failure])
+
+        assert result.unwrap_err() == [failure]
+        assert services.state.saved == []
+
+
+class TestRunWorkUnits:
+    def test_saves_each_completed_visit_before_advancing_to_the_next(self) -> None:
+        first = make.work_unit()
+        second = make.work_unit(id=WorkUnitId("WU-3-d"))
+        state = make.mutable_state(tasks=[make.task()], work_units=[first, second], last_id=3).freeze()
+        services = MachineServices(artifact=make.artifact(), primitive=_StateOperation(), state=state)
+
+        with services_scope(services):
+            run_work_units(state).unwrap()
+
+        assert [unit for _, _, unit in services.artifacts.executed] == [first, second]
+        assert [saved.work_units for saved in services.state.saved] == [[second], []]
+
+    def test_save_failure_stops_execution_before_the_next_visit(self, mocker: MockerFixture) -> None:
+        first = make.work_unit()
+        second = make.work_unit(id=WorkUnitId("WU-3-d"))
+        state = make.mutable_state(tasks=[make.task()], work_units=[first, second], last_id=3).freeze()
+        services = MachineServices(artifact=make.artifact(), primitive=_StateOperation(), state=state)
+        conflict = machine_errors.SessionStateChangedExternally()
+        save = mocker.patch.object(services.state, "save", return_value=Err([conflict]))
+
+        with services_scope(services):
+            result = run_work_units(state)
+
+        assert result.unwrap_err() == [conflict]
+        assert [unit for _, _, unit in services.artifacts.executed] == [first]
+        save.assert_called_once()
+        assert save.call_args.args[0].work_units == [second]
+
+    def test_waits_for_an_explicit_retry_before_running_the_failed_visit(self) -> None:
+        state = _queued_state(awaiting_retry=True)
+        services = MachineServices(artifact=make.artifact(), primitive=_StateOperation(), state=state)
+
+        with services_scope(services):
+            run_work_units(state).unwrap()
+            assert services.artifacts.executed == []
+            assert services.state.saved == []
+
+            run_work_units(state, retry_first=True).unwrap()
+
+        [(_, _, retried)] = services.artifacts.executed
+        assert retried == state.work_units[0]
+        [saved] = services.state.saved
+        assert saved.work_units == []
+
+    def test_failure_while_applying_changes_marks_the_last_saved_visit_without_partial_changes(
+        self, mocker: MockerFixture
+    ) -> None:
+        state = _queued_state()
+        services = MachineServices(artifact=make.artifact(), primitive=_StateOperation(), state=state)
+        request = ChangeAddActionRequest(action_request=make.action_request(id=None))
+        mocker.patch.object(_StateOperation, "execute_section", return_value=Ok([request]))
+        failure = JournalCommandFailed(command=["journal"], returncode=1, details="unavailable")
+        # The request allocates its ID before writing the second journal event.
+        mocker.patch.object(services.output, "journal", side_effect=[Ok(None), Err([failure])])
+
+        with services_scope(services):
+            result = run_work_units(state)
+
+        assert result.unwrap_err() == [failure]
+        [saved] = services.state.saved
+        assert saved == state.replace(work_units=[state.work_units[0].replace(awaiting_retry=True)])

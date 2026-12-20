@@ -14,7 +14,7 @@ from donna.machine import errors as machine_errors
 from donna.machine.caches import caches
 from donna.machine.context import execution_context
 from donna.machine.operations import prepare_workflow_start
-from donna.machine.state import ConsistentState, MutableState
+from donna.machine.state import ConsistentState, MutableState, run_work_units
 from donna.machine.templates import RENDER_CONTEXT_VIEW
 from donna.workspaces import sessions as workspace_sessions
 
@@ -54,15 +54,6 @@ def load_state() -> Result[ConsistentState]:
 @unwrap_to_error
 def _save_state(state: ConsistentState) -> Result[None]:
     caches.get().state.save(state).unwrap()
-    return Ok(None)
-
-
-@unwrap_to_error
-def _state_run(mutator: MutableState) -> Result[None]:
-    while mutator.has_work():
-        mutator.execute_next_work_unit().unwrap()
-        _save_state(mutator.freeze()).unwrap()
-
     return Ok(None)
 
 
@@ -109,8 +100,8 @@ def clear() -> Result[None]:
 @_session_required
 @unwrap_to_error
 def continue_() -> Result[None]:
-    mutator = load_state().unwrap().mutator()
-    _state_run(mutator).unwrap()
+    """Advance the active workflow, retrying its failed visit once with the saved inputs."""
+    run_work_units(load_state().unwrap(), retry_first=True).unwrap()
     return _emit_state()
 
 
@@ -136,8 +127,9 @@ def start_workflow(artifact_id: ArtifactId, inputs: Mapping[VariableName, str]) 
     mutator = state.mutator()
     with active_task_scope(state):
         mutator.apply_changes([start])
-    _save_state(mutator.freeze()).unwrap()
-    _state_run(mutator).unwrap()
+    state = mutator.freeze()
+    _save_state(state).unwrap()
+    run_work_units(state).unwrap()
     return _emit_state()
 
 
@@ -154,7 +146,8 @@ def complete_action_request(
     """
     mutator = load_state().unwrap().mutator()
     task_id = mutator.complete_action_request(request_id, next_operation_id, inputs).unwrap()
-    _save_state(mutator.freeze()).unwrap()
-    if mutator.is_task_active(task_id):
-        _state_run(mutator).unwrap()
+    state = mutator.freeze()
+    _save_state(state).unwrap()
+    if state.is_task_active(task_id):
+        run_work_units(state).unwrap()
     return _emit_state()

@@ -45,6 +45,77 @@ class TestStatus:
         assert "This is a new session" in result.output
 
 
+class TestContinue:
+    @pytest.mark.parametrize("finish_via", ["run", "continue"])
+    def test_finishing_a_nested_run_leaves_the_failed_parent_waiting(
+        self, tmp_path: pathlib.Path, finish_via: str
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        path = tmp_path / "workflows/retry.donna.md"
+        path.parent.mkdir()
+        path.write_text(
+            r"""# Retry
+```toml donna
+[vars.x]
+```
+
+## Capture
+```toml donna
+id = "capture"
+kind = "donna.lib.run_script"
+outputs_to = { stdout = "x" }
+goto_on_success = "finish"
+goto_on_failure = "finish"
+```
+```sh donna script
+#!/bin/sh
+printf x >> attempts
+[ -f ready ] || printf '\377'
+```
+
+## Finish
+```toml donna
+id = "finish"
+kind = "donna.lib.finish"
+```
+Done.
+""",
+            encoding="utf-8",
+        )
+        run = [*options, "run", str(path)]
+        state = tmp_path / ".session/donna/state.json"
+        attempts = tmp_path / "attempts"
+        failed = helpers.invoke(run)
+        assert failed.exit_code == 3, failed.exception
+        [error] = _session_cells(failed.stdout)
+        assert error["code"] == "donna.workflows.run_script_output_decode_failed"
+        [parent] = json.loads(state.read_bytes())["work_units"]
+        if finish_via == "continue":
+            child = helpers.invoke(run)
+            assert child.exit_code == 3, child.exception
+        (tmp_path / "ready").touch()
+        previous = attempts.read_bytes()
+
+        finished = helpers.invoke(run if finish_via == "run" else [*options, "continue"])
+
+        assert finished.exit_code == 0, finished.exception
+        assert attempts.read_bytes() == previous + b"x"
+        assert parent["awaiting_retry"]
+        assert json.loads(state.read_bytes())["work_units"] == [parent]
+        message, status = _session_cells(finished.stdout)
+        assert message["content"] == "Done.\n"
+        assert status["can_continue"]
+        assert status["failed_operation_id"] == "@/workflows/retry.donna.md:capture"
+
+        resumed = helpers.invoke([*options, "continue"])
+
+        assert resumed.exit_code == 0, resumed.exception
+        assert attempts.read_bytes() == previous + b"xx"
+        _, idle = _session_cells(resumed.stdout)
+        assert idle["tasks"] == idle["queued_work_units"] == 0
+        assert "failed_operation_id" not in idle
+
+
 class TestRun:
     @pytest.fixture
     def input_workflow(self, tmp_path: pathlib.Path) -> pathlib.Path:
@@ -421,7 +492,8 @@ inputs = ["message", "attempt"]
         details = helpers.invoke([*options, "details"])
         assert details.exit_code == 0, details.exception
         for response in (result, details):
-            [request] = [r for r in helpers.json_lines(response.stdout) if "action_request_id" in r]
+            status, request = _session_cells(response.stdout)
+            assert "failed_operation_id" not in status
             assert f"```text\n{expected}\n```" in str(request["content"])
         state = json.loads((tmp_path / ".session/donna/state.json").read_bytes())
         assert state["tasks"][0]["variables"] == {}
@@ -1043,11 +1115,16 @@ Received {{ donna.lib.task_variable("x") }}.
         assert error["code"] == "donna.workflows.run_script_execution_failed"
         assert error["section_id"] == "script"
 
-        details = helpers.invoke([*options, "details"])
-        assert details.exit_code == 0, details.exception
-        [status] = helpers.json_lines(details.stdout)
-        assert status["pending_action_requests"] == 0
-        assert status["queued_work_units"] == 1
+        repeated = helpers.invoke([*options, "continue"])
+        assert repeated.exit_code == 3, repeated.exception
+        for inspection in ("status", "details"):
+            details = helpers.invoke([*options, inspection])
+            assert details.exit_code == 0, details.exception
+            [status] = _session_cells(details.stdout)
+            assert status["pending_action_requests"] == 0
+            assert status["queued_work_units"] == 1
+            assert status["can_continue"]
+            assert status["failed_operation_id"] == "@/workflows/retry.donna.md:script"
 
         path = tmp_path / "workflows/retry.donna.md"
         source = path.read_text(encoding="utf-8")

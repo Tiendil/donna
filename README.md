@@ -348,6 +348,9 @@ Continue queued workflow execution:
 donna continue
 ```
 
+If an operation fails, `donna status` and `donna details` identify it when its workflow is active.
+Only `donna continue` retries the operation with its saved inputs. Retrying a script can repeat its external effects.
+
 Complete an action request with the id and next operation printed by Donna:
 
 ```bash
