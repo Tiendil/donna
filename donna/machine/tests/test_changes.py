@@ -2,35 +2,46 @@ import pytest
 
 from donna.domain.ids import VariableName
 from donna.domain.internal_ids import TaskId
+from donna.machine.artifacts import VariableConfig
 from donna.machine.changes import (
     ChangeAddActionRequest,
-    ChangeAddTask,
     ChangeAddWorkUnit,
     ChangeFinishTask,
     ChangeRemoveActionRequest,
     ChangeRemoveTask,
     ChangeRemoveWorkUnit,
     ChangeSetTaskVariable,
+    ChangeStartWorkflow,
 )
+from donna.machine.operations import WorkflowMeta
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, services_scope
 
 
-class TestChangeAddTask:
-    def test_apply_to__adds_task_initial_work_unit_and_marks_started(self) -> None:
-        state = make.mutable_state(started=False)
+class TestChangeStartWorkflow:
+    def test_apply_to__overrides_defaults_and_keeps_variables_local_to_the_new_task(self) -> None:
+        x, y = VariableName("x"), VariableName("y")
+        workflow = WorkflowMeta(
+            vars={
+                x: VariableConfig.model_validate({"type": "integer", "default": 1}),
+                y: VariableConfig(default="child"),
+            },
+            inputs=[x],
+        )
+        parent = make.task().replace(variables=make.variables(x=42, y="parent"))
+        state = make.mutable_state(tasks=[parent], last_id=2)
+        artifact = make.artifact([make.artifact_section(primary=True, meta=workflow)])
+        change = ChangeStartWorkflow(primary_section_id=make.PRIMARY_OPERATION_ID, inputs={x: parent.variables[x]})
 
-        ChangeAddTask(operation_id=make.PRIMARY_OPERATION_ID, variables=make.variables(count=0)).apply_to(state)
+        with services_scope(MachineServices(artifact=artifact, state=state.freeze())):
+            change.apply_to(state)
 
-        assert state.started
-        assert len(state.tasks) == 1
-        assert state.tasks[0].id == "T-1-b"
-        assert state.tasks[0].variables == make.variables(count=0)
-        assert len(state.work_units) == 1
-        assert state.work_units[0].id == "WU-2-c"
-        assert state.work_units[0].task_id == state.tasks[0].id
-        assert state.work_units[0].operation_id == make.PRIMARY_OPERATION_ID
+        previous, current = state.tasks
+        assert current.variables == make.variables(x=42, y="child")
         assert state.work_units[0].variables == {}
+        state.apply_changes([ChangeSetTaskVariable(task_id=current.id, name=x, value=make.variable(7))])
+        assert current.variables == make.variables(x=7, y="child")
+        assert previous.variables == make.variables(x=42, y="parent")
 
 
 class TestChangeFinishTask:

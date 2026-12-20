@@ -1,7 +1,9 @@
 import pathlib
+from collections.abc import Sequence
 from typing import Annotated
 
 import typer
+from llm_tool_cli.cli.errors import InvalidArguments
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.paths import PathInput
 
@@ -13,6 +15,7 @@ from donna.domain.artifact_ids import (
     validate_artifact_id,
 )
 from donna.domain.constants import DONNA_ARTIFACT_EXTENSION
+from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId
 from donna.machine.templates import RenderMode
 from donna.workspaces import paths as workspace_paths
@@ -48,6 +51,26 @@ def parse_artifact_id_argument(value: str, project_root: PathInput) -> Result[Ar
 
 def parse_artifact_section_id_argument(value: str, project_root: PathInput) -> Result[ArtifactSectionId]:
     return workspace_paths.normalize_artifact_section_id(value, project_root, cwd=PathInput(pathlib.Path.cwd()))
+
+
+def parse_variable_assignments(values: Sequence[str]) -> Result[dict[VariableName, str]]:
+    """Split each --var at the first equals sign and preserve the value for its declared type."""
+    assignments: dict[VariableName, str] = {}
+    for index, value in enumerate(values, start=1):
+        raw_name, separator, text = value.partition("=")
+        if not separator:
+            reason = f"Assignment {index} for `donna run --var` is missing `=`."
+            return Err([InvalidArguments(reason=reason, ways_to_fix=["Use `--var NAME=VALUE`."])])
+
+        parsed = VariableName.parse(raw_name)
+        if parsed.is_err():
+            reason = f"Invalid input name {raw_name!r} in `donna run --var`."
+            return Err([InvalidArguments(reason=reason, ways_to_fix=e.ways_to_fix) for e in parsed.unwrap_err()])
+        name = parsed.unwrap()
+        if name in assignments:
+            return Err([InvalidArguments(reason=f"`donna run` received `--var` more than once for `{name}`.")])
+        assignments[name] = text
+    return Ok(assignments)
 
 
 def _parse_action_request_id(value: str) -> ActionRequestId:
@@ -113,6 +136,16 @@ ArtifactSectionIdArgument = Annotated[
             "Artifact section path in 'artifact:section' form "
             "(e.g. '@/.session/donna/plans/artifact_id_filepaths.donna.md:finish')."
         ),
+    ),
+]
+
+
+VariableAssignmentsOption = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--var",
+        metavar="NAME=VALUE",
+        help="Set a workflow input. Repeat for different inputs. Inputs without defaults are required.",
     ),
 ]
 

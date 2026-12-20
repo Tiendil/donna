@@ -42,6 +42,151 @@ class TestStatus:
 
 
 class TestRun:
+    @pytest.fixture
+    def input_workflow(self, tmp_path: pathlib.Path) -> pathlib.Path:
+        path = tmp_path / "workflows/inputs.donna.md"
+        path.parent.mkdir()
+        path.write_text(
+            """# Inputs
+```toml donna
+start_operation_id = { id = "ask", inputs_from = { z = "y" } }
+[contract]
+inputs = ["x", "y"]
+[vars.x]
+[vars.y]
+type = "integer"
+default = 10
+```
+
+## Ask
+```toml donna
+id = "ask"
+kind = "donna.lib.request_action"
+[vars.z]
+type = "integer"
+[contract]
+inputs = ["z"]
+```
+Received {{ donna.lib.task_variable("z") }}.
+{{ donna.lib.goto("finish") }}
+
+## Finish
+```toml donna
+id = "finish"
+kind = "donna.lib.finish"
+```
+""",
+            encoding="utf-8",
+        )
+        return path
+
+    def test_saves_typed_inputs_and_copies_overrides_to_the_first_visit(
+        self, tmp_path: pathlib.Path, input_workflow: pathlib.Path
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+
+        result = helpers.invoke([*options, "run", str(input_workflow), "--var", "x= a=b ", "--var", "y=+0051"])
+
+        assert result.exit_code == 0, result.exception
+        [request] = [r for r in helpers.json_lines(result.stdout) if "action_request_id" in r]
+        assert "Received 51." in str(request["content"])
+        state = json.loads((tmp_path / ".session/donna/state.json").read_bytes())
+        [task] = state["tasks"]
+        assert task["variables"] == {
+            "x": {"type": "string", "value": " a=b "},
+            "y": {"type": "integer", "value": "51"},
+        }
+
+    @pytest.mark.parametrize("protocol", ["human", "llm", "automation"])
+    def test_requires_unused_workflow_inputs_before_creating_session_state(
+        self, tmp_path: pathlib.Path, input_workflow: pathlib.Path, protocol: str
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", protocol]
+
+        result = helpers.invoke([*options, "run", str(input_workflow)])
+
+        assert result.exit_code == 3, result.exception
+        assert not result.stderr
+        if protocol == "automation":
+            [error] = cell_payloads(helpers.json_lines(result.stdout))
+            assert error["type"] == "error"
+            assert error["code"] == "donna.workflows.missing_input"
+            assert error["variable_name"] == "x"
+            assert error["variable_type"] == "string"
+        assert "--var x=" in result.stdout
+        assert not (tmp_path / ".session/donna/state.json").exists()
+
+    @pytest.fixture
+    def pending_run(self, tmp_path: pathlib.Path, input_workflow: pathlib.Path) -> tuple[list[str], pathlib.Path]:
+        command = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation", "run", str(input_workflow)]
+        started = helpers.invoke([*command, "--var", "x="])
+        assert started.exit_code == 0, started.exception
+        assert any("action_request_id" in record for record in helpers.json_lines(started.stdout))
+        return command, tmp_path / ".session/donna/state.json"
+
+    @pytest.mark.parametrize(
+        ("args", "detail"),
+        [
+            (["--var", "x"], "--var"),
+            (["--var", "x=1", "--var", "x=1"], "`x`"),
+        ],
+    )
+    def test_rejects_bad_inputs_without_starting_or_disturbing_a_pending_request(
+        self, pending_run: tuple[list[str], pathlib.Path], args: list[str], detail: str
+    ) -> None:
+        command, state_path = pending_run
+        previous = state_path.read_bytes()
+
+        result = helpers.invoke([*command, *args])
+
+        assert result.exit_code == 1, result.exception
+        assert not result.stderr
+        [error] = cell_payloads(helpers.json_lines(result.stdout))
+        assert error["type"] == "error"
+        assert error["code"] == "invalid_arguments"
+        assert detail in str(error["content"])
+        assert state_path.read_bytes() == previous
+
+    def test_reports_unexpected_and_missing_workflow_inputs_without_disturbing_a_pending_request(
+        self, pending_run: tuple[list[str], pathlib.Path]
+    ) -> None:
+        command, state_path = pending_run
+        previous = state_path.read_bytes()
+
+        result = helpers.invoke([*command, "--var", "z=2"])
+
+        assert result.exit_code == 3, result.exception
+        assert not result.stderr
+        unexpected, missing = cell_payloads(helpers.json_lines(result.stdout))
+        assert unexpected["type"] == missing["type"] == "error"
+        assert unexpected["code"] == "donna.workflows.unexpected_input"
+        assert unexpected["variable_name"] == "z"
+        assert "--var z=" in str(unexpected["content"])
+        assert missing["code"] == "donna.workflows.missing_input"
+        assert missing["variable_name"] == "x"
+        assert missing["variable_type"] == "string"
+        assert "--var x=" in str(missing["content"])
+        assert state_path.read_bytes() == previous
+
+    def test_reports_invalid_workflow_input_value_without_disturbing_a_pending_request(
+        self, pending_run: tuple[list[str], pathlib.Path]
+    ) -> None:
+        command, state_path = pending_run
+        previous = state_path.read_bytes()
+
+        result = helpers.invoke([*command, "--var", "x=1", "--var", "y="])
+
+        assert result.exit_code == 3, result.exception
+        assert not result.stderr
+        [error] = cell_payloads(helpers.json_lines(result.stdout))
+        assert error["type"] == "error"
+        assert error["code"] == "donna.workflows.invalid_input_value"
+        assert error["variable_name"] == "y"
+        assert error["variable_type"] == "integer"
+        assert error["expected"]
+        assert "--var y=" in str(error["content"])
+        assert state_path.read_bytes() == previous
+
     def test_workflow_entry_renders_workflow_defaults_and_first_visit_values(self, tmp_path: pathlib.Path) -> None:
         config_path = helpers.write_config(tmp_path)
         path = tmp_path / "workflows/review.donna.md"

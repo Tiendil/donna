@@ -1,16 +1,17 @@
 import pytest
-from llm_tool_cli.core.result import Ok, Result
+from llm_tool_cli.core.result import Err, Ok, Result
+from llm_tool_cli.output.errors import JournalCommandFailed
 from llm_tool_cli.protocol import Protocol
 from pytest_mock import MockerFixture
 
 from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId
 from donna.domain.id_paths import NormalizedRawIdPath
-from donna.domain.ids import SectionId
+from donna.domain.ids import SectionId, VariableName
 from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.python_path import PythonPath
 from donna.machine import errors as machine_errors
 from donna.machine.action_requests import ActionRequest
-from donna.machine.artifacts import Artifact, ArtifactSection
+from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
 from donna.machine.changes import Change, ChangeAddActionRequest
 from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
 from donna.machine.state import ConsistentState, MutableState
@@ -248,22 +249,69 @@ class TestDetails:
 
 
 class TestStartWorkflow:
-    def test_starts_primary_workflow_operation_runs_it_and_returns_details(self) -> None:
-        primary = _operation_section(id=START_SECTION_ID, primary=True).replace(meta=WorkflowMeta())
-        runtime_context = make.RuntimeServices(
+    @pytest.fixture
+    def runtime_context(self) -> make.RuntimeServices:
+        x = VariableName("x")
+        meta = WorkflowMeta(vars={x: VariableConfig()}, inputs=[x])
+        primary = _operation_section(id=START_SECTION_ID, primary=True).replace(meta=meta)
+        return make.RuntimeServices(
             state=MutableState.build().freeze(),
             artifact=Artifact(id=ARTIFACT_ID, sections=[primary]),
             primitive=_RequestActionOperation(),
         )
 
+    def test_rejects_non_workflow_primary_before_session_access(self) -> None:
+        runtime_context = _context()
         with make.services_scope(runtime_context):
-            result = sessions.start_workflow(ARTIFACT_ID)
+            [error] = sessions.start_workflow(ARTIFACT_ID, {}).unwrap_err()
+
+        assert isinstance(error, machine_errors.WorkflowSectionNotWorkflow)
+        assert error.artifact_id == ARTIFACT_ID
+        assert error.section_id == START_SECTION_ID
+        assert runtime_context.state.loaded_count == 0
+        assert runtime_context.state.saved == []
+        assert runtime_context.output.journal_records == []
+        assert runtime_context.artifacts.executed == []
+
+    def test_rejects_missing_inputs_before_session_access_or_execution(
+        self, runtime_context: make.RuntimeServices
+    ) -> None:
+        with make.services_scope(runtime_context):
+            [error] = sessions.start_workflow(ARTIFACT_ID, {}).unwrap_err()
+
+        assert isinstance(error, machine_errors.MissingWorkflowInput)
+        assert error.variable_name == VariableName("x")
+        assert runtime_context.state.loaded_count == 0
+        assert runtime_context.state.saved == []
+        assert runtime_context.output.journal_records == []
+        assert runtime_context.artifacts.executed == []
+
+    def test_start_journal_failure_prevents_saving_and_execution(
+        self, runtime_context: make.RuntimeServices, mocker: MockerFixture
+    ) -> None:
+        failure = JournalCommandFailed(command=["journal"], returncode=1, details="unavailable")
+        mocker.patch.object(runtime_context.output, "journal", return_value=Err([failure]))
+
+        with make.services_scope(runtime_context):
+            result = sessions.start_workflow(ARTIFACT_ID, {VariableName("x"): "value"})
+
+        assert result.unwrap_err() == [failure]
+        assert runtime_context.state.saved == []
+        assert runtime_context.artifacts.executed == []
+
+    def test_starts_primary_workflow_operation_runs_it_and_returns_details(
+        self, runtime_context: make.RuntimeServices
+    ) -> None:
+        x = VariableName("x")
+        with make.services_scope(runtime_context):
+            result = sessions.start_workflow(ARTIFACT_ID, {x: "value"})
 
         assert result.is_ok()
         final_state = runtime_context.state.state
         assert final_state is not None
         assert final_state.started
         assert len(final_state.tasks) == 1
+        assert final_state.tasks[0].variables[x].value == "value"
         assert final_state.work_units == []
         assert len(final_state.action_requests) == 1
         assert runtime_context.artifacts.loaded[0][0] == ARTIFACT_ID

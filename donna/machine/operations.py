@@ -7,7 +7,8 @@ from llm_tool_cli.core.errors import EnvironmentErrors, FieldValidationError
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 
 from donna.domain.artifact_ids import artifact_section_id, split_artifact_section_id
-from donna.domain.entities import VariableDeclaration, VariableTypeName, VariableValue
+from donna.domain.entities import VariableDeclaration, VariableType, VariableTypeName, VariableValue
+from donna.domain.errors import InvalidVariableText
 from donna.domain.ids import SectionId, VariableName
 from donna.machine.artifacts import (
     Artifact,
@@ -17,8 +18,17 @@ from donna.machine.artifacts import (
     InputContractConfig,
     VariableConfig,
 )
-from donna.machine.changes import Change, ChangeAddWorkUnit, ChangeSetTaskVariable
-from donna.machine.errors import InvalidTransitionBinding, InvalidTransitionDestination, UnassignedTransitionSource
+from donna.machine.changes import Change, ChangeAddWorkUnit, ChangeSetTaskVariable, ChangeStartWorkflow
+from donna.machine.errors import (
+    InvalidTransitionBinding,
+    InvalidTransitionDestination,
+    InvalidWorkflowInputValue,
+    MissingWorkflowInput,
+    UnassignedTransitionSource,
+    UnexpectedWorkflowInput,
+    WorkflowInputTypeMismatch,
+    WorkflowSectionNotWorkflow,
+)
 from donna.machine.primitives import Primitive
 from donna.machine.tasks import Task, VariableValues, WorkUnit
 
@@ -192,6 +202,72 @@ def variable_defaults(declarations: VariableDeclarations) -> VariableValues:
         for name, var in declarations.items()
         if var.default is not None
     }
+
+
+def _parse_workflow_input(
+    name: VariableName, variable_type: VariableType[object], text: str
+) -> Result[VariableValue[object]]:
+    parsed = variable_type.parse_text(text)
+    if parsed.is_ok():
+        return Ok(VariableValue(type=variable_type, value=parsed.unwrap()))
+
+    errors: EnvironmentErrors = []
+    for error in parsed.unwrap_err():
+        if isinstance(error, InvalidVariableText):
+            error = InvalidWorkflowInputValue(
+                variable_name=name, variable_type=error.variable_type, expected=error.expected
+            )
+        errors.append(error)
+    return Err(errors)
+
+
+def get_workflow_meta(section: ArtifactSection) -> Result[WorkflowMeta]:
+    """Return workflow metadata only for the artifact's primary section."""
+    if not section.primary or not isinstance(section.meta, WorkflowMeta):
+        return Err([WorkflowSectionNotWorkflow(artifact_id=section.artifact_id, section_id=section.id)])
+    return Ok(section.meta)
+
+
+@unwrap_to_error
+def prepare_workflow_start(
+    workflow: Artifact, inputs: Mapping[VariableName, str | VariableValue[object]]
+) -> Result[ChangeStartWorkflow]:
+    """Validate the workflow and its inputs and build a change without accessing session state.
+
+    Use caches.get().artifacts.load_for_view(artifact_id) to load the workflow in the same
+    render mode the machine uses to resolve its primary section when applying the change.
+    Raw text is parsed by the declared type. Bound values must already have that type.
+    Callers that already meet these preconditions can construct ChangeStartWorkflow directly.
+    """
+    workflow.validate_artifact().unwrap()
+    primary = workflow.primary_section().unwrap()
+    meta = get_workflow_meta(primary).unwrap()
+
+    errors: EnvironmentErrors = [
+        UnexpectedWorkflowInput(variable_name=name) for name in inputs if name not in meta.inputs
+    ]
+    errors.extend(
+        MissingWorkflowInput(variable_name=name, variable_type=meta.vars[name].type.name)
+        for name in meta.inputs
+        if name not in inputs and meta.vars[name].default is None
+    )
+    if errors:
+        return Err(errors)
+
+    typed_inputs: VariableValues = {}
+    for name, value in inputs.items():
+        variable_type = meta.vars[name].type
+        if isinstance(value, str):
+            value = _parse_workflow_input(name, variable_type, value).unwrap()
+        elif value.type != variable_type:
+            mismatch = WorkflowInputTypeMismatch(
+                variable_name=name, variable_type=variable_type.name, actual_type=value.type.name
+            )
+            return Err([mismatch])
+        typed_inputs[name] = value
+
+    primary_section_id = artifact_section_id(workflow.id, primary.id)
+    return Ok(ChangeStartWorkflow(primary_section_id=primary_section_id, inputs=typed_inputs))
 
 
 def _validate_input_values(

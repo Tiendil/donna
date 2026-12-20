@@ -7,8 +7,10 @@ from donna.cli.types import (
     ActionRequestIdArgument,
     ArtifactIdArgument,
     ArtifactSectionIdArgument,
+    VariableAssignmentsOption,
     parse_artifact_id_argument,
     parse_artifact_section_id_argument,
+    parse_variable_assignments,
 )
 from donna.cli.utils import command_context
 from donna.runtime import sessions
@@ -41,11 +43,14 @@ def details(context: typer.Context) -> None:
         sessions.details().unwrap()
 
 
-@app.command(help="Run a workflow from an artifact to drive the current session forward.")
-def run(context: typer.Context, workflow_path: ArtifactIdArgument) -> None:
+@app.command(help="Run a workflow in the current session.")
+def run(
+    context: typer.Context, workflow_path: ArtifactIdArgument, variables: VariableAssignmentsOption = None
+) -> None:
     with command_context(context):
         workflow_id = parse_artifact_id_argument(workflow_path, PathInput(project_config.get().project_dir)).unwrap()
-        sessions.start_workflow(workflow_id).unwrap()
+        inputs = parse_variable_assignments(variables or []).unwrap()
+        sessions.start_workflow(workflow_id, inputs).unwrap()
 
 
 @app.command(

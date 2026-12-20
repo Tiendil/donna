@@ -114,8 +114,17 @@ Workflow execution means Donna drives operations until the workflow finishes, re
 donna -p llm run @/path/to/workflows/<workflow>.donna.md
 ```
 
-`run` validates the workflow before starting it in the current session.
-If startup validation fails, Donna leaves existing work unchanged. After correcting the workflow, retry the same `run` command.
+For a workflow that accepts inputs `x` and `y`, pass each assignment as a single argument after `--var`.
+
+```bash
+donna -p llm run @/workflows/inputs.donna.md --var 'x=one = two' --var y=42
+```
+
+Check `contract.inputs` in the workflow's H1 section. Supply each input without a default and omit any input whose default you want to keep.
+Donna splits at the first `=`, so `x` receives `one = two`. Use `--var x=` for an empty string.
+
+`run` validates the workflow and all supplied inputs before starting it in the current session.
+If startup validation fails, Donna leaves existing work unchanged. Correct the workflow or the assignments and retry `run`.
 `continue` advances work that was already queued.
 
 Once the workflow starts, Donna executes operations until it needs agent work, finishes, or reports an error. Some operations may take time because they run scripts, validators, formatters, tests, or other tools. Wait for the command to finish and read all emitted cells before deciding what to do next.
@@ -338,4 +347,6 @@ Donna writes results, journal records, errors and warnings to stdout. Warnings a
 
 In LLM and automation output, error cells contain `type = error`, a diagnostic `code`, context fields, and the formatted message in `content`. Human output shows the message and corrective guidance first, followed by diagnostic fields. Read the message and any corrective guidance before continuing.
 
-Success exits with `0`. Explicit invalid arguments use `1`, configuration errors use `2`, and other environment errors, including workflow validation failures, use `3`. When several errors occur, the highest status wins. Framework argument-parsing errors retain status `2` and may use plain-text stderr diagnostics.
+Success exits with `0`. Explicit invalid arguments, such as malformed or duplicate `--var` assignments, use `1`.
+Configuration errors use `2`. Other environment errors use `3`, including workflow validation failures and missing, unexpected or incorrectly typed workflow inputs.
+When several errors occur, the highest status wins. Framework argument-parsing errors retain status `2` and may use plain-text stderr diagnostics.

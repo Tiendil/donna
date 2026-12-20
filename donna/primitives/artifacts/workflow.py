@@ -18,7 +18,7 @@ from donna.machine.artifacts import (
     UniqueVariableNames,
     VariableConfig,
 )
-from donna.machine.errors import ArtifactValidationError
+from donna.machine.errors import ArtifactValidationError, WorkflowSectionNotWorkflow
 from donna.machine.operations import (
     AutomaticTransition,
     FsmMode,
@@ -91,12 +91,6 @@ class SectionIsNotAnOperation(ArtifactValidationError):
     message: str = "Section `{error.workflow_section_id}` is not an operation and cannot be part of the workflow."
     ways_to_fix: list[str] = ["Ensure that the section has a kind of one of operation primitives."]
     workflow_section_id: SectionId
-
-
-class WorkflowSectionNotWorkflow(ArtifactValidationError):
-    code: str = "donna.workflows.section_not_workflow"
-    message: str = "Section `{error.section_id}` is not a workflow section."
-    ways_to_fix: list[str] = ["Ensure the section uses the workflow primitive and includes workflow metadata."]
 
 
 class FinalOperationHasTransitions(ArtifactValidationError):

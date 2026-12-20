@@ -226,17 +226,27 @@ The supported types are `string`, `integer`, `float`, `decimal`, `date` and `dat
 `x` uses the implicit `string` type.
 Donna checks defaults when loading the workflow. Quote fractional decimal defaults, for example `default = "12.3400"`, to preserve precision.
 
-Donna initializes all workflow defaults once when it creates the task, including defaults for variables outside `contract.inputs`.
-The first operation can read these values with `donna.lib.task_variable`.
-Later visits keep the latest assignments.
+Only names in the H1 `contract.inputs` accept values at startup.
+Pass `--var NAME=VALUE` once for each input you supply. Donna parses each value using its declared type.
+Supply every input without a default, even if the first operation does not read it.
+For a `date` or `datetime` input, use calendar text such as `2026-12-17` or `2026-12-17T09:30`, respectively.
+Donna interprets numeric values such as `20261217` as Unix timestamps in seconds, in UTC.
+
+For the H1 above, this command overrides `x` and leaves `y` at `42`.
+
+```bash
+donna -p llm run @/workflows/example.donna.md --var 'x=hello world'
+```
+
+Omitting `--var x=...` keeps `hello`. Passing `--var x=` assigns an empty string.
+Donna initializes workflow defaults once at task creation, including defaults for variables outside `contract.inputs`.
+The first operation can read these values with `donna.lib.task_variable`. Later visits keep the latest assignments.
 
 At workflow entry, every source in `inputs_from` must be a workflow input or have a default.
 The same rule applies when the first operation lists a workflow variable in `contract.inputs` without a binding.
-Validation accepts a declared workflow input without knowing its value.
-The CLI cannot supply startup values yet, so give each value needed at entry a default when using `donna run`.
-If a value is missing at execution, Donna leaves the workflow entry queued and the first operation unstarted.
-`donna continue` reuses the saved workflow values. Adding a workflow default only affects new tasks.
-If another workflow variable already holds the required value, bind the input to it in `start_operation_id.inputs_from` before running `donna continue`.
+`donna validate` checks these bindings without caller values.
+If `donna run` rejects the inputs, it leaves the session unchanged. Correct the assignments and retry `run`.
+`donna continue` reuses saved values. Changing a workflow default only affects new tasks.
 
 ## Operation Sections
 
@@ -555,7 +565,7 @@ Ordinary output, including `output` and `finish` messages, is buffered until the
 Execution loop:
 
 1. Donna loads the artifact and performs the same checks as `validate` before starting at the primary workflow section.
-2. Donna initializes the workflow defaults. The workflow section prepares the entry bindings and queues the first operation with its local values.
+2. Donna checks the startup inputs and creates the task with the supplied values and remaining defaults. The workflow section prepares the entry bindings and queues the first operation with its local values.
 3. Donna executes queued work units for the current task.
 4. Deterministic operations can queue the next operation immediately.
 5. `request_action` creates an action request and pauses.

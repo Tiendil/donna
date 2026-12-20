@@ -16,6 +16,7 @@ from donna.machine.errors import (
     InvalidTransitionDestination,
     UnassignedTransitionSource,
     UnknownVariableType,
+    WorkflowSectionNotWorkflow,
 )
 from donna.machine.operations import AutomaticTransition, FsmMode, OperationMeta, WorkflowMeta
 from donna.machine.tests import make as machine_make
@@ -29,7 +30,6 @@ from donna.primitives.artifacts.workflow import (
     UndeclaredWorkflowVariable,
     Workflow,
     WorkflowOutsideH1,
-    WorkflowSectionNotWorkflow,
     find_workflow_sections,
 )
 from donna.primitives.tests import make

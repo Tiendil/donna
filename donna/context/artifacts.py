@@ -3,9 +3,9 @@ from typing import TYPE_CHECKING
 from llm_tool_cli.core.errors import EnvironmentErrors
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 
-from donna.domain.artifact_ids import ArtifactId
+from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId, split_artifact_section_id
 from donna.machine import ArtifactRenderContext
-from donna.machine.artifacts import Artifact
+from donna.machine.artifacts import Artifact, ArtifactSection
 from donna.machine.tasks import Task, WorkUnit
 from donna.machine.templates import RENDER_CONTEXT_VIEW, RenderMode
 from donna.workspaces import errors as workspace_errors
@@ -83,6 +83,13 @@ class ArtifactsCache:
 
     def load_for_view(self, artifact_id: ArtifactId) -> Result[Artifact]:
         return self.load(artifact_id, RENDER_CONTEXT_VIEW)
+
+    @unwrap_to_error
+    def load_section_for_view(self, section_id: ArtifactSectionId) -> Result[ArtifactSection]:
+        parts = split_artifact_section_id(section_id)
+        assert parts is not None
+        artifact = self.load_for_view(parts.artifact_id).unwrap()
+        return artifact.get_section(parts.section_id)
 
     def load_for_execution(
         self,

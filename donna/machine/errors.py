@@ -42,6 +42,42 @@ class DuplicateVariableReference(EnvironmentError):
     variable_name: VariableName
 
 
+class UnexpectedWorkflowInput(EnvironmentError):
+    code: str = "donna.workflows.unexpected_input"
+    message: str = "The workflow does not list `{error.variable_name}` in its `contract.inputs`."
+    ways_to_fix: list[str] = ["Remove this input. For `donna run`, omit `--var {error.variable_name}=VALUE`."]
+    variable_name: VariableName
+
+
+class MissingWorkflowInput(EnvironmentError):
+    code: str = "donna.workflows.missing_input"
+    message: str = "The workflow requires a value for `{error.variable_name}` of type `{error.variable_type}`."
+    ways_to_fix: list[str] = ["Supply this input. For `donna run`, add `--var {error.variable_name}=VALUE`."]
+    variable_name: VariableName
+    variable_type: VariableTypeName
+
+
+class InvalidWorkflowInputValue(EnvironmentError):
+    code: str = "donna.workflows.invalid_input_value"
+    message: str = "Workflow input `{error.variable_name}` of type `{error.variable_type}` expects {error.expected}."
+    ways_to_fix: list[str] = ["Correct the value. For `donna run`, update `--var {error.variable_name}=VALUE`."]
+    variable_name: VariableName
+    variable_type: VariableTypeName
+    expected: str
+
+
+class WorkflowInputTypeMismatch(EnvironmentError):
+    code: str = "donna.workflows.input_type_mismatch"
+    message: str = (
+        "Workflow input `{error.variable_name}` requires type `{error.variable_type}` "
+        "but received `{error.actual_type}`."
+    )
+    ways_to_fix: list[str] = ["Supply a `VariableValue` of type `{error.variable_type}`."]
+    variable_name: VariableName
+    variable_type: VariableTypeName
+    actual_type: VariableTypeName
+
+
 class SessionStateNotInitialized(EnvironmentError):
     code: str = "donna.machine.session_state_not_initialized"
     message: str = "Session state is not initialized."
@@ -123,6 +159,14 @@ class PrimitiveNotPrimitive(EnvironmentError):
 class ArtifactValidationError(EnvironmentError):
     artifact_id: ArtifactId
     section_id: SectionId | None = None
+
+
+class WorkflowSectionNotWorkflow(ArtifactValidationError):
+    code: str = "donna.workflows.section_not_workflow"
+    message: str = "Section `{error.section_id}` is not a workflow section."
+    ways_to_fix: list[str] = [
+        "Use `donna.lib.workflow` for the H1 or have the custom primitive return `WorkflowMeta`."
+    ]
 
 
 class InvalidTransitionDestination(ArtifactValidationError):

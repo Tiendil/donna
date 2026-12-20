@@ -7,22 +7,21 @@ from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.output import output
 from llm_tool_cli.protocol.logic_cells.base import LogicCell
 
-from donna.domain.artifact_ids import ArtifactSectionId, split_artifact_section_id
+from donna.domain.artifact_ids import ArtifactSectionId
 from donna.domain.internal_ids import ActionRequestId, InternalId, TaskId, WorkUnitId
 from donna.machine import errors as machine_errors
 from donna.machine.action_requests import ActionRequest
 from donna.machine.caches import caches
 from donna.machine.changes import (
     Change,
-    ChangeAddTask,
     ChangeAddWorkUnit,
     ChangeRemoveActionRequest,
     ChangeRemoveTask,
     ChangeRemoveWorkUnit,
 )
 from donna.machine.context import execution_context
-from donna.machine.operations import WorkflowMeta, variable_defaults
-from donna.machine.tasks import Task, WorkUnit
+from donna.machine.operations import get_workflow_meta, variable_defaults
+from donna.machine.tasks import Task, VariableValues, WorkUnit
 from donna.protocol import SessionStateCell
 
 
@@ -175,29 +174,25 @@ class MutableState(BaseState):
         self.apply_changes(changes)
         return Ok(None)
 
-    @unwrap_to_error
-    def start_workflow(self, full_operation_id: ArtifactSectionId) -> Result[None]:
-        """Start a validated workflow whose primary section has WorkflowMeta."""
-        operation_parts = split_artifact_section_id(full_operation_id)
-        assert operation_parts is not None
-        artifact = caches.get().artifacts.load_for_view(operation_parts.artifact_id).unwrap()
-        workflow = artifact.get_section(operation_parts.section_id).unwrap()
-        assert isinstance(workflow.meta, WorkflowMeta)
+    def start_workflow(self, primary_section_id: ArtifactSectionId, inputs: VariableValues) -> None:
+        """Start a validated workflow by its primary section ID with valid typed inputs."""
+        primary_section = caches.get().artifacts.load_section_for_view(primary_section_id).unwrap()
+        meta = get_workflow_meta(primary_section).unwrap()
+        variables = variable_defaults(meta.vars) | inputs
 
-        output.get().journal(f"Start workflow `{workflow.title}`").unwrap()
+        output.get().journal(f"Start workflow `{primary_section.title}`").unwrap()
 
-        variables = variable_defaults(workflow.meta.vars)
-        changes = [ChangeAddTask(operation_id=full_operation_id, variables=variables)]
-        self.apply_changes(changes)
-        return Ok(None)
+        task = Task.build(id=self.next_task_id(), workflow_id=primary_section_id, variables=variables)
+        self.add_task(task)
+        self.add_work_unit(
+            WorkUnit.build(id=self.next_work_unit_id(), task_id=task.id, operation_id=primary_section_id)
+        )
+        self.mark_started()
 
     def finish_workflow(self, task_id: TaskId) -> None:
         task = self.current_task
         assert task is not None
-        workflow_parts = split_artifact_section_id(task.workflow_id)
-        assert workflow_parts is not None
-        artifact = caches.get().artifacts.load_for_view(workflow_parts.artifact_id).unwrap()
-        workflow = artifact.get_section(workflow_parts.section_id).unwrap()
+        workflow = caches.get().artifacts.load_section_for_view(task.workflow_id).unwrap()
 
         output.get().journal(f"Finish workflow `{workflow.title}`").unwrap()
 

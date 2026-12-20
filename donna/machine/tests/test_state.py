@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 from llm_tool_cli.core.errors import EnvironmentError
-from llm_tool_cli.core.result import Err, Ok, Result
+from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from pytest_mock import MockerFixture
 
 from donna.domain.entities import VariableValue
@@ -11,10 +11,10 @@ from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.variable_types import DecimalType, StringType
 from donna.machine import errors as machine_errors
-from donna.machine.artifacts import VariableConfig
+from donna.machine.artifacts import ArtifactSection
 from donna.machine.changes import Change, ChangeSetTaskVariable
 from donna.machine.context import ExecutionContext, execution_context
-from donna.machine.operations import OperationKind, WorkflowMeta
+from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
 from donna.machine.state import ConsistentState, MutableState
 from donna.machine.tasks import Task, WorkUnit
 from donna.machine.tests import make
@@ -211,40 +211,63 @@ class TestMutableState:
             cell.model_dump(include={"message", "actor_id"}) for cell in machine_context.output.journal_records
         ] == [{"message": "Complete agent action `Action title`", "actor_id": "human"}]
 
-    def test_start_workflow__creates_task_and_initial_work_unit(self) -> None:
+    def test_start_workflow__journals_and_creates_task_and_initial_work_unit(self) -> None:
         state = MutableState.build()
-        artifact = make.artifact([make.artifact_section(primary=True, meta=WorkflowMeta())])
-        machine_context = MachineServices(artifact=artifact, state=state.freeze())
+        primary = make.artifact_section(primary=True, meta=WorkflowMeta())
+        machine_context = MachineServices(artifact=make.artifact([primary]), state=state.freeze())
 
         with services_scope(machine_context):
-            result = state.start_workflow(make.PRIMARY_OPERATION_ID)
+            state.start_workflow(make.PRIMARY_OPERATION_ID, {})
 
-        assert result.is_ok()
         assert state.started
-        assert len(state.tasks) == 1
-        assert state.tasks[0].id == "T-1-b"
-        assert state.tasks[0].workflow_id == make.PRIMARY_OPERATION_ID
-        assert len(state.work_units) == 1
-        assert state.work_units[0].id == "WU-2-c"
-        assert state.work_units[0].task_id == state.tasks[0].id
-        assert machine_context.artifacts.viewed == [make.ARTIFACT_ID]
+        [task] = state.tasks
+        assert task.id == make.TASK_ID
+        assert task.workflow_id == make.PRIMARY_OPERATION_ID
+        [unit] = state.work_units
+        assert unit.id == make.WORK_UNIT_ID
+        assert unit.task_id == task.id
+        assert unit.operation_id == make.PRIMARY_OPERATION_ID
+        assert unit.variables == {}
         assert [
             cell.model_dump(include={"message", "actor_id"}) for cell in machine_context.output.journal_records
         ] == [{"message": "Start workflow `Workflow`", "actor_id": "human"}]
 
-    def test_start_workflow__initializes_defaults_only_on_the_new_task(self) -> None:
-        parent = make.task().replace(variables=make.variables(label="parent"))
-        state = make.mutable_state(tasks=[parent], last_id=2)
-        meta = WorkflowMeta(vars={VariableName("label"): VariableConfig(default="child")})
-        artifact = make.artifact([make.artifact_section(primary=True, meta=meta)])
+    @pytest.mark.parametrize(
+        ("operations", "expected_error"),
+        [
+            (
+                [],
+                machine_errors.ArtifactSectionNotFound(
+                    artifact_id=make.ARTIFACT_ID, section_id=make.PRIMARY_SECTION_ID
+                ),
+            ),
+            (
+                [make.artifact_section(meta=OperationMeta(allowed_transitions=set()))],
+                machine_errors.WorkflowSectionNotWorkflow(
+                    artifact_id=make.ARTIFACT_ID, section_id=make.PRIMARY_SECTION_ID
+                ),
+            ),
+        ],
+        ids=["missing", "now-an-operation"],
+    )
+    def test_start_workflow__changed_primary_id_leaves_state_and_journal_unchanged(
+        self, operations: list[ArtifactSection], expected_error: machine_errors.ArtifactValidationError
+    ) -> None:
+        state = MutableState.build()
+        primary = make.artifact_section(id=make.SECONDARY_SECTION_ID, primary=True, meta=WorkflowMeta())
+        machine_context = MachineServices(artifact=make.artifact([primary, *operations]), state=state.freeze())
 
-        with services_scope(MachineServices(artifact=artifact, state=state.freeze())):
-            state.start_workflow(make.PRIMARY_OPERATION_ID).unwrap()
+        @unwrap_to_error
+        def start() -> Result[None]:
+            state.start_workflow(make.PRIMARY_OPERATION_ID, {})
+            return Ok(None)
 
-        previous, current = state.tasks
-        assert previous.variables == make.variables(label="parent")
-        assert current.variables == make.variables(label="child")
-        assert state.work_units[0].variables == {}
+        with services_scope(machine_context):
+            [error] = start().unwrap_err()
+
+        assert error == expected_error
+        assert state == MutableState.build()
+        assert machine_context.output.journal_records == []
 
     def test_finish_workflow__removes_task_and_logs_workflow_title(self) -> None:
         task = make.task()

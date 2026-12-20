@@ -1,15 +1,17 @@
 import functools
+from collections.abc import Mapping
 from typing import Callable, ParamSpec
 
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.output import output
 from llm_tool_cli.protocol.cell_shortcuts import operation_succeeded
 
-from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId, artifact_section_id, split_artifact_section_id
+from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId, split_artifact_section_id
+from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId
 from donna.machine import errors as machine_errors
 from donna.machine.caches import caches
-from donna.machine.operations import OperationMeta
+from donna.machine.operations import OperationMeta, prepare_workflow_start
 from donna.machine.state import ConsistentState, MutableState
 from donna.machine.templates import RENDER_CONTEXT_VIEW
 from donna.workspaces import sessions as workspace_sessions
@@ -103,15 +105,14 @@ def details() -> Result[None]:
     return _emit_state()
 
 
-@_session_required
 @unwrap_to_error
-def start_workflow(artifact_id: ArtifactId) -> Result[None]:  # noqa: CCR001
-    static_state = load_state().unwrap()
+def start_workflow(artifact_id: ArtifactId, inputs: Mapping[VariableName, str]) -> Result[None]:
+    """Validate the workflow and its text inputs before loading or creating session state."""
     workflow = caches.get().artifacts.load(artifact_id, RENDER_CONTEXT_VIEW).unwrap()
-    workflow.validate_artifact().unwrap()
-    primary_section = workflow.primary_section().unwrap()
-    mutator = static_state.mutator()
-    mutator.start_workflow(artifact_section_id(workflow.id, primary_section.id)).unwrap()
+    start = prepare_workflow_start(workflow, inputs).unwrap()
+
+    mutator = load_state().unwrap().mutator()
+    mutator.apply_changes([start])
     _save_state(mutator.freeze()).unwrap()
     _state_run(mutator).unwrap()
     return _emit_state()
@@ -122,18 +123,14 @@ def _validate_operation_transition(
     state: MutableState, request_id: ActionRequestId, next_operation_id: ArtifactSectionId
 ) -> Result[None]:
     operation_id = state.get_action_request(request_id).unwrap().operation_id
-    operation_parts = split_artifact_section_id(operation_id)
-    assert operation_parts is not None
+    operation = caches.get().artifacts.load_section_for_view(operation_id).unwrap()
+    assert isinstance(operation.meta, OperationMeta)
+
     next_operation_parts = split_artifact_section_id(next_operation_id)
     assert next_operation_parts is not None
 
-    workflow = caches.get().artifacts.load(operation_parts.artifact_id, RENDER_CONTEXT_VIEW).unwrap()
-    operation = workflow.get_section(operation_parts.section_id).unwrap()
-
-    assert isinstance(operation.meta, OperationMeta)
-
     if (
-        next_operation_parts.artifact_id != operation_parts.artifact_id
+        next_operation_parts.artifact_id != operation.artifact_id
         or next_operation_parts.section_id not in operation.meta.allowed_transitions
     ):
         return Err(

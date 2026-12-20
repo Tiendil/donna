@@ -308,6 +308,8 @@ Start a workflow in the current session:
 donna run @/workflows/polish.donna.md
 ```
 
+For workflows that declare inputs, append `--var NAME=VALUE` for each input you supply. Inputs without defaults are required.
+
 Inspect the current session:
 
 ```bash

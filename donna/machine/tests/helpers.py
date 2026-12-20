@@ -9,6 +9,7 @@ from llm_tool_cli.output import output
 from llm_tool_cli.paths import CacheRootPath
 from llm_tool_cli.protocol import Protocol
 
+from donna.context.artifacts import ArtifactsCache
 from donna.context.tests.helpers import FakeOutputEmitter
 from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import VariableName
@@ -27,8 +28,9 @@ def native_values(variables: VariableValues) -> dict[VariableName, object]:
     return {name: variable.value for name, variable in variables.items()}
 
 
-class FakeArtifacts:
+class FakeArtifacts(ArtifactsCache):
     def __init__(self, artifact: Artifact | None = None, error: EnvironmentErrors | None = None) -> None:
+        super().__init__()
         self.artifact = artifact
         self.error = error
         self.viewed: list[ArtifactId] = []

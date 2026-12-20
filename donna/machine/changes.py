@@ -42,24 +42,20 @@ class ChangeAddWorkUnit(Change):
         state.add_work_unit(work_unit)
 
 
-class ChangeAddTask(Change):
-    operation_id: ArtifactSectionId
-    variables: VariableValues = pydantic.Field(default_factory=dict)
+class ChangeStartWorkflow(Change):
+    """Start a validated workflow with typed inputs that satisfy its input contract.
+
+    Supply the full ID of the primary section and only the caller's assignments.
+    The machine resolves the section through the artifact cache and applies its defaults at startup.
+    Return the change from an operation or apply it with caches and output bound inside an
+    @unwrap_to_error function so lookup and journal failures propagate to the caller.
+    """
+
+    primary_section_id: ArtifactSectionId
+    inputs: VariableValues
 
     def apply_to(self, state: "MutableState") -> None:
-        task = Task.build(
-            state.next_task_id(),
-            workflow_id=self.operation_id,
-            variables=self.variables,
-        )
-
-        state.add_task(task)
-
-        work_unit = WorkUnit.build(id=state.next_work_unit_id(), task_id=task.id, operation_id=self.operation_id)
-
-        state.add_work_unit(work_unit)
-
-        state.mark_started()
+        state.start_workflow(self.primary_section_id, self.inputs)
 
 
 class ChangeRemoveTask(Change):
