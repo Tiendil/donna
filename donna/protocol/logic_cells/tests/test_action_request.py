@@ -16,24 +16,6 @@ from donna.protocol.logic_cells.tests.helpers import project
 
 
 class TestActionInput:
-    def test_placeholder__wraps_the_declared_type_in_angle_brackets(self) -> None:
-        item = ActionInput(
-            name=VariableName("count"), type=IntegerType.name, description=None, default="0", is_local=False
-        )
-
-        assert item.placeholder == "<integer>"
-
-    @pytest.mark.parametrize(
-        ("default", "argument"),
-        [(None, "--var 'text=<string>'"), ("", "[--var 'text=<string>']")],
-    )
-    def test_argument__brackets_only_optional_assignments(self, default: str | None, argument: str) -> None:
-        item = ActionInput(
-            name=VariableName("text"), type=StringType.name, description=None, default=default, is_local=True
-        )
-
-        assert item.argument() == argument
-
     @pytest.mark.parametrize(
         ("default", "is_local", "annotation"),
         [(None, False, "[required]"), ("", True, '[default: ""]'), ('x\n"y"', False, r'[current: "x\n\"y\""]')],

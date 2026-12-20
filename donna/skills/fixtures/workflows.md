@@ -210,6 +210,7 @@ In the example, `start` requires a local input `z` with no default.
 The binding `z = "y"` copies the value of workflow variable `y` into `z`.
 
 Write the H1 body as a concise summary. It is what `donna -p llm list` shows for the workflow.
+Put input and output descriptions on the variable declarations. Use `donna -p llm describe @/workflows/example.donna.md` to check the contract and run command that callers see.
 
 ### Variables and the Workflow Contract
 

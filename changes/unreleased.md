@@ -41,6 +41,8 @@
 
 ### Changes
 
+- Added `donna describe WORKFLOW` to show the run command, startup inputs and declared outputs for one workflow. Kept `donna list` summaries compact.
+- Stopped creating an empty session directory when checking for an active task in `list`, `describe`, `render` and `validate`.
 - Changed `goto` to render the local destination id. Grouped complete commands and input descriptions in one block per request and exposed the same choices as structured automation data.
 - Fixed workflow validation accepting a `goto` that points to the workflow heading.
 - Added repeatable `--var NAME=VALUE` assignments to `complete-action-request`. Donna now checks the selected operation's inputs and initializes its local defaults before completing the request.

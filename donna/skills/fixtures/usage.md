@@ -108,20 +108,48 @@ donna -p llm complete-action-request AR-12-m @/.session/donna/workflow.donna.md:
 
 ### Workflow Execution
 
-Workflow execution means Donna drives operations until the workflow finishes, reports an error, or asks the agent to perform work. The command that starts workflow execution is:
+Before starting a workflow, use `describe` to check its startup inputs, declared outputs and run command.
+This reads the selected workflow without starting it or changing the session.
 
 ```bash
-donna -p llm run @/path/to/workflows/<workflow>.donna.md
+donna -p llm describe @/workflows/inputs.donna.md
 ```
 
-For a workflow that accepts inputs `x` and `y`, pass each assignment as a single argument after `--var`.
+Human and LLM output includes a `run` command even for a workflow with no inputs.
+For example, a workflow with a required string `x`, an optional integer `y` and a declared output `z` could show this command.
+
+```text
+donna -p llm --config /project/donna.toml run @/workflows/inputs.donna.md \
+    --var 'x=<string>' \
+    [--var 'y=<integer>']
+
+# Inputs
+#   x  <string>   [required]
+#       Text to check.
+#   y  <integer>  [default: 1]
+#       Number of attempts.
+
+# Outputs
+#   z  <string>
+#       Check summary.
+```
+
+In both startup and action completion commands, replace each typed placeholder with a value.
+Keep each `NAME=VALUE` assignment as one shell argument.
+Supply every input marked `[required]`. Remove the brackets around optional arguments you supply.
+To keep a default, omit the entire bracketed argument and remove any trailing backslash.
+
+For example, this command supplies both inputs.
 
 ```bash
-donna -p llm run @/workflows/inputs.donna.md --var 'x=one = two' --var y=42
+donna -p llm --config /project/donna.toml run @/workflows/inputs.donna.md --var 'x=one = two' --var y=42
 ```
 
-Check `contract.inputs` in the workflow's H1 section. Supply each input without a default and omit any input whose default you want to keep.
 Donna splits at the first `=`, so `x` receives `one = two`. Use `--var x=` for an empty string.
+
+In automation output, `describe` keeps the workflow summary in `content`. The `inputs` and `outputs` arrays follow the order of the corresponding lists in the workflow contract.
+Each entry gives its `name`, `type` and any declared `description`. Only optional inputs have a `default`, expressed as text.
+Pass only startup inputs to `run`.
 
 `run` validates the workflow and all supplied inputs before starting it in the current session.
 If startup validation fails, Donna leaves existing work unchanged. Correct the workflow or the assignments and retry `run`.
@@ -147,9 +175,7 @@ donna -p llm --config /project/donna.toml complete-action-request AR-12-m @/work
 #       Number of attempts.
 ```
 
-Supply every input marked `[required]`. Replace each typed placeholder with your value. Keep each `NAME=VALUE` assignment as one shell argument.
-Remove the square brackets around any optional `--var` argument you supply. To omit it, remove the entire bracketed argument and any trailing backslash.
-For example, this command supplies both inputs.
+Fill in the command for the chosen destination just as you would for `run`.
 
 ```bash
 donna -p llm --config /project/donna.toml complete-action-request AR-12-m @/workflows/example.donna.md:next_step --var 'x=one = two' --var y=42
@@ -212,11 +238,13 @@ List available workflows if you have not been given a specific workflow to run:
 donna -p llm list
 ```
 
-Run the selected workflow, then follow the workflow execution rules above:
+Inspect the selected workflow, even when you already know its id.
 
 ```bash
-donna -p llm run @/path/to/workflows/<workflow>.donna.md
+donna -p llm describe @/workflows/example.donna.md
 ```
+
+Fill in the printed `run` command and follow the [workflow execution instructions](#workflow-execution).
 
 ### Continue Workflow
 
@@ -322,6 +350,12 @@ List available workflows and their summaries:
 
 ```bash
 donna -p llm list
+```
+
+Check the selected workflow's startup inputs, declared outputs and run command.
+
+```bash
+donna -p llm describe @/workflows/polish.donna.md
 ```
 
 Render a workflow to debug how Donna sees it:

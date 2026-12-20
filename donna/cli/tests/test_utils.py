@@ -38,6 +38,7 @@ class TestCommandContext:
         "command",
         [
             ["list"],
+            ["describe", "@/workflows/test.donna.md"],
             ["render", "--mode", "view", "@/workflows/test.donna.md"],
             ["validate", "--all"],
             ["validate", "@/workflows/test.donna.md"],

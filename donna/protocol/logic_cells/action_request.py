@@ -1,4 +1,3 @@
-import json
 import shlex
 from typing import Literal
 
@@ -11,41 +10,18 @@ from llm_tool_cli.protocol.output_cells import AutomationOutputCell, HumanOutput
 from llm_tool_cli.protocol.output_cells.base import OutputCell
 
 from donna.domain.artifact_ids import ArtifactSectionId, split_artifact_section_id
-from donna.domain.entities import VariableTypeName
-from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId
-from donna.domain.variable_types import StringType
+from donna.protocol.logic_cells.variables import InputDescription, input_instructions, render_command
 
 
-class ActionInput(BaseEntity):
-    """The text used on omission is absent only for a required input."""
+class ActionInput(InputDescription):
+    """Omission keeps the current workflow value or selects the local default."""
 
-    name: VariableName
-    type: VariableTypeName
-    description: str | None
-    default: str | None
     is_local: bool = pydantic.Field(exclude=True)
 
     @property
-    def placeholder(self) -> str:
-        return f"<{self.type}>"
-
-    def argument(self) -> str:
-        assignment = shlex.quote(f"{self.name}={self.placeholder}")
-        argument = f"--var {assignment}"
-        return argument if self.default is None else f"[{argument}]"
-
-    def guidance(self) -> str:
-        if self.default is None:
-            annotation = "[required]"
-        else:
-            label = "default" if self.is_local else "current"
-            value = json.dumps(self.default, ensure_ascii=False) if self.type == StringType.name else self.default
-            annotation = f"[{label}: {value}]"
-
-        if self.description:
-            return f"{annotation}\n#       {' '.join(self.description.splitlines())}"
-        return annotation
+    def _value_label(self) -> str:
+        return "default" if self.is_local else "current"
 
 
 class ActionTransition(BaseEntity):
@@ -58,15 +34,7 @@ class ActionTransition(BaseEntity):
         parts = split_artifact_section_id(self.next_operation)
         assert parts is not None
         command = f"{prefix} {shlex.quote(self.next_operation)}"
-        template = " \\\n    ".join([command, *(item.argument() for item in self.inputs)])
-        lines = [f"### {parts.section_id}", "", template]
-        if self.inputs:
-            lines.extend(["", "# Inputs"])
-            name_width = max(len(item.name) for item in self.inputs)
-            type_width = max(len(item.placeholder) for item in self.inputs)
-            for item in self.inputs:
-                lines.append(f"#   {item.name:<{name_width}}  {item.placeholder:<{type_width}}  {item.guidance()}")
-        return "\n".join(lines)
+        return f"### {parts.section_id}\n\n{render_command(command, self.inputs)}"
 
 
 class ActionRequestCell(LogicCell):
@@ -96,14 +64,8 @@ class ActionRequestCell(LogicCell):
             ]
         )
         commands = "\n\n".join(transition.render_command(prefix) for transition in self.transitions)
-        guide = ["Execute exactly one command below."]
-        if any(transition.inputs for transition in self.transitions):
-            guide.append("Replace each typed placeholder with a value. Keep each assignment as one shell argument.")
-        if any(item.default is not None for transition in self.transitions for item in transition.inputs):
-            guide.append(
-                "Remove the brackets around optional arguments you supply. "
-                "Omit unused arguments and any trailing backslash."
-            )
+        inputs = [item for transition in self.transitions for item in transition.inputs]
+        guide = ["Execute exactly one command below.", *input_instructions(inputs)]
         return "\n\n".join(
             [
                 self._instructions().rstrip("\n"),

@@ -9,7 +9,13 @@ from llm_tool_cli.paths import PathInput
 from llm_tool_cli.protocol.cell_shortcuts import operation_succeeded
 
 from donna.cli.application import app
-from donna.cli.types import ArtifactIdArgument, ArtifactIdsArgument, RenderModeOption, parse_artifact_id_argument
+from donna.cli.types import (
+    ArtifactIdArgument,
+    ArtifactIdsArgument,
+    RenderModeOption,
+    WorkflowIdArgument,
+    parse_artifact_id_argument,
+)
 from donna.cli.utils import command_context
 from donna.machine.caches import caches
 from donna.machine.templates import RENDER_CONTEXT_VIEW
@@ -17,7 +23,7 @@ from donna.runtime import artifacts as runtime_artifacts
 from donna.runtime import sessions
 
 
-@app.command(name="list", help="List available workflow artifacts and show their status summaries.")
+@app.command(name="list", help="List workflow summaries. Use 'describe WORKFLOW' for the run command.")
 def list_(
     typer_context: typer.Context,
 ) -> None:
@@ -27,6 +33,15 @@ def list_(
         artifacts = caches.get().artifacts.list(RENDER_CONTEXT_VIEW).unwrap()
 
         output.get().emit([artifact.status_cell() for artifact in artifacts]).unwrap()
+
+
+@app.command(
+    help="Show inputs, declared outputs and the run command without starting a workflow. Use a path from 'donna list'."
+)
+def describe(typer_context: typer.Context, workflow_path: WorkflowIdArgument) -> None:
+    with command_context(typer_context):
+        workflow_id = parse_artifact_id_argument(workflow_path, PathInput(project_config.get().project_dir)).unwrap()
+        runtime_artifacts.describe(workflow_id).unwrap()
 
 
 @app.command(help="Render an artifact with the selected render mode and output a Markdown cell.")

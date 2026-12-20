@@ -1,5 +1,6 @@
 import json
 import pathlib
+import shlex
 
 import pytest
 from llm_tool_cli.output.journal import NoopJournalProcessor
@@ -10,8 +11,61 @@ from pytest_mock import MockerFixture
 
 from donna.cli.tests import helpers
 from donna.context.state import StateCache
+from donna.domain.artifact_ids import ArtifactId
 from donna.domain.errors import InvalidIdentifierFormat
 from donna.domain.internal_ids import ActionRequestId
+from donna.workspaces.errors import ArtifactNotFound
+
+
+def _write_contract_workflow(project: pathlib.Path) -> pathlib.Path:
+    path = project / "workflows/test.donna.md"
+    path.parent.mkdir()
+    path.write_text(
+        """# Example
+
+```toml donna
+[vars.internal]
+default = "private"
+[vars.count]
+type = "integer"
+default = 0
+[vars.result]
+description = "Final report."
+[vars.name]
+description = "Name to check."
+[vars.note]
+default = ""
+[contract]
+inputs = ["name", "note", "count"]
+outputs = ["result", "count"]
+```
+
+{{ 'Rendered summary.' }}
+
+## Ask
+
+```toml donna
+id = "ask"
+kind = "donna.lib.request_action"
+```
+
+Check {{ donna.lib.task_variable("name") }}, then {{ donna.lib.goto("finish") }}.
+
+## Finish
+
+```toml donna
+id = "finish"
+kind = "donna.lib.finish"
+[vars.local]
+[contract]
+inputs = ["result", "local"]
+```
+
+Done.
+""",
+        encoding="utf-8",
+    )
+    return path
 
 
 class TestList:
@@ -68,6 +122,125 @@ class TestList:
         assert result.exit_code == 0
         [artifact] = [record for record in helpers.json_lines(result.stdout) if "artifact_id" in record]
         assert artifact["content"] == "First paragraph.\n\nSecond paragraph.\n"
+
+    @pytest.mark.parametrize("protocol", ["human", "llm", "automation"])
+    def test_workflow_with_inputs_still_has_a_compact_summary(self, tmp_path: pathlib.Path, protocol: str) -> None:
+        config_path = helpers.write_config(tmp_path)
+        _write_contract_workflow(tmp_path)
+
+        result = helpers.invoke(["--config", str(config_path), "-p", protocol, "list"])
+
+        assert result.exit_code == 0, result.exception
+        assert "Rendered summary." in result.stdout
+        assert "Name to check." not in result.stdout
+        assert "Final report." not in result.stdout
+        assert "--var" not in result.stdout
+        if protocol == "automation":
+            [artifact] = [record for record in helpers.json_lines(result.stdout) if "artifact_id" in record]
+            assert "inputs" not in artifact
+            assert "outputs" not in artifact
+
+
+class TestDescribe:
+    @pytest.mark.parametrize("protocol", ["human", "llm"])
+    def test_run_template_and_guidance_for_workflow_variables(self, tmp_path: pathlib.Path, protocol: str) -> None:
+        config = helpers.write_config(tmp_path)
+        workflow = _write_contract_workflow(tmp_path)
+
+        result = helpers.invoke(["--config", str(config), "-p", protocol, "describe", str(workflow)])
+
+        assert result.exit_code == 0, result.exception
+        assert not result.stderr
+        assert "Rendered summary." in result.stdout
+        assert f"donna -p {protocol} --config {config} run @/workflows/test.donna.md" in result.stdout
+        assert "--var 'name=<string>'" in result.stdout
+        assert "[--var 'note=<string>']" in result.stdout
+        assert "[--var 'count=<integer>']" in result.stdout
+        assert result.stdout.count("--var '") == 3
+        assert "Name to check." in result.stdout
+        assert "Final report." in result.stdout
+        assert "private" not in result.stdout
+        assert "Done." not in result.stdout
+        assert not (tmp_path / ".session/donna").exists()
+
+    @pytest.mark.parametrize("protocol", ["human", "llm"])
+    def test_no_inputs__runnable_command_uses_selected_config_and_normalized_workflow(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, protocol: str
+    ) -> None:
+        config = helpers.write_config(tmp_path).rename(tmp_path / "custom config.toml")
+        path = helpers.write_workflow(tmp_path, path="workflows/user's workflow.donna.md")
+        monkeypatch.chdir(path.parent)
+
+        result = helpers.invoke(["--config", str(config), "-p", protocol, "describe", path.name])
+
+        assert result.exit_code == 0, result.exception
+        [command] = [line for line in result.stdout.splitlines() if line.startswith("donna ")]
+        assert shlex.split(command) == [
+            "donna",
+            "-p",
+            protocol,
+            "--config",
+            str(config),
+            "run",
+            "@/workflows/user's workflow.donna.md",
+        ]
+        assert "--var" not in result.stdout
+
+    def test_automation_uses_declared_contract_even_when_the_workflow_is_running(self, tmp_path: pathlib.Path) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        workflow = str(_write_contract_workflow(tmp_path))
+        started = helpers.invoke([*options, "run", workflow, "--var", "name=active", "--var", "count=42"])
+        assert started.exit_code == 0, started.exception
+        assert any("action_request_id" in record for record in helpers.json_lines(started.stdout))
+
+        result = helpers.invoke([*options, "describe", workflow])
+
+        assert result.exit_code == 0, result.exception
+        assert not result.stderr
+        [artifact] = [record for record in helpers.json_lines(result.stdout) if "artifact_id" in record]
+        assert artifact["artifact_id"] == "@/workflows/test.donna.md"
+        assert artifact["artifact_title"] == "Example"
+        assert artifact["artifact_kind"] == "donna.lib.workflow"
+        assert artifact["content"] == "Rendered summary.\n"
+        assert artifact["inputs"] == [
+            {"name": "name", "type": "string", "description": "Name to check."},
+            {"name": "note", "type": "string", "default": ""},
+            {"name": "count", "type": "integer", "default": "0"},
+        ]
+        assert artifact["outputs"] == [
+            {"name": "result", "type": "string", "description": "Final report."},
+            {"name": "count", "type": "integer"},
+        ]
+
+    def test_automation_returns_empty_arrays_for_omitted_contract(self, tmp_path: pathlib.Path) -> None:
+        config = helpers.write_config(tmp_path)
+        workflow = helpers.write_workflow(tmp_path)
+
+        result = helpers.invoke(["--config", str(config), "-p", "automation", "describe", str(workflow)])
+
+        assert result.exit_code == 0, result.exception
+        [artifact] = [record for record in helpers.json_lines(result.stdout) if "artifact_id" in record]
+        assert artifact["inputs"] == []
+        assert artifact["outputs"] == []
+
+    @pytest.mark.parametrize("path", ["workflows/missing.donna.md", "hidden/other.donna.md"])
+    def test_rejects_missing_or_invisible_workflows(self, tmp_path: pathlib.Path, path: str) -> None:
+        config = helpers.write_config(tmp_path)
+        helpers.write_workflow(tmp_path, path="hidden/other.donna.md")
+        artifact_id = ArtifactId(f"@/{path}")
+
+        result = helpers.invoke(["--config", str(config), "-p", "automation", "describe", artifact_id])
+
+        assert result.exit_code == 3, result.exception
+        assert not result.stderr
+        [error] = cell_payloads([record for record in helpers.json_lines(result.stdout) if "message" not in record])
+        expected = ArtifactNotFound(artifact_id=artifact_id)
+        assert error["type"] == "error"
+        assert error["code"] == expected.code
+        assert error["artifact_id"] == artifact_id
+        assert expected.format_message() in str(error["content"])
+        assert all(hint in str(error["content"]) for hint in expected.ways_to_fix)
+        assert not (tmp_path / ".session/donna").exists()
 
 
 class TestRender:
@@ -375,7 +548,7 @@ class TestParseArtifactIdArgument:
         else:
             assert error.format_message() in result.stdout
 
-    @pytest.mark.parametrize("command", [["render", "--mode", "view"], ["validate"], ["run"]])
+    @pytest.mark.parametrize("command", [["describe"], ["render", "--mode", "view"], ["validate"], ["run"]])
     def test_invalid_path_uses_shared_automation_diagnostic(self, tmp_path: pathlib.Path, command: list[str]) -> None:
         config_path = helpers.write_config(tmp_path)
         value = "@/../outside.donna.md"

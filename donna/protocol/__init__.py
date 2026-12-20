@@ -9,8 +9,11 @@ __all__ = [
     "ActionRequestCell",
     "ActionTransition",
     "ArtifactStatusCell",
+    "InputDescription",
     "RenderedArtifactCell",
     "SessionStateCell",
+    "VariableDescription",
+    "WorkflowDescriptionCell",
 ]
 
 from donna.protocol.journal import JournalCell
@@ -19,6 +22,9 @@ from donna.protocol.logic_cells import (
     ActionRequestCell,
     ActionTransition,
     ArtifactStatusCell,
+    InputDescription,
     RenderedArtifactCell,
     SessionStateCell,
+    VariableDescription,
+    WorkflowDescriptionCell,
 )

@@ -117,6 +117,16 @@ ArtifactIdArgument = Annotated[
 ]
 
 
+WorkflowIdArgument = Annotated[
+    str,
+    typer.Argument(
+        parser=_parse_raw_artifact_path,
+        metavar="WORKFLOW",
+        help="Workflow path from 'donna list', for example '@/workflows/example.donna.md'.",
+    ),
+]
+
+
 ArtifactIdsArgument = Annotated[
     list[str] | None,
     typer.Argument(

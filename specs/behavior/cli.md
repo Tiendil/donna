@@ -42,6 +42,7 @@ Donna MUST support the following command forms.
 
 - `init` — Starter configuration.
 - `list` — Discover workflows.
+- `describe WORKFLOW` — Inspect a workflow's startup inputs, declared outputs and run command.
 - `render [OPTIONS] ARTIFACT` — Render an artifact.
 - `validate [OPTIONS] [ARTIFACT...]` — Validate selected/all artifacts.
 - `new-session` — Fresh session.
@@ -114,6 +115,7 @@ Warnings MUST wait for command finalization.
 The following cells MUST remain ordinary output and MUST NOT be forwarded as journal events.
 
 - artifact-status cells.
+- workflow-description cells.
 - rendered-artifact cells.
 - action-request cells.
 - session-state cells.
@@ -201,6 +203,25 @@ Init MUST follow the *Initialization command* contract in `specs/behavior/cli.md
 
 List MUST load the workspace configuration and emit one status cell per distinct artifact id in [discovery order](config.md#workflow-directories), keeping the first occurrence across overlapping directories.
 Artifact/session arguments MUST NOT be accepted.
+List MUST keep the workflow summary free of generated commands and variable descriptions.
+
+## `donna describe` command
+
+Describe MUST load one visible workflow in view mode and emit one `workflow_description` cell with its `artifact_id`, `artifact_kind`, `artifact_title` and rendered summary.
+It MUST reject an artifact whose primary section is not a workflow.
+It MUST NOT start a workflow or create or change a session.
+
+Describe MUST show only the workflow's declared inputs and outputs, preserving the order of each list.
+Each entry MUST include its name, type and any declared description.
+Inputs without a declared default MUST be marked as required.
+Other inputs MUST show the declared default, independent of any running workflow.
+
+Human and LLM output MUST include a `donna run` command with the selected protocol, configuration path and normalized workflow id, even when there are no inputs.
+It MUST show each input as a shell-quoted `--var` assignment with a typed placeholder and enclose optional arguments in square brackets.
+
+Automation output MUST preserve the rendered summary in `content` and include `inputs` and `outputs` arrays, including empty arrays.
+Each entry MUST include `name`, `type` and any declared `description`.
+An entry MUST include `default` exactly when it describes an optional input, using the declared type's text representation.
 
 ## `donna render` command
 

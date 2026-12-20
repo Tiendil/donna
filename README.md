@@ -273,6 +273,8 @@ Project agent instructions can include a short Donna rule like this:
 Use Donna only when explicitly instructed by a developer, by project instructions, or by Donna itself.
 Before using Donna in a session, read `donna -p llm skill usage`.
 Use `donna -p llm ...` for agent-facing command output.
+Use `donna -p llm list` to find workflows.
+Before starting one, use `donna -p llm describe WORKFLOW` to check its inputs, declared outputs and run command.
 ```
 
 ## Quick Usage
@@ -294,6 +296,15 @@ List discovered workflow artifacts:
 ```bash
 donna list
 ```
+
+Before starting a workflow, inspect its inputs, declared outputs and run command.
+
+```bash
+donna describe @/workflows/polish.donna.md
+```
+
+`describe` leaves the session unchanged. In the printed command, replace typed placeholders with values.
+Remove the brackets around optional arguments you supply. Omit an optional argument to use its default.
 
 Validate all discovered workflows:
 

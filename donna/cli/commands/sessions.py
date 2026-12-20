@@ -5,9 +5,9 @@ from llm_tool_cli.paths import PathInput
 from donna.cli.application import app
 from donna.cli.types import (
     ActionRequestIdArgument,
-    ArtifactIdArgument,
     ArtifactSectionIdArgument,
     VariableAssignmentsOption,
+    WorkflowIdArgument,
     parse_artifact_id_argument,
     parse_artifact_section_id_argument,
     parse_variable_assignments,
@@ -43,9 +43,9 @@ def details(context: typer.Context) -> None:
         sessions.details().unwrap()
 
 
-@app.command(help="Run a workflow in the current session. Supply each workflow input that has no default.")
+@app.command(help="Run a workflow in the current session. Use 'describe WORKFLOW' to check required inputs first.")
 def run(
-    context: typer.Context, workflow_path: ArtifactIdArgument, variables: VariableAssignmentsOption = None
+    context: typer.Context, workflow_path: WorkflowIdArgument, variables: VariableAssignmentsOption = None
 ) -> None:
     with command_context(context):
         workflow_id = parse_artifact_id_argument(workflow_path, PathInput(project_config.get().project_dir)).unwrap()
