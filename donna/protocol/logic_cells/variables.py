@@ -9,6 +9,11 @@ from donna.domain.ids import VariableName
 from donna.domain.variable_types import StringType
 
 
+def display_value(variable_type: VariableTypeName, text: str) -> str:
+    """Quote strings so empty values, line breaks and surrounding spaces stay visible."""
+    return json.dumps(text, ensure_ascii=False) if variable_type == StringType.name else text
+
+
 class VariableDescription(BaseEntity):
     name: VariableName
     type: VariableTypeName
@@ -42,7 +47,7 @@ class InputDescription(VariableDescription):
         if self.default is None:
             annotation = "[required]"
         else:
-            value = json.dumps(self.default, ensure_ascii=False) if self.type == StringType.name else self.default
+            value = display_value(self.type, self.default)
             annotation = f"[{self._value_label}: {value}]"
         return annotation + self.description_comment()
 

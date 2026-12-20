@@ -5,9 +5,19 @@ from donna.domain.variable_types import IntegerType, StringType
 from donna.protocol.logic_cells.variables import (
     InputDescription,
     VariableDescription,
+    display_value,
     input_instructions,
     render_command,
 )
+
+
+class TestDisplayValue:
+    @pytest.mark.parametrize(("text", "expected"), [("", '""'), ('  "π"\n', r'"  \"π\"\n"')])
+    def test_quotes_strings_and_preserves_whitespace(self, text: str, expected: str) -> None:
+        assert display_value(StringType.name, text) == expected
+
+    def test_keeps_numeric_text_unquoted(self) -> None:
+        assert display_value(IntegerType.name, "0") == "0"
 
 
 class TestVariableDescription:

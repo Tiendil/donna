@@ -529,7 +529,14 @@ kind = "donna.lib.finish"
 `finish` is always final. Omit `fsm_mode` or set it to `"final"`.
 It adds the section body to the command output and completes the active workflow task. It must not have outgoing transitions.
 
-There may be multiple `finish` operations.
+A workflow can have several `finish` operations. At each one, every variable in the H1 `contract.outputs` must have a value of its declared type.
+Donna returns those values in a separate `workflow_result` cell in the order listed. It omits the cell if the list is empty.
+For example, the workflow in [Workflow Section](#workflow-section) returns `y (integer) = 42` unless an operation changes `y`.
+The finish message can describe the outcome, but its text does not assign any values.
+
+To collect an output from an agent on the transition to `finish`, list the workflow variable in that operation's `contract.inputs`.
+An output assigned earlier needs no entry in that list.
+If an output is missing at `finish`, Donna keeps that visit queued for [retry](#retrying-a-failed-operation).
 
 Use the finish body to tell the agent what to report:
 

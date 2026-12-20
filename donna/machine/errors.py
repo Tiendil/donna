@@ -78,6 +78,36 @@ class WorkflowInputTypeMismatch(EnvironmentError):
     actual_type: VariableTypeName
 
 
+class MissingWorkflowOutput(EnvironmentError):
+    code: str = "donna.workflows.missing_output"
+    message: str = (
+        "Workflow `{error.workflow_id}` cannot finish because output `{error.variable_name}` "
+        "of type `{error.variable_type}` has no value."
+    )
+    ways_to_fix: list[str] = [
+        "Supply the missing output with `donna continue --var {error.variable_name}=VALUE` "
+        "using the same global options."
+    ]
+    workflow_id: ArtifactSectionId
+    variable_name: VariableName
+    variable_type: VariableTypeName
+
+
+class WorkflowOutputTypeMismatch(EnvironmentError):
+    code: str = "donna.workflows.output_type_mismatch"
+    message: str = (
+        "Workflow `{error.workflow_id}` cannot finish because output `{error.variable_name}` "
+        "requires type `{error.variable_type}` but has type `{error.actual_type}`."
+    )
+    ways_to_fix: list[str] = [
+        "Replace the output with `donna continue --var {error.variable_name}=VALUE` using the same global options."
+    ]
+    workflow_id: ArtifactSectionId
+    variable_name: VariableName
+    variable_type: VariableTypeName
+    actual_type: VariableTypeName
+
+
 class SessionStateNotInitialized(EnvironmentError):
     code: str = "donna.machine.session_state_not_initialized"
     message: str = "Session state is not initialized."

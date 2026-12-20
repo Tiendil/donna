@@ -32,7 +32,7 @@ from donna.machine.state import ConsistentState, MutableState, _record_failure, 
 from donna.machine.tasks import Task, WorkUnit
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, native_values, services_scope
-from donna.protocol import ActionRequestCell, SessionStateCell
+from donna.protocol import ActionRequestCell, SessionStateCell, WorkflowResultCell
 
 
 class _StateOperation(OperationKind):
@@ -437,15 +437,64 @@ class TestMutableState:
     def test_finish_workflow__removes_task_and_logs_workflow_title(self) -> None:
         task = make.task()
         state = make.mutable_state(tasks=[task])
-        machine_context = MachineServices(artifact=make.artifact(), state=state.freeze())
+        workflow = make.artifact_section(primary=True, meta=WorkflowMeta())
+        machine_context = MachineServices(artifact=make.artifact([workflow]), state=state.freeze())
 
         with services_scope(machine_context):
             state.finish_workflow(task.id)
 
         assert state.tasks == []
+        assert machine_context.output.cells == []
         assert [
             cell.model_dump(include={"message", "actor_id"}) for cell in machine_context.output.journal_records
         ] == [{"message": "Finish workflow `Workflow`", "actor_id": "human"}]
+
+    def test_finish_workflow__returns_only_the_finishing_tasks_outputs_in_contract_order(self) -> None:
+        x, y, z = VariableName("x"), VariableName("y"), VariableName("z")
+        meta = WorkflowMeta(
+            vars={
+                x: VariableConfig(default="original"),
+                y: VariableConfig.model_validate({"type": "integer"}),
+                z: VariableConfig(),
+            },
+            outputs=[y, x],
+        )
+        workflow = make.artifact_section(primary=True, meta=meta)
+        parent = make.task().replace(variables=make.variables(x="parent", y=1))
+        child = make.task(id=TaskId("T-2-c")).replace(variables=make.variables(x="", z="private", y=0))
+        state = make.mutable_state(tasks=[parent, child])
+        services = MachineServices(artifact=make.artifact([workflow]), state=state.freeze())
+
+        with services_scope(services):
+            state.finish_workflow(child.id)
+
+        assert state.tasks == [parent]
+        [result] = services.output.cells
+        assert isinstance(result, WorkflowResultCell)
+        assert list(result.outputs) == [y, x]
+        assert result.outputs == make.variables(y=0, x="")
+
+    def test_finish_workflow__invalid_output_keeps_task_and_emits_nothing(self) -> None:
+        x, y = VariableName("x"), VariableName("y")
+        meta = WorkflowMeta(vars={x: VariableConfig(), y: VariableConfig()}, outputs=[x, y])
+        workflow = make.artifact_section(primary=True, meta=meta)
+        task = make.task().replace(variables=make.variables(x="ready", y=1))
+        state = make.mutable_state(tasks=[task])
+        before = state.freeze()
+        services = MachineServices(artifact=make.artifact([workflow]), state=before)
+
+        @unwrap_to_error
+        def finish() -> Result[None]:
+            state.finish_workflow(task.id)
+            return Ok(None)
+
+        with services_scope(services):
+            [error] = finish().unwrap_err()
+
+        assert isinstance(error, machine_errors.WorkflowOutputTypeMismatch)
+        assert state.freeze() == before
+        assert services.output.cells == []
+        assert services.output.journal_records == []
 
     def test_execute_next_work_unit__applies_operation_changes_and_removes_unit(self) -> None:
         task = make.task()

@@ -493,8 +493,8 @@ class TestStartWorkflow:
 
 class TestCompleteActionRequest:
     def test_journal_follows_the_finishing_child_then_the_resumed_parent(self) -> None:
-        parent = _task()
-        child = _task().replace(id=TaskId("T-4-e"))
+        parent = _task().replace(workflow_id=OTHER_OPERATION_ID)
+        child = parent.replace(id=TaskId("T-4-e"))
         parent_unit = _work_unit().replace(operation_id=NEXT_OPERATION_ID)
         state = MutableState(
             tasks=[parent, child],
@@ -503,7 +503,13 @@ class TestCompleteActionRequest:
             started=True,
             last_id=4,
         )
-        services = _context(state=state.freeze(), primitive=FinishWorkflow())
+        primary = _operation_section(id=OTHER_SECTION_ID, primary=True).replace(meta=WorkflowMeta())
+        ask = _operation_section(id=START_SECTION_ID, allowed_transitions=[NEXT_SECTION_ID])
+        services = make.RuntimeServices(
+            state=state.freeze(),
+            artifact=Artifact(id=ARTIFACT_ID, sections=[primary, ask, _operation_section(id=NEXT_SECTION_ID)]),
+            primitive=FinishWorkflow(),
+        )
 
         with make.services_scope(services):
             sessions.complete_action_request(ACTION_REQUEST_ID, NEXT_OPERATION_ID, {}).unwrap()

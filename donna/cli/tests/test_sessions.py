@@ -235,6 +235,54 @@ Done.
 
 
 class TestRun:
+    @pytest.mark.parametrize("protocol", ["human", "llm", "automation"])
+    def test_returns_outputs_separately_from_finish_text(self, tmp_path: pathlib.Path, protocol: str) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", protocol]
+        path = tmp_path / "workflows/results.donna.md"
+        path.parent.mkdir()
+        path.write_text(
+            """# Results
+```toml donna
+[contract]
+inputs = ["amount"]
+outputs = ["report", "amount"]
+[vars.amount]
+type = "decimal"
+[vars.report]
+default = "ready"
+```
+
+## Finish
+```toml donna
+id = "finish"
+kind = "donna.lib.finish"
+```
+Done.
+""",
+            encoding="utf-8",
+        )
+
+        result = helpers.invoke([*options, "run", str(path), "--var", "amount=+012.3400"])
+
+        assert result.exit_code == 0, result.exception
+        assert not result.stderr
+        if protocol == "automation":
+            message, returned, status = _session_cells(result.stdout)
+            assert message["content"] == "Done.\n"
+            assert returned["type"] == "workflow_result"
+            assert returned["content"] is None
+            assert returned["output_order"] == ["report", "amount"]
+            assert returned["outputs"] == {
+                "report": {"type": "string", "value": "ready"},
+                "amount": {"type": "decimal", "value": "12.3400"},
+            }
+            assert status["tasks"] == 0
+        else:
+            report = result.stdout.index('report (string) = "ready"')
+            assert result.stdout.index("Done.") < report < result.stdout.index("amount (decimal) = 12.3400")
+            if protocol == "llm":
+                assert result.stdout.count("kind=workflow_result") == 1
+
     @pytest.fixture
     def input_workflow(self, tmp_path: pathlib.Path) -> pathlib.Path:
         path = tmp_path / "workflows/inputs.donna.md"
@@ -859,6 +907,7 @@ default = "parent"
 description = "Text for the report."
 [contract]
 inputs = ["result"]
+outputs = ["result"]
 ```
 
 ## Ask
@@ -991,11 +1040,16 @@ inputs = ["result", "suffix"]
             assert [choice["inputs"][0]["default"] for choice in transitions] == [expected, expected]
 
     @pytest.mark.parametrize(
-        ("assignments", "expected_parent"),
-        [([], "parent!\n"), (["--var", "result=a=b", "--var", "suffix="], "a=b\n")],
+        ("assignments", "expected_parent", "expected_value"),
+        [([], "parent!\n", "parent"), (["--var", "result=a=b", "--var", "suffix="], "a=b\n", "a=b")],
     )
     def test_suspended_destination_runs_once_after_the_active_workflow_finishes(
-        self, options: list[str], nested_requests: tuple[str, str], assignments: list[str], expected_parent: str
+        self,
+        options: list[str],
+        nested_requests: tuple[str, str],
+        assignments: list[str],
+        expected_parent: str,
+        expected_value: str,
     ) -> None:
         parent, child = nested_requests
         finish = "@/workflows/retry.donna.md:finish"
@@ -1015,8 +1069,74 @@ inputs = ["result", "suffix"]
 
         resumed = helpers.invoke([*options, "complete-action-request", child, finish])
         assert resumed.exit_code == 0, resumed.exception
-        first, second, idle = _session_cells(resumed.stdout)
+        first, child_result, second, parent_result, idle = _session_cells(resumed.stdout)
         assert [first["content"], second["content"]] == ["child!\n", expected_parent]
+        assert child_result["type"] == parent_result["type"] == "workflow_result"
+        assert child_result["outputs"] == {"result": {"type": "string", "value": "child"}}
+        assert parent_result["outputs"] == {"result": {"type": "string", "value": expected_value}}
+        assert idle["tasks"] == idle["queued_work_units"] == idle["pending_action_requests"] == 0
+
+    def test_missing_output_retries_only_finish_with_the_accepted_inputs(
+        self, tmp_path: pathlib.Path, options: list[str]
+    ) -> None:
+        path = tmp_path / "workflows/results.donna.md"
+        path.parent.mkdir()
+        path.write_text(
+            """# Results
+```toml donna
+[contract]
+outputs = ["x", "y"]
+[vars.x]
+[vars.y]
+type = "integer"
+```
+
+## Ask
+```toml donna
+id = "ask"
+kind = "donna.lib.request_action"
+```
+Choose {{ donna.lib.goto("finish") }}.
+
+## Finish
+```toml donna
+id = "finish"
+kind = "donna.lib.finish"
+[contract]
+inputs = ["x"]
+```
+Done.
+""",
+            encoding="utf-8",
+        )
+        started = helpers.invoke([*options, "run", str(path)])
+        assert started.exit_code == 0, started.exception
+        _, request = _session_cells(started.stdout)
+        request_id = str(request["action_request_id"])
+        finish = "@/workflows/results.donna.md:finish"
+
+        failed = helpers.invoke([*options, "complete-action-request", request_id, finish, "--var", "x="])
+
+        assert failed.exit_code == 3, failed.exception
+        assert not failed.stderr
+        [error] = _session_cells(failed.stdout)
+        assert error["code"] == "donna.workflows.missing_output"
+        assert error["variable_name"] == "y"
+        assert error["variable_type"] == "integer"
+        assert "donna continue --var y=" in str(error["content"])
+        details = helpers.invoke([*options, "details"])
+        assert details.exit_code == 0, details.exception
+        [status] = _session_cells(details.stdout)
+        assert status["pending_action_requests"] == 0
+        assert status["failed_operation_id"] == finish
+
+        resumed = helpers.invoke([*options, "continue", "--var", "y=+000"])
+
+        assert resumed.exit_code == 0, resumed.exception
+        message, returned, idle = _session_cells(resumed.stdout)
+        assert message["content"] == "Done.\n"
+        assert returned["type"] == "workflow_result"
+        assert returned["outputs"] == {"x": {"type": "string", "value": ""}, "y": {"type": "integer", "value": "0"}}
         assert idle["tasks"] == idle["queued_work_units"] == idle["pending_action_requests"] == 0
 
     def test_suspended_completion_leaves_failed_child_script_queued_without_retrying(

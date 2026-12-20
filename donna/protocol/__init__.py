@@ -14,6 +14,7 @@ __all__ = [
     "SessionStateCell",
     "VariableDescription",
     "WorkflowDescriptionCell",
+    "WorkflowResultCell",
 ]
 
 from donna.protocol.journal import JournalCell
@@ -27,4 +28,5 @@ from donna.protocol.logic_cells import (
     SessionStateCell,
     VariableDescription,
     WorkflowDescriptionCell,
+    WorkflowResultCell,
 )

@@ -22,6 +22,7 @@ from donna.machine.errors import (
     LocalVariableShadowsWorkflowVariable,
     MissingOperationInput,
     MissingWorkflowInput,
+    MissingWorkflowOutput,
     NoActionDestinations,
     NoPendingRetry,
     PrimitiveNotAvailable,
@@ -31,6 +32,7 @@ from donna.machine.errors import (
     UnexpectedOperationInput,
     UnexpectedWorkflowInput,
     WorkflowInputTypeMismatch,
+    WorkflowOutputTypeMismatch,
     WorkflowSectionNotWorkflow,
 )
 from donna.machine.operations import (
@@ -165,6 +167,49 @@ class TestWorkflowMeta:
 
         assert bindings == {report: report, summary: report}
         assert route.inputs_from == {summary: report}
+
+    def test_output_declarations__yields_only_outputs_in_contract_order(self) -> None:
+        x, y, z = map(VariableName, "xyz")
+        label = VariableConfig(description="Label")
+        count = VariableConfig.model_validate({"type": "integer"})
+        workflow = WorkflowMeta(vars={x: label, y: VariableConfig(), z: count}, outputs=[z, x])
+
+        assert list(workflow.output_declarations()) == [(z, count), (x, label)]
+
+    def test_output_declarations__omitted_outputs_yield_nothing(self) -> None:
+        workflow = WorkflowMeta(vars={VariableName("x"): VariableConfig()})
+
+        assert list(workflow.output_declarations()) == []
+
+    def test_collect_outputs__no_outputs_returns_an_empty_mapping(self) -> None:
+        assert WorkflowMeta().collect_outputs(make.PRIMARY_OPERATION_ID, {}).unwrap() == {}
+
+    def test_collect_outputs__selects_current_values_in_contract_order(self) -> None:
+        x, y, z = map(VariableName, "xyz")
+        workflow = WorkflowMeta(
+            vars={x: VariableConfig(default="original"), y: VariableConfig(), z: VariableConfig()}, outputs=[z, x]
+        )
+        values = make.variables(x="", y="private", z="current")
+
+        outputs = workflow.collect_outputs(make.PRIMARY_OPERATION_ID, values).unwrap()
+
+        assert list(outputs.items()) == [(z, make.variable("current")), (x, make.variable(""))]
+
+    def test_collect_outputs__reports_all_invalid_outputs_in_contract_order(self) -> None:
+        x, y, z = map(VariableName, "xyz")
+        workflow_id = make.PRIMARY_OPERATION_ID
+        workflow = WorkflowMeta(vars={name: VariableConfig() for name in (x, y, z)}, outputs=[z, x, y])
+        values = make.variables(x="ready", y=1)
+
+        assert workflow.collect_outputs(workflow_id, values).unwrap_err() == [
+            MissingWorkflowOutput(workflow_id=workflow_id, variable_name=z, variable_type=StringType.name),
+            WorkflowOutputTypeMismatch(
+                workflow_id=workflow_id,
+                variable_name=y,
+                variable_type=StringType.name,
+                actual_type=IntegerType.name,
+            ),
+        ]
 
 
 class TestOperationMeta:

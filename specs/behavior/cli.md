@@ -116,6 +116,7 @@ The following cells MUST remain ordinary output and MUST NOT be forwarded as jou
 
 - artifact-status cells.
 - workflow-description cells.
+- workflow-result cells.
 - rendered-artifact cells.
 - action-request cells.
 - session-state cells.
@@ -124,6 +125,19 @@ Journaling MUST use explicit events.
 
 Commands MAY emit multiple cells.
 Consumers MUST NOT treat generated ids as deterministic.
+
+### Workflow results
+
+For each workflow started with `run` that declares outputs, the successful command that completes `finish` MUST return one `workflow_result` cell separate from the workflow's messages.
+This can be `run`, `complete-action-request` or `continue`.
+When one command finishes multiple workflows, Donna MUST return their results in completion order.
+Donna MUST omit the cell for a workflow with no declared outputs.
+If any declared output is unassigned or has the wrong type, Donna MUST report the affected outputs, return no partial result and keep `finish` queued for [retry](#donna-continue-command).
+
+Human and LLM output MUST show each output's name, type and final value in `contract.outputs` order.
+Automation records MUST include `type = "workflow_result"` and an `outputs` object keyed by output name.
+Each entry MUST include the declared `type` and the final `value` in the type's text representation.
+The `output_order` array MUST list the names in `contract.outputs` order.
 
 ### Action requests
 

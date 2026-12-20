@@ -1,5 +1,5 @@
 import enum
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Iterator, Mapping, Sequence, Set
 
 import pydantic
 from llm_tool_cli.core.entities import BaseEntity
@@ -42,6 +42,7 @@ from donna.machine.errors import (
     LocalVariableShadowsWorkflowVariable,
     MissingOperationInput,
     MissingWorkflowInput,
+    MissingWorkflowOutput,
     NoActionDestinations,
     NoPendingRetry,
     UnassignedTransitionSource,
@@ -50,12 +51,14 @@ from donna.machine.errors import (
     UnexpectedOperationInput,
     UnexpectedWorkflowInput,
     WorkflowInputTypeMismatch,
+    WorkflowOutputTypeMismatch,
     WorkflowSectionNotWorkflow,
 )
 from donna.machine.primitives import Primitive
 from donna.machine.tasks import Task, VariableValues, WorkUnit
 
 type VariableDeclarations = Mapping[VariableName, VariableDeclaration[object]]
+type NamedVariableDeclaration = tuple[VariableName, VariableDeclaration[object]]
 
 
 class FsmMode(enum.StrEnum):
@@ -117,6 +120,45 @@ class WorkflowMeta(VariableScopeMeta):
         # At entry, unbound workflow inputs must already have startup values.
         implicit = {name: name for name in destination_inputs if name in self.vars}
         return implicit | route.inputs_from
+
+    def output_declarations(self) -> Iterator[NamedVariableDeclaration]:
+        """Yield output names and their declarations in contract order.
+
+        Each name in outputs must be unique and declared in vars.
+        """
+        for name in self.outputs:
+            yield name, self.vars[name]
+
+    def collect_outputs(
+        self, workflow_id: ArtifactSectionId, variables: Mapping[VariableName, VariableValue[object]]
+    ) -> Result[VariableValues]:
+        """Collect outputs in contract order from the task's current variables.
+
+        Report all missing or mistyped outputs against the workflow's primary section ID.
+        """
+        outputs: VariableValues = {}
+        errors: EnvironmentErrors = []
+        for name, declaration in self.output_declarations():
+            expected = declaration.type
+            value = variables.get(name)
+            if value is None:
+                errors.append(
+                    MissingWorkflowOutput(workflow_id=workflow_id, variable_name=name, variable_type=expected.name)
+                )
+            elif value.type != expected:
+                errors.append(
+                    WorkflowOutputTypeMismatch(
+                        workflow_id=workflow_id,
+                        variable_name=name,
+                        variable_type=expected.name,
+                        actual_type=value.type.name,
+                    )
+                )
+            else:
+                outputs[name] = value
+        if errors:
+            return Err(errors)
+        return Ok(outputs)
 
 
 class OperationConfig(ArtifactSectionConfig):

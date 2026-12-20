@@ -50,7 +50,8 @@ class TestChangeFinishTask:
     def test_apply_to__finishes_workflow_for_task(self) -> None:
         task = make.task()
         state = make.mutable_state(tasks=[task])
-        machine_context = MachineServices(artifact=make.artifact(), state=state.freeze())
+        workflow = make.artifact_section(primary=True, meta=WorkflowMeta())
+        machine_context = MachineServices(artifact=make.artifact([workflow]), state=state.freeze())
 
         with services_scope(machine_context):
             ChangeFinishTask(task_id=task.id).apply_to(state)

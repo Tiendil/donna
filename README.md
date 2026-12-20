@@ -336,6 +336,9 @@ donna run @/workflows/polish.donna.md
 
 For workflows that declare inputs, append `--var NAME=VALUE` for each input you supply. Inputs without defaults are required.
 
+The command that finishes a workflow returns its declared outputs separately from the final message.
+If an output is missing, supply it with `donna continue --var NAME=VALUE` to retry `finish` without repeating earlier operations in that workflow.
+
 Inspect the current session:
 
 ```bash

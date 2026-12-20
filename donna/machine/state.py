@@ -25,7 +25,7 @@ from donna.machine.changes import (
 from donna.machine.context import execution_context
 from donna.machine.operations import get_workflow_meta, prepare_action_transition, variable_defaults
 from donna.machine.tasks import Task, VariableValues, WorkUnit
-from donna.protocol import SessionStateCell
+from donna.protocol import SessionStateCell, WorkflowResultCell
 
 
 class BaseState(BaseEntity):
@@ -207,11 +207,15 @@ class MutableState(BaseState):
         self.mark_started()
 
     def finish_workflow(self, task_id: TaskId) -> None:
-        task = self.current_task
-        assert task is not None
+        """Emit all declared outputs before removing the task. Propagate failures to the current visit."""
+        task = self.get_task(task_id)
         workflow = caches.get().artifacts.load_section_for_view(task.workflow_id).unwrap()
+        meta = get_workflow_meta(workflow).unwrap()
+        outputs = meta.collect_outputs(task.workflow_id, task.variables).unwrap()
 
         output.get().journal(f"Finish workflow `{workflow.title}`").unwrap()
+        if outputs:
+            output.get().emit([WorkflowResultCell(outputs=outputs)]).unwrap()
 
         changes = [ChangeRemoveTask(task_id=task_id)]
         self.apply_changes(changes)

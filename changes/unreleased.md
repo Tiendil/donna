@@ -41,6 +41,7 @@
 
 ### Changes
 
+- Added a separate `workflow_result` cell for declared workflow outputs. Made `finish` retryable when an output is missing or has the wrong type.
 - Added repeatable `--var NAME=VALUE` assignments to `donna continue` for retries. Donna checks all assignments together and keeps accepted values if the operation fails again.
 - Stopped Donna from retrying a failed operation when a nested workflow finished. Added `failed_operation_id` to session summaries while the active workflow waits for `donna continue`.
 - Added `donna describe WORKFLOW` to show the run command, startup inputs and declared outputs for one workflow. Kept `donna list` summaries compact.

@@ -34,8 +34,8 @@ def describe(artifact_id: ArtifactId) -> Result[None]:
                 )
             )
         outputs = [
-            VariableDescription(name=name, type=meta.vars[name].type.name, description=meta.vars[name].description)
-            for name in meta.outputs
+            VariableDescription(name=name, type=declaration.type.name, description=declaration.description)
+            for name, declaration in meta.output_declarations()
         ]
         cell = WorkflowDescriptionCell(
             artifact_id=workflow.id,

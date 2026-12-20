@@ -192,12 +192,24 @@ On acceptance, `complete-action-request` removes the request and queues the sele
 If that workflow is active, Donna continues immediately. It may finish the workflow, emit another action request, or run more deterministic operations before returning.
 If the operation fails, use `donna -p llm continue` to retry it with the saved values. The request remains complete.
 
-The workflow is finished when Donna emits the workflow's finish message, when `status` says the session is idle with no active tasks, or when Donna explicitly tells you to report back:
+### Workflow Results
+
+Read the output of the command that finishes the workflow. It can be `run`, `complete-action-request` or `continue`.
+If `describe` listed outputs, Donna returns their final values in a separate `workflow_result` cell after the finish message.
+For example, the workflow above could return `z (string) = "All checks passed"`.
+Donna quotes strings so you can see empty strings, surrounding spaces and line breaks.
+
+In automation output, look for `"type":"workflow_result"`. Read the names in `output_order` and look up each name in `outputs`.
+For example, `outputs.z` could be `{"type":"string","value":"All checks passed"}`. The `value` field is text even for numbers.
+
+If an output is missing or has the wrong type, Donna keeps `finish` queued and returns no partial result.
+Retry with the same global options. For example, this command supplies `z` without repeating earlier operations in that workflow or reopening a completed request.
 
 ```bash
-donna -p llm status
+donna -p llm --config /project/donna.toml continue --var 'z=All checks passed'
 ```
 
+Workflows without declared outputs finish with a message alone. Use `donna -p llm status` to check for remaining tasks.
 When the workflow is finished, report the result to the developer before starting unrelated work.
 
 ### Nested Workflows
@@ -213,9 +225,12 @@ When the child finishes, Donna automatically runs the operation you selected for
 If you started the child after a parent operation failed, finishing the child leaves that operation waiting.
 Even if `continue` finished the child, retrying the parent requires a separate `donna -p llm continue` with the parent active.
 
-If the parent request depends on a child's result, wait for the child to finish before completing the parent request.
+If you need the child's result, leave the parent request pending until you have recorded that result.
+If a queued parent operation fails in the same command that finishes the child, Donna discards the buffered child result. The child stays finished.
 For example, if the parent asks you to run a check in a child workflow, start the child with `donna -p llm run ...`.
 When the child finishes, record its result and use it to choose the parent's next operation.
+If both workflows return outputs in the same command, the child's result comes first.
+Starting a child with `run` leaves the parent's variables unchanged.
 
 ### Start Workflow
 
