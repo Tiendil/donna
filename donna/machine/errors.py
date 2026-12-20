@@ -292,12 +292,45 @@ class RunWorkflowMissingInput(ArtifactValidationError):
         "The child requires input `{error.variable_name}` of type `{error.variable_type}`."
     )
     ways_to_fix: list[str] = [
-        "Give this input a default in the child workflow or use `request_action` to ask the agent to run it with "
-        "`--var {error.variable_name}=VALUE`.",
+        'Add `"{error.variable_name}" = "source"` to the call\'s `inputs_from` mapping. '
+        'Replace `"source"` with the name of a caller variable of type `{error.variable_type}`.',
+        "Alternatively, give the child input a default.",
     ]
     workflow_id: ArtifactId
     variable_name: VariableName
     variable_type: VariableTypeName
+
+
+class RunWorkflowInvalidInput(ArtifactValidationError):
+    code: str = "donna.workflows.run_workflow_invalid_input"
+    message: str = (
+        "Operation `{error.artifact_id}:{error.section_id}` cannot supply `inputs_from.{error.input_name}` "
+        "to `{error.workflow_id}` from `{error.variable_name}`. {error.reason}"
+    )
+    ways_to_fix: list[str] = [
+        "Map a child input from `contract.inputs` to a caller variable of the same type.",
+        "For a local source, give it a default or supply it through the calling operation's `contract.inputs`.",
+    ]
+    workflow_id: ArtifactId
+    input_name: VariableName
+    variable_name: VariableName
+    reason: str
+
+
+class RunWorkflowUnassignedInput(EnvironmentError):
+    code: str = "donna.workflows.run_workflow_unassigned_input"
+    message: str = (
+        "Operation `{error.artifact_id}:{error.section_id}` did not start `{error.workflow_id}`. "
+        "Caller variable `{error.variable_name}` for `inputs_from.{error.input_name}` has no value."
+    )
+    ways_to_fix: list[str] = [
+        "Retry the call with `donna continue --var '{error.variable_name}=VALUE'` using the same global options."
+    ]
+    artifact_id: ArtifactId
+    section_id: SectionId
+    workflow_id: ArtifactId
+    input_name: VariableName
+    variable_name: VariableName
 
 
 class RunWorkflowInvalidOutput(ArtifactValidationError):

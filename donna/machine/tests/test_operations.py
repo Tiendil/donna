@@ -27,6 +27,7 @@ from donna.machine.errors import (
     NoActionDestinations,
     NoPendingRetry,
     PrimitiveNotAvailable,
+    RunWorkflowInvalidInput,
     RunWorkflowInvalidOutput,
     RunWorkflowMissingInput,
     UnassignedTransitionSource,
@@ -51,6 +52,7 @@ from donna.machine.operations import (
     _parse_operation_inputs,
     _queue_workflow_calls,
     _resolve_action_destination,
+    _workflow_input_errors,
     _workflow_output_errors,
     get_workflow_meta,
     prepare_action_transition,
@@ -397,10 +399,12 @@ def _call(
     *,
     outputs_to: dict[str, str],
     inputs_from: dict[str, str] | None = None,
+    next_inputs_from: dict[str, str] | None = None,
 ) -> ArtifactSection:
-    route = AutomaticTransition.model_validate({"id": "next", "inputs_from": inputs_from or {}})
+    route = AutomaticTransition.model_validate({"id": "next", "inputs_from": next_inputs_from or {}})
     meta = WorkflowCallMeta(
         workflow_id=_CHILD_ID,
+        inputs_from={VariableName(key): VariableName(value) for key, value in (inputs_from or {}).items()},
         outputs_to={VariableName(key): VariableName(value) for key, value in outputs_to.items()},
         vars={VariableName("local"): VariableConfig(), VariableName("label"): VariableConfig(default="default")},
         next_operation_id=route,
@@ -415,6 +419,16 @@ def _child(meta: WorkflowMeta | None, *operations: ArtifactSection) -> Artifact:
 
 
 class TestWorkflowCallMeta:
+    def test_can_supply_child_input__accepts_workflow_values_and_initialized_locals_only(self) -> None:
+        local = VariableName("local")
+        call = _call("call", outputs_to={"result": "local"}).meta
+        assert isinstance(call, WorkflowCallMeta)
+
+        assert call.can_supply_child_input(VariableName("workflow_value"))
+        assert call.can_supply_child_input(VariableName("label"))
+        assert not call.can_supply_child_input(local)
+        assert call.replace(inputs=[local]).can_supply_child_input(local)
+
     def test_provides_value__includes_mapped_locals_without_inputs_or_defaults(self) -> None:
         local = VariableName("local")
         mapped = _call("call", outputs_to={"result": "local"}).meta
@@ -457,7 +471,57 @@ class TestWorkflowOutputErrors:
         assert error.reason
 
 
+class TestWorkflowInputErrors:
+    def test_accepts_a_local_default_and_an_unassigned_workflow_variable(self) -> None:
+        x, y = VariableName("x"), VariableName("y")
+        call = _call("call", inputs_from={"x": "label", "y": "pending"}, outputs_to={})
+        child = WorkflowMeta(vars={x: VariableConfig(), y: VariableConfig()}, inputs=[x, y])
+
+        assert list(_workflow_input_errors(call, {VariableName("pending"): VariableConfig()}, child)) == []
+
+    @pytest.mark.parametrize(
+        ("name", "source"),
+        [("private", "label"), ("unknown", "label"), ("x", "missing"), ("x", "count"), ("x", "local")],
+    )
+    def test_rejects_invalid_input_bindings_even_with_a_future_child_result(self, name: str, source: str) -> None:
+        x = VariableName("x")
+        call = _call("call", inputs_from={name: source}, outputs_to={"x": "local"})
+        variables = {VariableName("count"): VariableConfig.model_validate({"type": "integer"})}
+        declarations = {x: VariableConfig(default=""), VariableName("private"): VariableConfig()}
+        child = WorkflowMeta(vars=declarations, inputs=[x], outputs=[x])
+
+        [error] = _workflow_input_errors(call, variables, child)
+
+        assert isinstance(error, RunWorkflowInvalidInput)
+        assert error.artifact_id == make.ARTIFACT_ID
+        assert error.section_id == call.id
+        assert error.workflow_id == _CHILD_ID
+        assert error.input_name == name
+        assert error.variable_name == source
+        assert error.reason
+
+
 class TestValidateWorkflowCall:
+    def test_accepts_repeated_sources_for_required_child_inputs(self) -> None:
+        x, y = VariableName("x"), VariableName("y")
+        call = _call("call", inputs_from={"x": "label", "y": "label"}, outputs_to={})
+        caller = make.artifact([make.artifact_section(primary=True, meta=WorkflowMeta()), call])
+        child = _child(WorkflowMeta(vars={x: VariableConfig(), y: VariableConfig()}, inputs=[x, y]))
+
+        assert validate_workflow_call(caller, call, child).is_ok()
+
+    def test_reports_only_unbound_required_inputs(self) -> None:
+        x, y, z = map(VariableName, "xyz")
+        call = _call("call", inputs_from={"x": "label"}, outputs_to={})
+        caller = make.artifact([make.artifact_section(primary=True, meta=WorkflowMeta()), call])
+        variables = {x: VariableConfig(), y: VariableConfig(), z: VariableConfig(default="")}
+        child = _child(WorkflowMeta(vars=variables, inputs=[x, y, z]))
+
+        [error] = validate_workflow_call(caller, call, child).unwrap_err()
+
+        assert isinstance(error, RunWorkflowMissingInput)
+        assert error.variable_name == y
+
     def test_accepts_selected_outputs_into_both_scopes_with_only_defaulted_child_inputs(self) -> None:
         x, y, z = map(VariableName, "xyz")
         call = _call("call", outputs_to={"x": "local", "y": "result"})
@@ -528,7 +592,7 @@ class TestValidateArtifacts:
 
 
 def _return_artifact(*, source: str = "local") -> Artifact:
-    call = _call("call", outputs_to={"summary": "report", "text": "local"}, inputs_from={"copy": source})
+    call = _call("call", outputs_to={"summary": "report", "text": "local"}, next_inputs_from={"copy": source})
     workflow = WorkflowMeta(vars={VariableName(key): VariableConfig() for key in ("report", "pending")})
     destination = OperationMeta(
         allowed_transitions=[],

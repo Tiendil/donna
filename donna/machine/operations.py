@@ -46,6 +46,7 @@ from donna.machine.errors import (
     MissingWorkflowOutput,
     NoActionDestinations,
     NoPendingRetry,
+    RunWorkflowInvalidInput,
     RunWorkflowInvalidOutput,
     RunWorkflowMissingInput,
     UnassignedTransitionSource,
@@ -84,7 +85,7 @@ class VariableScopeMeta(ArtifactSectionMeta):
     inputs: list[VariableName] = pydantic.Field(default_factory=list)
 
     def provides_value(self, name: VariableName) -> bool:
-        """Whether a variable declared here has a value when the section takes its transition."""
+        """Check a declaration at transition time. By default only inputs and defaults provide values."""
         return self.vars[name].default is not None or name in self.inputs
 
     def bindings_to_check(
@@ -210,11 +211,19 @@ class OperationMeta(VariableScopeMeta):
 
 
 class WorkflowCallMeta(OperationMeta):
-    """A call names the child artifact, the outputs to keep and the transition in the caller."""
+    """Map child inputs and outputs to caller variables. The transition runs after the child returns."""
 
     workflow_id: ArtifactId
+    inputs_from: dict[VariableName, VariableName]
     outputs_to: dict[VariableName, VariableName]
     next_operation_id: AutomaticTransition
+
+    def can_supply_child_input(self, name: VariableName) -> bool:
+        """Check a visible source before the call. Earlier operations may have assigned workflow variables.
+
+        A local source needs an input or default because child outputs arrive only on return.
+        """
+        return name not in self.vars or super().provides_value(name)
 
     def provides_value(self, name: VariableName) -> bool:
         return name in self.outputs_to.values() or super().provides_value(name)
@@ -352,6 +361,36 @@ def get_workflow_meta(section: ArtifactSection) -> Result[WorkflowMeta]:
     return Ok(section.meta)
 
 
+def _workflow_input_errors(
+    section: ArtifactSection, workflow_vars: VariableDeclarations, child: WorkflowMeta
+) -> Iterator[RunWorkflowInvalidInput]:
+    call = section.meta
+    assert isinstance(call, WorkflowCallMeta)
+    for input_name, name in call.inputs_from.items():
+        source = call.vars.get(name, workflow_vars.get(name))
+        if input_name not in child.inputs:
+            reason = "The child does not list this input in `contract.inputs`."
+        elif source is None:
+            reason = "The calling operation and its workflow do not declare this variable."
+        elif source.type != child.vars[input_name].type:
+            reason = (
+                f"The source has type `{source.type.name}` but the child input has type "
+                f"`{child.vars[input_name].type.name}`."
+            )
+        elif not call.can_supply_child_input(name):
+            reason = "This local variable has no value before the child starts."
+        else:
+            continue
+        yield RunWorkflowInvalidInput(
+            artifact_id=section.artifact_id,
+            section_id=section.id,
+            workflow_id=call.workflow_id,
+            input_name=input_name,
+            variable_name=name,
+            reason=reason,
+        )
+
+
 def _workflow_output_errors(
     section: ArtifactSection,
     workflow_vars: VariableDeclarations,
@@ -387,8 +426,11 @@ def _workflow_output_errors(
 
 @unwrap_to_error
 def validate_workflow_call(caller: Artifact, section: ArtifactSection, child: Artifact) -> Result[None]:
-    """Check the child's startup requirements and every output binding at this call site."""
+    """Check required inputs and both directions of a WorkflowCallMeta section's bindings."""
+    call = section.meta
+    assert isinstance(call, WorkflowCallMeta)
     meta = get_workflow_meta(child.primary_section().unwrap()).unwrap()
+    workflow_vars = _workflow_variables(caller).unwrap()
     errors: EnvironmentErrors = [
         RunWorkflowMissingInput(
             artifact_id=section.artifact_id,
@@ -398,9 +440,11 @@ def validate_workflow_call(caller: Artifact, section: ArtifactSection, child: Ar
             variable_type=declaration.type.name,
         )
         for name, declaration in meta.required_inputs()
+        if name not in call.inputs_from
     ]
+    errors.extend(_workflow_input_errors(section, workflow_vars, meta))
     output_types = {name: declaration.type.name for name, declaration in meta.output_declarations()}
-    errors.extend(_workflow_output_errors(section, _workflow_variables(caller).unwrap(), output_types))
+    errors.extend(_workflow_output_errors(section, workflow_vars, output_types))
     if errors:
         return Err(errors)
     return Ok(None)

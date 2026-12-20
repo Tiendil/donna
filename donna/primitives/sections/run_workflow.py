@@ -3,24 +3,31 @@ from typing import ClassVar, cast
 import pydantic
 from llm_tool_cli.config.project import project_config
 from llm_tool_cli.core.errors import error_scope
-from llm_tool_cli.core.result import Ok, Result, unwrap_to_error
+from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.paths import PathInput
 
 from donna.domain.artifact_ids import ArtifactId, artifact_section_id
 from donna.domain.ids import SectionId, VariableName
-from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta, AutomaticTransition
+from donna.machine.artifacts import (
+    Artifact,
+    ArtifactSection,
+    ArtifactSectionConfig,
+    ArtifactSectionMeta,
+    AutomaticTransition,
+)
 from donna.machine.caches import caches
-from donna.machine.changes import Change, ChangeStartWorkflow
+from donna.machine.changes import Change
+from donna.machine.errors import RunWorkflowUnassignedInput
 from donna.machine.operations import (
     OperationConfig,
     OperationKind,
     WorkflowCallMeta,
     prepare_return_to_caller,
-    validate_artifacts,
+    prepare_workflow_start,
     validate_transition,
     validate_workflow_call,
 )
-from donna.machine.tasks import Task, WorkUnit
+from donna.machine.tasks import Task, VariableValues, WorkUnit
 from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
 from donna.workspaces import markdown
 from donna.workspaces.paths import normalize_artifact_id
@@ -28,6 +35,7 @@ from donna.workspaces.paths import normalize_artifact_id
 
 class RunWorkflowConfig(OperationConfig):
     workflow: str
+    inputs_from: dict[VariableName, VariableName] = pydantic.Field(default_factory=dict)
     outputs_to: dict[VariableName, VariableName] = pydantic.Field(default_factory=dict)
     next_operation_id: AutomaticTransition
 
@@ -63,6 +71,7 @@ class RunWorkflow(MarkdownTailSectionMixin, OperationKind):
                 inputs=config.contract.inputs,
                 allowed_transitions=[config.next_operation_id.id],
                 workflow_id=workflow_id,
+                inputs_from=config.inputs_from,
                 outputs_to=config.outputs_to,
                 next_operation_id=config.next_operation_id,
             )
@@ -85,9 +94,25 @@ class RunWorkflow(MarkdownTailSectionMixin, OperationKind):
         with error_scope(unit.visit.operation_id, environment=True):
             child = caches.get().artifacts.load_for_view(meta.workflow_id).unwrap()
             validate_workflow_call(artifact, section, child).unwrap()
-            validate_artifacts([child]).unwrap()
-        primary = child.primary_section().unwrap()
-        start = ChangeStartWorkflow(
-            primary_section_id=artifact_section_id(child.id, primary.id), inputs={}, return_to=return_to
-        )
-        return Ok([start])
+            sources = task.variables | meta.local_values(unit.visit.variables)
+            inputs = _workflow_inputs(section, sources).unwrap()
+            start = prepare_workflow_start(child, inputs).unwrap()
+        return Ok([start.replace(return_to=return_to)])
+
+
+def _workflow_inputs(section: ArtifactSection, sources: VariableValues) -> Result[VariableValues]:
+    meta = cast(WorkflowCallMeta, section.meta)
+    inputs: VariableValues = {}
+    for input_name, name in meta.inputs_from.items():
+        value = sources.get(name)
+        if value is None:
+            missing = RunWorkflowUnassignedInput(
+                artifact_id=section.artifact_id,
+                section_id=section.id,
+                workflow_id=meta.workflow_id,
+                input_name=input_name,
+                variable_name=name,
+            )
+            return Err([missing])
+        inputs[input_name] = value
+    return Ok(inputs)

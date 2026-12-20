@@ -382,6 +382,135 @@ Finished {{ donna.lib.task_variable("x") }}.
         assert result["outputs"] == {"x": {"type": "string", "value": "parent"}}
         assert idle["tasks"] == idle["queued_work_units"] == idle["pending_action_requests"] == 0
 
+    def test_run_workflow_passes_the_current_value_to_the_child_and_the_returned_value_to_the_next_visit(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        caller = tmp_path / "workflows/parent.donna.md"
+        caller.parent.mkdir()
+        caller.write_text(
+            """# Parent
+```toml donna
+[vars.y]
+type = "integer"
+[contract]
+inputs = ["y"]
+outputs = ["y"]
+```
+
+## Call
+```toml donna
+id = "call"
+kind = "donna.lib.run_workflow"
+workflow = "child.donna.md"
+inputs_from = { x = "y" }
+outputs_to = { x = "y" }
+next_operation_id = { id = "after", inputs_from = { z = "y" } }
+```
+
+## After
+```toml donna
+id = "after"
+kind = "donna.lib.finish"
+[vars.z]
+type = "integer"
+[contract]
+inputs = ["z"]
+```
+Received {{ donna.lib.task_variable("z") }}.
+""",
+            encoding="utf-8",
+        )
+        caller.with_name("child.donna.md").write_text(
+            """# Child
+```toml donna
+[vars.x]
+type = "integer"
+[vars.label]
+default = "Original"
+[contract]
+inputs = ["x", "label"]
+outputs = ["x"]
+```
+
+## Ask
+```toml donna
+id = "ask"
+kind = "donna.lib.request_action"
+```
+{{ donna.lib.task_variable("label") }} {{ donna.lib.task_variable("x") }}. Choose {{ donna.lib.goto("finish") }}.
+
+## Finish
+```toml donna
+id = "finish"
+kind = "donna.lib.finish"
+[contract]
+inputs = ["x"]
+```
+Done.
+""",
+            encoding="utf-8",
+        )
+
+        started = helpers.invoke([*options, "run", str(caller), "--var", "y=+000"])
+
+        assert started.exit_code == 0, started.exception
+        _, request = _session_cells(started.stdout)
+        assert "Original 0." in str(request["content"])
+        finish = "@/workflows/child.donna.md:finish"
+        assert request["transitions"] == [
+            {"next_operation": finish, "inputs": [{"name": "x", "type": "integer", "default": "0"}]}
+        ]
+
+        resumed = helpers.invoke(
+            [*options, "complete-action-request", str(request["action_request_id"]), finish, "--var", "x=7"]
+        )
+
+        assert resumed.exit_code == 0, resumed.exception
+        _, parent, result, idle = _session_cells(resumed.stdout)
+        assert parent["content"] == "Received 7.\n"
+        assert result["outputs"] == {"y": {"type": "integer", "value": "7"}}
+        assert idle["tasks"] == idle["queued_work_units"] == 0
+
+    @pytest.mark.usefixtures("action_child")
+    def test_run_workflow_retries_an_unassigned_source_even_when_the_child_has_a_default(
+        self, tmp_path: pathlib.Path, caller: pathlib.Path
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        source = caller.read_text(encoding="utf-8").replace("[vars.x]", "[vars.y]\n[vars.x]")
+        source = source.replace(
+            "next_operation_id", 'inputs_from = { x = "y" }\noutputs_to = { x = "y" }\nnext_operation_id'
+        )
+        caller.write_text(source, encoding="utf-8")
+        validated = helpers.invoke([*options, "validate", str(caller)])
+        assert validated.exit_code == 0, validated.exception
+
+        failed = helpers.invoke([*options, "run", str(caller)])
+
+        assert failed.exit_code == 3, failed.exception
+        [error] = _session_cells(failed.stdout)
+        assert error["code"] == "donna.workflows.run_workflow_unassigned_input"
+        assert error["section_id"] == "call"
+        assert error["workflow_id"] == "@/workflows/child.donna.md"
+        assert error["input_name"] == "x"
+        assert error["variable_name"] == "y"
+        state = tmp_path / ".session/donna/state.json"
+        saved = json.loads(state.read_bytes())
+        [parent] = saved["tasks"]
+        assert parent["variables"] == {"x": {"type": "string", "value": "parent"}}
+        [call] = saved["work_units"]
+        assert call["visit"]["operation_id"] == "@/workflows/nested/parent.donna.md:call"
+        assert call["awaiting_retry"]
+
+        retried = helpers.invoke([*options, "continue", "--var", "y=repaired"])
+
+        assert retried.exit_code == 0, retried.exception
+        status, _ = _session_cells(retried.stdout)
+        assert status["tasks"] == 2
+        assert status["pending_action_requests"] == 1
+        parent, child = json.loads(state.read_bytes())["tasks"]
+        assert parent["variables"]["y"] == child["variables"]["x"] == {"type": "string", "value": "repaired"}
+
     @pytest.mark.usefixtures("action_child")
     def test_run_workflow_retry_of_the_next_visit_keeps_the_returned_values_and_local_copies(
         self, tmp_path: pathlib.Path
@@ -600,24 +729,25 @@ Received {{ donna.lib.task_variable("x") }}.
 
     @pytest.mark.usefixtures("action_child")
     @pytest.mark.parametrize("command", ["validate", "run"])
-    def test_run_workflow_rejects_mismatched_results_before_starting_the_caller(
-        self, tmp_path: pathlib.Path, caller: pathlib.Path, command: str
+    @pytest.mark.parametrize(("field", "direction"), [("inputs_from", "input"), ("outputs_to", "output")])
+    def test_run_workflow_rejects_invalid_bindings_before_starting_the_caller(
+        self, tmp_path: pathlib.Path, caller: pathlib.Path, command: str, field: str, direction: str
     ) -> None:
         options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
         source = caller.read_text(encoding="utf-8")
         caller.write_text(
-            source.replace("next_operation_id", 'outputs_to = { count = "x" }\nnext_operation_id'), encoding="utf-8"
+            source.replace("next_operation_id", f'{field} = {{ count = "x" }}\nnext_operation_id'), encoding="utf-8"
         )
 
         rejected = helpers.invoke([*options, command, str(caller)])
 
         assert rejected.exit_code == 3, rejected.exception
         [error] = _session_cells(rejected.stdout)
-        assert error["code"] == "donna.workflows.run_workflow_invalid_output"
+        assert error["code"] == f"donna.workflows.run_workflow_invalid_{direction}"
         assert error["artifact_id"] == "@/workflows/nested/parent.donna.md"
         assert error["section_id"] == "call"
         assert error["workflow_id"] == "@/workflows/child.donna.md"
-        assert error["output_name"] == "count"
+        assert error[f"{direction}_name"] == "count"
         assert error["variable_name"] == "x"
         assert not (tmp_path / ".session/donna/state.json").exists()
 

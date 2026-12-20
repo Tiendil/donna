@@ -476,16 +476,17 @@ Pending action requests preserve the rendered text.
 Use `donna.lib.run_workflow` when the parent always calls the same child and continues at the same operation.
 Set `workflow` to a visible workflow under a configured workflow directory.
 Relative paths start in the calling workflow's directory. You can also use a project path such as `@/workflows/child.donna.md`.
-Donna starts the child with its own defaults. Every child startup input needs a default.
+Use `donna -p llm describe @/workflows/child.donna.md` to check the child's inputs, defaults and outputs.
 
-Suppose `child.donna.md` declares a string output `x` in its H1 `contract.outputs`.
-This parent saves `x` as workflow variable `y`, then copies the new value of `y` into the next operation's local input `z`.
+Suppose `child.donna.md` lists a string `x` in both `contract.inputs` and `contract.outputs`.
+The parent can use the same variable to supply the initial value and receive the result.
 
 ````markdown
 # Parent
 
 ```toml donna
 [vars.y]
+default = "draft"
 ```
 
 ## Call child
@@ -494,6 +495,7 @@ This parent saves `x` as workflow variable `y`, then copies the new value of `y`
 id = "call_child"
 kind = "donna.lib.run_workflow"
 workflow = "./child.donna.md"
+inputs_from = { x = "y" }
 outputs_to = { x = "y" }
 next_operation_id = { id = "after_child", inputs_from = { z = "y" } }
 ```
@@ -513,13 +515,26 @@ inputs = ["z"]
 The child returned {{ donna.lib.task_variable("z") }}.
 ````
 
-Each key in `outputs_to` names a child output. Each value names a distinct variable of the same type declared in the parent's H1 or the calling H2.
+The call handles the three bindings in order.
+
+1. On the call, `inputs_from` copies `"draft"` from `y` into the child's startup input `x`.
+2. When the child finishes, `outputs_to` replaces `y` with the final value of `x`, for example `"ready"`.
+3. Inside `next_operation_id`, `inputs_from` copies `"ready"` from `y` into the next operation's local input `z`.
+
+In both `inputs_from` on the call and `outputs_to`, use child names as keys and caller names as values.
+The caller can use variables declared in its H1 or the calling H2. Each pair must have the same type.
+
+Bind every child input without a default. Omit an optional binding to use the child's default.
+A local source needs a default or a value supplied through the calling operation's `contract.inputs`.
+If a bound workflow variable has no value, the call stays queued for [retry](#retrying-a-failed-operation) even when the child input has a default.
+
+Map each selected child output to a distinct caller variable.
 Omit `outputs_to` to ignore all child outputs. Donna still checks every declared output at `finish`.
-To keep `y` only for this call, move its declaration into the `call_child` config. The binding to `z` still copies its value before the visit ends.
+To keep `y` only for this call, move its declaration and default into the `call_child` config. The binding to `z` still copies its value before the visit ends.
 
 Use a bare local id for `next_operation_id` when the next operation needs no assignments.
-The `inputs_from` table belongs inside `next_operation_id` and supplies the parent's next operation.
-Before starting the child, Donna checks that every source and every unbound workflow input has a value or will receive one through `outputs_to`.
+Before starting the child, Donna checks the inputs of the parent's next operation.
+Each source and each unbound workflow input must already have a value or receive one through `outputs_to`.
 If the child pauses, the parent waits with its local values intact.
 Donna applies the returned values and the next operation's input assignments together. An explicit input binding can replace a workflow value just assigned by `outputs_to`.
 
@@ -696,7 +711,7 @@ If a parent operation failed before the child started, it stays queued with its 
 Use `donna -p llm continue` with the parent active to retry that operation.
 
 Use [`run_workflow`](#run_workflow) for an automatic call.
-Use `request_action` when the agent needs to choose a child, supply its startup inputs or use its result to choose the next operation.
+Use `request_action` when the agent needs to choose a child, supply values manually or use the result to choose the next operation.
 The agent starts the child with `donna -p llm run`. The request can name the child or describe the task.
 
 Example with an explicit child workflow:

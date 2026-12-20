@@ -219,7 +219,11 @@ The `tasks` count in `status` includes the active workflow and all suspended par
 
 #### Automatic calls
 
-`donna.lib.run_workflow` starts the child automatically. Handle any action requests from the child as usual.
+`donna.lib.run_workflow` starts the child automatically with the parent's selected values and the child's remaining defaults.
+If the call fails because a source has no value, the parent stays active. Retry with the parent's variable name.
+For example, if the parent supplies a string `y` to child input `x`, use `donna -p llm continue --var y=draft`.
+
+Once the child starts, handle any action requests from the child as usual.
 Donna queues the parent's next operation only after the child finishes successfully.
 While the child waits for an action, `status` can show `tasks=2`, `queued_work_units=0` and `pending_action_requests=1`.
 Donna shows the child's messages and checks its declared outputs without emitting a `workflow_result` cell for the child.

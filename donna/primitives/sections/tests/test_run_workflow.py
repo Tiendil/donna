@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from donna.context.tests import make as context_make
 from donna.domain.ids import SectionId, VariableName
-from donna.machine.artifacts import Artifact, VariableConfig
+from donna.machine.artifacts import Artifact, ArtifactSection, AutomaticTransition, VariableConfig
 from donna.machine.caches import caches
 from donna.machine.changes import ChangeStartWorkflow
 from donna.machine.errors import (
@@ -16,12 +16,13 @@ from donna.machine.errors import (
     InvalidTransitionDestination,
     RunWorkflowInvalidOutput,
     RunWorkflowMissingInput,
+    RunWorkflowUnassignedInput,
     UnassignedTransitionSource,
 )
-from donna.machine.operations import OperationMeta, WorkflowMeta
+from donna.machine.operations import OperationMeta, WorkflowCallMeta, WorkflowMeta
 from donna.machine.tasks import ReturnToCaller
 from donna.machine.tests import make as machine_make
-from donna.primitives.sections.run_workflow import RunWorkflow, RunWorkflowConfig
+from donna.primitives.sections.run_workflow import RunWorkflow, RunWorkflowConfig, _workflow_inputs
 from donna.primitives.tests import make
 from donna.workspaces.errors import ArtifactNotFound, MarkdownInvalidSectionConfig
 from donna.workspaces.tests import make as workspace_make
@@ -79,20 +80,48 @@ class TestRunWorkflowConfig:
         assert error["loc"] == ("workflow",)
         assert "NUL" in error["msg"]
 
-    @pytest.mark.parametrize("outputs", [[], {" x": "target"}, {"x": "target "}, {"x": {"name": "target"}}])
-    def test_model_validate__rejects_invalid_output_bindings(
-        self, call_config: dict[str, object], outputs: object
+    @pytest.mark.parametrize("field", ["inputs_from", "outputs_to"])
+    @pytest.mark.parametrize("bindings", [[], {" x": "name"}, {"x": "name "}, {"x": {"name": "variable"}}])
+    def test_model_validate__rejects_invalid_bindings(
+        self, call_config: dict[str, object], field: str, bindings: object
     ) -> None:
         with pytest.raises(ValidationError) as caught:
-            RunWorkflowConfig.model_validate({**call_config, "outputs_to": outputs})
+            RunWorkflowConfig.model_validate({**call_config, field: bindings})
 
-        assert caught.value.errors()[0]["loc"][0] == "outputs_to"
+        assert caught.value.errors()[0]["loc"][0] == field
 
-    def test_model_validate__rejects_child_startup_bindings(self, call_config: dict[str, object]) -> None:
-        with pytest.raises(ValidationError) as caught:
-            RunWorkflowConfig.model_validate({**call_config, "inputs_from": {"x": "y"}})
 
-        assert caught.value.errors()[0]["loc"] == ("inputs_from",)
+class TestWorkflowInputs:
+    @pytest.fixture
+    def call(self) -> ArtifactSection:
+        x, y = VariableName("x"), VariableName("y")
+        route = AutomaticTransition.model_validate("next")
+        meta = WorkflowCallMeta(
+            workflow_id=machine_make.ARTIFACT_ID,
+            inputs_from={x: y, y: x},
+            outputs_to={},
+            next_operation_id=route,
+            allowed_transitions=[route.id],
+        )
+        return machine_make.artifact_section(id=SectionId("call"), meta=meta)
+
+    def test_reads_all_bindings_from_the_original_values(self, call: ArtifactSection) -> None:
+        sources = machine_make.variables(x=0, y=42, private=3)
+
+        assert _workflow_inputs(call, sources).unwrap() == machine_make.variables(x=42, y=0)
+        assert sources == machine_make.variables(x=0, y=42, private=3)
+
+    def test_reports_an_unassigned_source_after_a_valid_binding(self, call: ArtifactSection) -> None:
+        sources = machine_make.variables(y=42)
+
+        [error] = _workflow_inputs(call, sources).unwrap_err()
+
+        assert isinstance(error, RunWorkflowUnassignedInput)
+        assert error.artifact_id == error.workflow_id == machine_make.ARTIFACT_ID
+        assert error.section_id == call.id
+        assert error.input_name == "y"
+        assert error.variable_name == "x"
+        assert sources == machine_make.variables(y=42)
 
 
 class TestRunWorkflow:
@@ -168,6 +197,28 @@ kind = "donna.lib.finish"
         assert error.workflow_id == "@/workflows/child.donna.md"
         assert error.variable_name == "x"
         assert error.variable_type == "string"
+
+    def test_execute_section__passes_current_workflow_and_local_values_to_the_child(self, tmp_path: Path) -> None:
+        child = tmp_path / "workflows/child.donna.md"
+        source = child.read_text(encoding="utf-8")
+        child.write_text(source.replace("[contract]", '[contract]\ninputs = ["text", "summary"]'), encoding="utf-8")
+        caller = _caller(
+            "child.donna.md",
+            inputs_from={"text": "x", "summary": "label"},
+            vars={"label": {}},
+            contract={"inputs": ["label"]},
+        )
+        task = machine_make.task().replace(variables=machine_make.variables(x="parent"))
+        unit = machine_make.work_unit(
+            operation_id=make.operation_id("call"), variables=machine_make.variables(label="")
+        )
+
+        [start] = RunWorkflow().execute_section(task, unit, caller, SectionId("call")).unwrap()
+
+        assert isinstance(start, ChangeStartWorkflow)
+        assert start.inputs == machine_make.variables(text="parent", summary="")
+        assert task.variables == machine_make.variables(x="parent")
+        assert unit.visit.variables == machine_make.variables(label="")
 
     def test_validate_section__requires_destination_in_caller(self) -> None:
         caller = _caller("./child.donna.md", next_operation_id="finish")

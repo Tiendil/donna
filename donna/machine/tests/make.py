@@ -57,6 +57,7 @@ def recursive_workflow() -> Artifact:
     workflow = WorkflowMeta(vars={x: VariableConfig(default="child"), pending: VariableConfig()}, outputs=[x])
     call = WorkflowCallMeta(
         workflow_id=ARTIFACT_ID,
+        inputs_from={},
         allowed_transitions=[SECONDARY_SECTION_ID],
         vars={VariableName("label"): VariableConfig(default="default")},
         outputs_to={x: x},

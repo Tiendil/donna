@@ -413,7 +413,7 @@ Common built-in operation kinds:
 
 - `donna.lib.request_action` pauses and asks the agent to perform work.
 - `donna.lib.run_script` runs a script from the project root. Use `arguments_from` and `environment_from` to pass workflow or local values as arguments and environment variables.
-- `donna.lib.run_workflow` starts a child workflow using its defaults. Use `outputs_to` to copy selected child outputs into the parent before Donna follows `next_operation_id`.
+- `donna.lib.run_workflow` calls a child workflow. Use `inputs_from` to supply child inputs and `outputs_to` to copy selected results back to the parent before Donna follows `next_operation_id`.
 - `donna.lib.output` prints information and continues.
 - `donna.lib.finish` finishes the workflow task.
 
