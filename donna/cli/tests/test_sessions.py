@@ -783,6 +783,52 @@ Child finished.
         assert [child["content"], finished["content"]] == ["Done.\n", "Finished parent.\n"]
         assert idle["tasks"] == idle["queued_work_units"] == 0
 
+    @pytest.mark.usefixtures("action_child")
+    def test_run_workflow_self_call_returns_only_mapped_outputs_after_a_child_action(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        path = tmp_path / "workflows/child.donna.md"
+        source = path.read_text(encoding="utf-8").replace("Choose", 'Choose {{ donna.lib.goto("call") }} or')
+        source = source.replace(
+            'kind = "donna.lib.finish"', 'kind = "donna.lib.finish"\n[contract]\ninputs = ["count"]'
+        )
+        source += """
+## Call
+```toml donna
+id = "call"
+kind = "donna.lib.run_workflow"
+workflow = "child.donna.md"
+outputs_to = { count = "count" }
+next_operation_id = "finish"
+```
+"""
+        path.write_text(source, encoding="utf-8")
+        started = helpers.invoke([*options, "run", str(path), "--var", "x=parent"])
+        assert started.exit_code == 0, started.exception
+        _, parent = _session_cells(started.stdout)
+        complete = [*options, "complete-action-request"]
+
+        waiting = helpers.invoke([*complete, str(parent["action_request_id"]), "@/workflows/child.donna.md:call"])
+
+        assert waiting.exit_code == 0, waiting.exception
+        status, child = _session_cells(waiting.stdout)
+        assert status["tasks"] == 2
+        assert status["pending_action_requests"] == 1
+        assert child["action_request_id"] != parent["action_request_id"]
+        finish = "@/workflows/child.donna.md:finish"
+
+        resumed = helpers.invoke([*complete, str(child["action_request_id"]), finish, "--var", "count=7"])
+
+        assert resumed.exit_code == 0, resumed.exception
+        first, second, result, idle = _session_cells(resumed.stdout)
+        assert [first["content"], second["content"]] == ["Finished child.\n", "Finished parent.\n"]
+        assert result["outputs"] == {
+            "x": {"type": "string", "value": "parent"},
+            "count": {"type": "integer", "value": "7"},
+        }
+        assert idle["tasks"] == idle["queued_work_units"] == idle["pending_action_requests"] == 0
+
     @pytest.mark.parametrize("target", ["child.donna.md", "nested/parent.donna.md"])
     def test_run_workflow_recursive_calls_validate_and_stop_at_execution_depth(
         self, tmp_path: pathlib.Path, caller: pathlib.Path, target: str
@@ -956,6 +1002,46 @@ kind = "donna.lib.finish"
             "x": {"type": "string", "value": " a=b "},
             "y": {"type": "integer", "value": "51"},
         }
+
+    @pytest.mark.parametrize("declared", [False, True])
+    def test_checks_action_variables_in_markdown_link_definitions(
+        self, tmp_path: pathlib.Path, input_workflow: pathlib.Path, declared: bool
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        source = input_workflow.read_text(encoding="utf-8")
+        if declared:
+            source = source.replace("[vars.z]", "[vars.url]\n[vars.z]")
+        link = '[report][link]\n\n[link]: <{{ donna.lib.task_variable("url") }}>\n\n'
+        input_workflow.write_text(source.replace("## Finish", link + "## Finish"), encoding="utf-8")
+
+        failed = helpers.invoke([*options, "run", str(input_workflow), "--var", "x=example"])
+
+        assert failed.exit_code == 3, failed.exception
+        [error] = _session_cells(failed.stdout)
+        assert error["variable_name"] == "url"
+        if not declared:
+            expected = UndeclaredTaskVariable(
+                artifact_id=ArtifactId("@/workflows/inputs.donna.md"),
+                section_id=SectionId("ask"),
+                variable_name=VariableName("url"),
+            )
+            assert error["code"] == expected.code
+            assert error["section_id"] == expected.section_id
+            assert not (tmp_path / ".session/donna/state.json").exists()
+            return
+
+        missing = UnassignedTaskVariable(
+            operation_id=ArtifactSectionId("@/workflows/inputs.donna.md:ask"), variable_name=VariableName("url")
+        )
+        assert error["code"] == missing.code
+        assert error["operation_id"] == missing.operation_id
+
+        resumed = helpers.invoke([*options, "continue", "--var", "url=https://example.com/report"])
+
+        assert resumed.exit_code == 0, resumed.exception
+        status, request = _session_cells(resumed.stdout)
+        assert status["pending_action_requests"] == 1
+        assert "https://example.com/report" in str(request["content"])
 
     @pytest.mark.parametrize("protocol", ["human", "llm", "automation"])
     def test_requires_unused_workflow_inputs_before_creating_session_state(
@@ -1301,7 +1387,20 @@ inputs = ["message", "attempt"]
         assert error["section_id"] == "check"
         assert error["stream"] == "stderr"
         state_path = tmp_path / ".session/donna/state.json"
-        assert json.loads(state_path.read_bytes())["tasks"][0]["variables"] == {}
+        saved = json.loads(state_path.read_bytes())
+        assert saved["tasks"][0]["variables"] == {}
+        [failed] = saved["work_units"]
+        assert failed["awaiting_retry"]
+
+        repeated = helpers.invoke([*options, "continue", "--var", "log=retry"])
+
+        assert repeated.exit_code == 3, repeated.exception
+        [retry_error] = _session_cells(repeated.stdout)
+        assert retry_error["code"] == error["code"]
+        assert retry_error["stream"] == "stderr"
+        retried = json.loads(state_path.read_bytes())
+        assert retried["work_units"] == [failed]
+        assert retried["tasks"][0]["variables"] == {"log": {"type": "string", "value": "retry"}}
 
         stream_workflow.write_text(source, encoding="utf-8")
         continued = helpers.invoke([*options, "continue"])
@@ -1852,6 +1951,29 @@ inputs = ["result", "suffix"]
         assert child_result["outputs"] == {"result": {"type": "string", "value": "child"}}
         assert parent_result["outputs"] == {"result": {"type": "string", "value": expected_value}}
         assert idle["tasks"] == idle["queued_work_units"] == idle["pending_action_requests"] == 0
+
+    def test_resumed_parent_failure_discards_the_finished_child_result(
+        self, tmp_path: pathlib.Path, options: list[str], nested_requests: tuple[str, str]
+    ) -> None:
+        parent, child = nested_requests
+        script = "@/workflows/retry.donna.md:script"
+        deferred = helpers.invoke([*options, "complete-action-request", parent, script, "--var", "attempt=1"])
+        assert deferred.exit_code == 0, deferred.exception
+
+        failed = helpers.invoke([*options, "complete-action-request", child, "@/workflows/retry.donna.md:finish"])
+
+        assert failed.exit_code == 3, failed.exception
+        [error] = _session_cells(failed.stdout)
+        assert error["code"] == "donna.workflows.run_script_execution_failed"
+        assert error["section_id"] == "script"
+        saved = json.loads((tmp_path / ".session/donna/state.json").read_bytes())
+        assert saved["action_requests"] == []
+        [remaining] = saved["tasks"]
+        assert remaining["variables"] == {"result": {"type": "string", "value": "parent"}}
+        [queued] = saved["work_units"]
+        assert queued["visit"]["task_id"] == remaining["id"]
+        assert queued["visit"]["operation_id"] == script
+        assert queued["awaiting_retry"]
 
     def test_missing_output_retries_only_finish_with_the_accepted_inputs(
         self, tmp_path: pathlib.Path, options: list[str]

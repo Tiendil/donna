@@ -28,25 +28,22 @@ def _parse_raw_artifact_path(value: str) -> str:
     return value
 
 
-def _artifact_filename(value: str) -> str:
-    return pathlib.PurePosixPath(value.split(ARTIFACT_SECTION_DELIMITER, maxsplit=1)[0]).name
-
-
 @unwrap_to_error
 def parse_artifact_id_argument(value: str, project_root: PathInput) -> Result[ArtifactId]:
     artifact_path = workspace_paths.normalize_project_path(
         value, project_root, cwd=PathInput(pathlib.Path.cwd())
     ).unwrap()
 
-    if not has_donna_artifact_extension(_artifact_filename(artifact_path)):
+    if validate_artifact_id(artifact_path):
+        return Ok(ArtifactId(artifact_path))
+
+    # Distinguish an accidental section ID from a file with the wrong extension.
+    if not has_donna_artifact_extension(artifact_path.rsplit(ARTIFACT_SECTION_DELIMITER, maxsplit=1)[0]):
         raise typer.BadParameter(
             f"Unsupported artifact extension for '{artifact_path}'. Use '*{DONNA_ARTIFACT_EXTENSION}'."
         )
 
-    if not validate_artifact_id(artifact_path):
-        return Err([domain_errors.InvalidIdFormat(id_type=ArtifactId.__name__, value=value)])
-
-    return Ok(ArtifactId(artifact_path))
+    return Err([domain_errors.InvalidIdFormat(id_type=ArtifactId.__name__, value=value)])
 
 
 def parse_artifact_section_id_argument(value: str, project_root: PathInput) -> Result[ArtifactSectionId]:

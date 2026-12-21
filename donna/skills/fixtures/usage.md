@@ -236,7 +236,10 @@ If the call exceeds the project's depth limit, the parent stays at `run_workflow
 #### Starting a child with `run`
 
 Keep the parent's request id when starting a child, especially when both runs use the same workflow file.
-`donna -p llm details` lists all pending requests with their ids.
+`donna -p llm details` lists pending requests from oldest to newest.
+When the active workflow is waiting for an action, its request appears last. Earlier requests belong to suspended parents.
+When `failed_operation_id` is present, all pending requests belong to suspended parents.
+
 If another `run` would exceed the project's depth limit, Donna rejects it and leaves the session unchanged.
 Once the limit allows the requested workflow, repeat the original `run` command. The rejected start queues no work for `continue`.
 

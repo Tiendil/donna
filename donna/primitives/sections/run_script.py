@@ -75,7 +75,7 @@ class RunScriptMissingScriptBlock(ArtifactValidationError):
     code: str = "donna.workflows.run_script_missing_script_block"
     message: str = "Run script operation `{error.section_id}` must include a single `donna script` code block."
     ways_to_fix: list[str] = [
-        "Add exactly one fenced code block starting with ` ``` donna script ` in the operation body.",
+        "Add one fenced code block with the language followed by `donna script`, for example `bash donna script`.",
     ]
 
 

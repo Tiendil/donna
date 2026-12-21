@@ -7,7 +7,9 @@ import pytest
 from llm_tool_cli.config.tests.fixtures import project_settings
 from markdown_it import MarkdownIt
 
-from donna.machine.templates import RENDER_CONTEXT_VIEW
+from donna.machine import ArtifactRenderContext
+from donna.machine.templates import RENDER_CONTEXT_VIEW, RenderMode
+from donna.machine.tests import make as machine_make
 from donna.workspaces.errors import TemplateRenderFailed
 from donna.workspaces.filters import _jinja_filter
 from donna.workspaces.templates import env, render
@@ -47,6 +49,32 @@ class TestParseFormat:
         assert isinstance(error, TemplateRenderFailed)
         assert error.artifact_id == make.ARTIFACT_ID
         assert "unknown" in error.reason
+
+
+class TestFinalize:
+    @pytest.mark.usefixtures("default_workspace_config", "project_settings")
+    @pytest.mark.parametrize(
+        ("expression", "sign"),
+        [
+            ("", "-"),
+            (' | quote("shell")', "-"),
+            (' | escape("html")', "-"),
+            (' | escape("markdown")', r"\-"),
+            (' | escape("regex")', r"\-"),
+        ],
+    )
+    def test_preserves_workflow_integers_beyond_the_python_digit_limit(self, expression: str, sign: str) -> None:
+        context = ArtifactRenderContext(
+            primary_mode=RenderMode.execute,
+            current_task=machine_make.task().replace(variables=machine_make.variables(x=-(10**5000))),
+        )
+
+        result = render(make.ARTIFACT_ID, '{{ donna.lib.task_variable("x")' + expression + " }}", context)
+
+        assert result.unwrap() == sign + "1" + "0" * 5000
+
+    def test_preserves_boolean_text(self) -> None:
+        assert env().from_string("{{ flag }}").render(flag=True) == "True"
 
 
 class TestQuote:
@@ -119,6 +147,12 @@ class TestParse:
 
 
 class TestRender:
+    @pytest.mark.parametrize(("format_name", "ending"), [("json", ""), ("yaml", "\n...\n")])
+    def test_preserves_integer_scalars_beyond_the_python_digit_limit(self, format_name: str, ending: str) -> None:
+        result = env().from_string("{{ x | render(fmt) }}").render(x=10**5000, fmt=format_name)
+
+        assert result == "1" + "0" * 5000 + ending
+
     @pytest.mark.usefixtures("default_workspace_config", "project_settings")
     def test_rejects_calendar_dates_in_json(self) -> None:
         source = '{{ "x = 2024-02-29" | parse("toml") | render("json") }}'

@@ -1,5 +1,6 @@
 import re
 from typing import Self
+from urllib.parse import unquote
 
 from llm_tool_cli.core.result import Err, Result
 from markdown_it.token import Token
@@ -38,7 +39,12 @@ class TaskVariableCollector:
 
     def push_tokens(self, *values: Token) -> None:
         # Formatting analysis Markdown can escape underscores in names such as _x.
-        self.push_texts(*(token.content for token in values))
+        for token in values:
+            self.push_texts(token.info, token.content)
+            # CommonMark moves reference definitions into link and image attributes
+            # and percent-encodes spaces in their URLs.
+            for child in token.children or ():
+                self.push_texts(*(unquote(value) for value in child.attrs.values() if isinstance(value, str)))
 
     def push_texts(self, *values: str) -> None:
         for text in values:

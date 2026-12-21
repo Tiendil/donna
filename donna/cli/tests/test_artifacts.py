@@ -168,7 +168,7 @@ class TestDescribe:
         self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, protocol: str
     ) -> None:
         config = helpers.write_config(tmp_path).rename(tmp_path / "custom config.toml")
-        path = helpers.write_workflow(tmp_path, path="workflows/user's workflow.donna.md")
+        path = helpers.write_workflow(tmp_path, path="workflows/user's workflow: draft.donna.md")
         monkeypatch.chdir(path.parent)
 
         result = helpers.invoke(["--config", str(config), "-p", protocol, "describe", path.name])
@@ -182,7 +182,7 @@ class TestDescribe:
             "--config",
             str(config),
             "run",
-            "@/workflows/user's workflow.donna.md",
+            "@/workflows/user's workflow: draft.donna.md",
         ]
         assert "--var" not in result.stdout
 

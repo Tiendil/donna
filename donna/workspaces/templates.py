@@ -177,6 +177,7 @@ def env() -> jinja2.Environment:
         auto_reload=False,
         extensions=["jinja2.ext.do", "jinja2.ext.loopcontrols", "jinja2.ext.debug"],
         undefined=DirectivePathUndefined,
+        finalize=filters.finalize,
     )
     # Both names must preserve placeholders. Keep Jinja's HTML escaping for real values.
     escape = partial(filters.escape, _ENVIRONMENT.filters["escape"])

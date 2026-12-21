@@ -14,6 +14,10 @@
   - Bind the machine caches with `donna.machine.caches.caches.scope(...)`.
   - Donna sets the task ID during workflow execution and request completion. For direct journal calls or changes you apply yourself, use `with active_task_scope(state):` from `donna.runtime.sessions`. Pass the saved `ConsistentState` and enter a new scope after saving a task change.
 - Supply every workflow input that has no default, even if the first operation never reads it. Use `donna run WORKFLOW --var NAME=VALUE`, repeating `--var` for each input.
+- Replace `save_stdout_to` and `save_stderr_to` on `donna.lib.run_script` with `outputs_to`. Declare a distinct string variable in H1 for each stream you save.
+  - For example, replace `save_stdout_to = "log"` with `outputs_to = { stdout = "log" }` and add `[vars.log]` to the H1 config.
+  - To pass a stream on just one route, use that route's `inputs_from`, for example `goto_on_failure = { id = "fix", inputs_from = { reason = "stderr" } }`. Declare `reason` as a string and list it in the `fix` operation's `contract.inputs`.
+  - Reserve `stdout` and `stderr` for the built-in streams. Rename any workflow or script variables with those names. See `donna -p llm skill workflows` for complete examples.
 - Use the completion block in human and LLM requests. Keep the supplied request id and replace typed placeholders. Omit unused bracketed arguments and remove the brackets around any you supply.
   - Use the `transitions` array for automation. Read each destination's `next_operation` and `inputs`. A missing `default` means the input is required.
   - Keep the workflow available while requests are pending. Donna reads the current destinations and inputs when displaying a request.
@@ -69,6 +73,8 @@
 
 ### Changes
 
+- Fixed `describe` and `run` rejecting workflow paths containing a colon.
+- Added `outputs_to` and per-route `inputs_from` to `run_script`. Donna now decodes only the streams those bindings use, checks for valid UTF-8 and preserves line endings.
 - Rejected duplicate section IDs when loading an artifact, before resolving transitions.
 - Extended validation to every operation, including unreachable ones. Unified transition errors to identify the source operation, routing field and destination.
 - Fixed missing action request choices when a `goto` destination started or ended with an underscore in plain Markdown text.

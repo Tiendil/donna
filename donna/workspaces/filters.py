@@ -18,7 +18,15 @@ import tomli_w
 import yaml  # type: ignore[import-untyped]  # PyYAML 6 does not provide type annotations.
 from jinja2.exceptions import TemplateRuntimeError
 
+from donna.domain.variable_types import IntegerType
 from donna.machine.templates import VariablePlaceholder
+
+
+def finalize(value: object) -> object:
+    """Use Donna's integer formatter before Jinja or a text filter calls str()."""
+    if type(value) is int:
+        return IntegerType().format_text(value)
+    return value
 
 
 class QuoteFormat(enum.StrEnum):
@@ -102,7 +110,7 @@ def quote(value: object, format: str, language: str = "") -> str:
     if isinstance(value, VariablePlaceholder):
         return value
 
-    text = str(value)
+    text = str(finalize(value))
     match kind:
         case QuoteFormat.shell:
             return shlex.quote(text)
@@ -121,6 +129,7 @@ def escape(escape_html: Callable[[object], str], value: object, format: str = Es
     if isinstance(value, VariablePlaceholder):
         return value
 
+    value = finalize(value)
     match kind:
         case EscapeFormat.regex:
             return re.escape(str(value))
@@ -169,6 +178,10 @@ def render(value: object, format: str) -> str:
 
     try:
         match kind:
+            case DocumentFormat.json | DocumentFormat.yaml if type(value) is int:
+                # Both serializers limit integer digits. Keep PyYAML's scalar document ending.
+                digits = IntegerType().format_text(value)
+                return digits if kind == DocumentFormat.json else f"{digits}\n...\n"
             case DocumentFormat.json:
                 return json.dumps(value, ensure_ascii=False, allow_nan=False)
             case DocumentFormat.toml:
