@@ -12,7 +12,7 @@ from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import SectionId
 from donna.machine import ArtifactRenderContext
 from donna.machine.artifacts import Artifact
-from donna.machine.operations import OperationMeta
+from donna.machine.operations import OperationMeta, Transition
 from donna.machine.templates import RENDER_CONTEXT_VIEW, RenderMode
 from donna.workspaces import artifacts
 from donna.workspaces import config as workspace_config
@@ -377,7 +377,9 @@ kind = "donna.lib.finish"
 
         operation = artifact.get_section(SectionId("decide")).unwrap()
         assert isinstance(operation.meta, OperationMeta)
-        assert operation.meta.allowed_transitions == [SectionId("finish")]
+        assert operation.meta.allowed_transitions == [
+            Transition(destination_id=SectionId("finish"), field="goto", inputs_from=None)
+        ]
 
     def test_render_markdown_artifact__uses_workspace_defaults(self, mocker: MockerFixture) -> None:
         expected_artifact = Artifact(id=make.ARTIFACT_ID, sections=[])

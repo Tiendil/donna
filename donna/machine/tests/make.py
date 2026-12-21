@@ -6,8 +6,8 @@ from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.python_path import PythonPath
 from donna.domain.variable_types import IntegerType, StringType
 from donna.machine.action_requests import ActionRequest
-from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionMeta, AutomaticTransition, VariableConfig
-from donna.machine.operations import OperationMeta, WorkflowCallMeta, WorkflowMeta
+from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionMeta, VariableConfig
+from donna.machine.operations import OperationMeta, Transition, WorkflowCallMeta, WorkflowMeta
 from donna.machine.state import MutableState
 from donna.machine.tasks import OperationVisit, ReturnToCli, Task, VariableValues, WorkUnit
 from donna.machine.templates import ArtifactRenderContext, RenderMode
@@ -52,16 +52,21 @@ def artifact(sections: list[ArtifactSection] | None = None) -> Artifact:
     return Artifact(id=ARTIFACT_ID, sections=sections)
 
 
+def goto_transitions(*destination_ids: SectionId) -> list[Transition]:
+    return [Transition(destination_id=target, field="goto", inputs_from=None) for target in destination_ids]
+
+
 def recursive_workflow() -> Artifact:
     x, pending, copy = map(VariableName, ("x", "pending", "copy"))
     workflow = WorkflowMeta(vars={x: VariableConfig(default="child"), pending: VariableConfig()}, outputs=[x])
     call = WorkflowCallMeta(
         workflow_id=ARTIFACT_ID,
         inputs_from={},
-        allowed_transitions=[SECONDARY_SECTION_ID],
+        allowed_transitions=[
+            Transition(destination_id=SECONDARY_SECTION_ID, field="next_operation_id", inputs_from={copy: x})
+        ],
         vars={VariableName("label"): VariableConfig(default="default")},
         outputs_to={x: x},
-        next_operation_id=AutomaticTransition(id=SECONDARY_SECTION_ID, inputs_from={copy: x}),
     )
     destination = OperationMeta(allowed_transitions=[], vars={copy: VariableConfig()}, inputs=[copy])
     return artifact(

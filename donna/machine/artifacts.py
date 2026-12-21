@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Annotated, TypeAlias
+from typing import TYPE_CHECKING, Annotated, Self, TypeAlias
 
 import pydantic
 from llm_tool_cli.core.entities import BaseEntity
@@ -16,6 +16,7 @@ from donna.machine.caches import caches
 from donna.machine.errors import (
     ArtifactPrimarySectionMissing,
     ArtifactSectionNotFound,
+    DuplicateSectionId,
     DuplicateVariableReference,
     MultiplePrimarySectionsError,
     UnknownVariableType,
@@ -118,6 +119,15 @@ class Artifact(BaseEntity):
     id: ArtifactId
 
     sections: list[ArtifactSection]
+
+    @pydantic.model_validator(mode="after")
+    def validate_unique_section_ids(self) -> Self:
+        seen: set[SectionId] = set()
+        for section in self.sections:
+            if section.id in seen:
+                raise FieldValidationError(DuplicateSectionId(artifact_id=self.id, section_id=section.id))
+            seen.add(section.id)
+        return self
 
     def _primary_sections(self) -> list[ArtifactSection]:
         return [section for section in self.sections if section.primary]

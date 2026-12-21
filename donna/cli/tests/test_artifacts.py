@@ -344,6 +344,71 @@ class TestValidate:
         assert expected.format_message() in content
         assert all(hint in content for hint in expected.ways_to_fix)
 
+    @pytest.mark.parametrize("command", ["validate", "run"])
+    def test_invalid_goto_reports_the_action_section(self, tmp_path: pathlib.Path, command: str) -> None:
+        config_path = helpers.write_config(tmp_path)
+        path = _write_contract_workflow(tmp_path)
+        path.write_text(
+            path.read_text(encoding="utf-8").replace('donna.lib.goto("finish")', 'donna.lib.goto("absent")'),
+            encoding="utf-8",
+        )
+        inputs = ["--var", "name=active"] if command == "run" else []
+
+        result = helpers.invoke(["--config", str(config_path), "-p", "automation", command, str(path), *inputs])
+
+        assert result.exit_code == 3, result.exception
+        [error] = [record for record in helpers.json_lines(result.stdout) if record.get("type") == "error"]
+        assert error["code"] == "donna.workflows.invalid_transition_destination"
+        assert error["artifact_id"] == "@/workflows/test.donna.md"
+        assert error["section_id"] == "ask"
+        assert error["field"] == "goto"
+        assert error["destination_id"] == "absent"
+
+    @pytest.mark.parametrize("command", ["validate", "run"])
+    @pytest.mark.parametrize("section_id", ["primary", "ask"])
+    def test_rejects_text_section_reusing_workflow_or_action_id(
+        self, tmp_path: pathlib.Path, command: str, section_id: str
+    ) -> None:
+        config_path = helpers.write_config(tmp_path)
+        path = _write_contract_workflow(tmp_path)
+        with path.open("a", encoding="utf-8") as workflow:
+            workflow.write(f'\n## Notes\n\n```toml donna\nid = "{section_id}"\n```\n')
+        inputs = ["--var", "name=active"] if command == "run" else []
+
+        result = helpers.invoke(["--config", str(config_path), "-p", "automation", command, str(path), *inputs])
+
+        assert result.exit_code == 3, result.exception
+        [error] = [record for record in helpers.json_lines(result.stdout) if record.get("type") == "error"]
+        assert error["code"] == "donna.artifacts.duplicate_section_id"
+        assert error["artifact_id"] == "@/workflows/test.donna.md"
+        assert error["section_id"] == section_id
+        assert not (tmp_path / ".session/donna/state.json").exists()
+
+    @pytest.mark.parametrize("command", ["validate", "run"])
+    def test_reports_each_invalid_automatic_transition_once_in_document_order(
+        self, tmp_path: pathlib.Path, command: str
+    ) -> None:
+        config_path = helpers.write_config(tmp_path)
+        path = helpers.write_workflow(tmp_path)
+        routes = [("publish", "send"), ("archive", "backup")]
+        with path.open("a", encoding="utf-8") as workflow:
+            for section_id, destination in routes:
+                workflow.write(
+                    f'\n## {section_id}\n\n```toml donna\nid = "{section_id}"\nkind = "donna.lib.output"\n'
+                    f'next_operation_id = "{destination}"\n```\n'
+                )
+
+        result = helpers.invoke(["--config", str(config_path), "-p", "automation", command, str(path)])
+
+        assert result.exit_code == 3, result.exception
+        errors = [record for record in helpers.json_lines(result.stdout) if record.get("type") == "error"]
+        assert [(error["section_id"], error["destination_id"]) for error in errors] == routes
+        for error in errors:
+            assert error["code"] == "donna.workflows.invalid_transition_destination"
+            assert error["artifact_id"] == "@/workflows/test.donna.md"
+            assert error["field"] == "next_operation_id"
+        assert not (tmp_path / ".session/donna/state.json").exists()
+
     def test_reports_padded_section_ids_in_workflow_config(self, tmp_path: pathlib.Path) -> None:
         config_path = helpers.write_config(tmp_path)
         path = helpers.write_workflow(tmp_path)

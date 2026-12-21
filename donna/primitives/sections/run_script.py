@@ -16,7 +16,7 @@ from llm_tool_cli.paths import ProjectRootPath
 
 from donna.core import errors as core_errors
 from donna.domain.artifact_ids import ArtifactId
-from donna.domain.entities import VariableValue
+from donna.domain.entities import VariableTypeName, VariableValue
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import StringType
 from donna.machine.artifacts import (
@@ -28,14 +28,14 @@ from donna.machine.artifacts import (
 )
 from donna.machine.errors import ArtifactValidationError
 from donna.machine.operations import (
-    NamedTransition,
     OperationConfig,
     OperationKind,
     OperationMeta,
+    Transition,
     VariableDeclarations,
     WorkflowMeta,
     prepare_transition,
-    validate_transition,
+    validate_operation_transitions,
 )
 from donna.machine.tasks import VariableValues
 from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector
@@ -49,9 +49,6 @@ if TYPE_CHECKING:
 class ScriptStream(enum.StrEnum):
     stdout = "stdout"
     stderr = "stderr"
-
-
-_STREAM_TYPES = {VariableName(stream.value): StringType.name for stream in ScriptStream}
 
 
 class InternalError(core_errors.InternalError):
@@ -237,15 +234,45 @@ class RunScriptConfig(OperationConfig):
     goto_on_code: dict[str, AutomaticTransition] = pydantic.Field(default_factory=dict)
     timeout: int = 60
 
+    def build_transitions(self, artifact_id: ArtifactId) -> Result[list[Transition]]:
+        """Check the script's routing fields before turning them into operation transitions."""
+        errors: EnvironmentErrors = []
+        transitions = []
+        if self.goto_on_success is None:
+            errors.append(RunScriptMissingGotoOnSuccess(artifact_id=artifact_id, section_id=self.id))
+        else:
+            transitions.append(Transition.automatic("goto_on_success", self.goto_on_success))
+
+        if self.goto_on_failure is None:
+            errors.append(RunScriptMissingGotoOnFailure(artifact_id=artifact_id, section_id=self.id))
+        else:
+            transitions.append(Transition.automatic("goto_on_failure", self.goto_on_failure))
+
+        errors.extend(self._exit_code_errors(artifact_id))
+        if errors:
+            return Err(errors)
+
+        transitions.extend(
+            Transition.automatic(f"goto_on_code.{code}", route) for code, route in self.goto_on_code.items()
+        )
+        return Ok(transitions)
+
+    def _exit_code_errors(self, artifact_id: ArtifactId) -> Iterator[ArtifactValidationError]:
+        for code in self.goto_on_code:
+            if code == "0":
+                yield RunScriptGotoOnCodeIncludesZero(artifact_id=artifact_id, section_id=self.id)
+            elif not re.fullmatch(r"-?[1-9][0-9]*", code):
+                yield RunScriptInvalidExitCode(artifact_id=artifact_id, section_id=self.id, exit_code=code)
+
 
 class RunScriptMeta(OperationMeta):
+    extra_sources: ClassVar[Mapping[VariableName, VariableTypeName]] = {
+        VariableName(stream.value): StringType.name for stream in ScriptStream
+    }
     script: str | None = None
     arguments_from: list[ScriptArgument] = pydantic.Field(default_factory=list)
     environment_from: dict[EnvironmentName, VariableName] = pydantic.Field(default_factory=dict)
     outputs_to: dict[ScriptStream, VariableName] = pydantic.Field(default_factory=dict)
-    goto_on_success: AutomaticTransition | None = None
-    goto_on_failure: AutomaticTransition | None = None
-    goto_on_code: dict[str, AutomaticTransition] = pydantic.Field(default_factory=dict)
     timeout: int = 60
 
     def input_sources(self) -> Iterator[tuple[str, VariableName]]:
@@ -265,28 +292,15 @@ class RunScriptMeta(OperationMeta):
         return arguments, environment
 
     def stream_name_conflicts(self, workflow_vars: VariableDeclarations) -> Iterator[VariableName]:
-        for name in _STREAM_TYPES:
+        for name in self.extra_sources:
             if name in workflow_vars or name in self.vars or name in self.inputs:
                 yield name
 
-    def transitions(self) -> Iterator[NamedTransition]:
-        if self.goto_on_success is not None:
-            yield "goto_on_success", self.goto_on_success
-        if self.goto_on_failure is not None:
-            yield "goto_on_failure", self.goto_on_failure
-        for code, transition in self.goto_on_code.items():
-            yield f"goto_on_code.{code}", transition
-
-    def select_transition(self, exit_code: int) -> NamedTransition:
+    def select_transition(self, exit_code: int) -> Transition:
+        routes = {route.field: route for route in self.allowed_transitions}
         if exit_code == 0:
-            assert self.goto_on_success is not None
-            return "goto_on_success", self.goto_on_success
-
-        if str(exit_code) in self.goto_on_code:
-            return f"goto_on_code.{exit_code}", self.goto_on_code[str(exit_code)]
-
-        assert self.goto_on_failure is not None
-        return "goto_on_failure", self.goto_on_failure
+            return routes["goto_on_success"]
+        return routes.get(f"goto_on_code.{exit_code}", routes["goto_on_failure"])
 
 
 class RunScript(MarkdownTailSectionMixin, OperationKind):
@@ -312,22 +326,17 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
         if analysis_script is not None:
             collector.push_texts(analysis_script)
 
-        routes = (run_config.goto_on_success, run_config.goto_on_failure, *run_config.goto_on_code.values())
-
         return Ok(
             RunScriptMeta(
                 fsm_mode=run_config.fsm_mode,
                 vars=run_config.vars,
                 inputs=run_config.contract.inputs,
                 referenced_variables=collector.names(),
-                allowed_transitions=list(dict.fromkeys(route.id for route in routes if route is not None)),
+                allowed_transitions=run_config.build_transitions(artifact_id).unwrap(),
                 script=script,
                 arguments_from=run_config.arguments_from,
                 environment_from=run_config.environment_from,
                 outputs_to=run_config.outputs_to,
-                goto_on_success=run_config.goto_on_success,
-                goto_on_failure=run_config.goto_on_failure,
-                goto_on_code=dict(run_config.goto_on_code),
                 timeout=run_config.timeout,
             )
         )
@@ -338,6 +347,7 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
     ) -> Result[list["Change"]]:
         self.validate_section(artifact, section_id).unwrap()
         operation = artifact.get_section(section_id).unwrap()
+        validate_operation_transitions(artifact, operation).unwrap()
         meta = cast(RunScriptMeta, operation.meta)
 
         script = meta.script
@@ -367,46 +377,23 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
             actor_id="donna",
         ).unwrap()
 
-        field, route = meta.select_transition(exit_code)
-        streams = _decode_streams(operation, route, stdout, stderr).unwrap()
+        transition = meta.select_transition(exit_code)
+        streams = _decode_streams(operation, transition, stdout, stderr).unwrap()
         return prepare_transition(
             artifact,
             task,
             unit.visit,
-            (field, route),
+            transition,
             extra_sources=streams,
             workflow_updates={name: streams[VariableName(stream.value)] for stream, name in meta.outputs_to.items()},
         )
 
     @unwrap_to_error
-    def validate_section(self, artifact: Artifact, section_id: SectionId) -> Result[None]:  # noqa: CCR001
+    def validate_section(self, artifact: Artifact, section_id: SectionId) -> Result[None]:
         section = artifact.get_section(section_id).unwrap()
-
         meta = cast(RunScriptMeta, section.meta)
 
         errors: EnvironmentErrors = []
-
-        if meta.goto_on_success is None:
-            errors.append(RunScriptMissingGotoOnSuccess(artifact_id=artifact.id, section_id=section_id))
-
-        if meta.goto_on_failure is None:
-            errors.append(RunScriptMissingGotoOnFailure(artifact_id=artifact.id, section_id=section_id))
-
-        for code in meta.goto_on_code:
-            if code == "0":
-                errors.append(RunScriptGotoOnCodeIncludesZero(artifact_id=artifact.id, section_id=section_id))
-            elif not re.fullmatch(r"-?[1-9][0-9]*", code):
-                errors.append(
-                    RunScriptInvalidExitCode(
-                        artifact_id=artifact.id,
-                        section_id=section_id,
-                        exit_code=code,
-                    )
-                )
-
-        if errors:
-            return Err(errors)
-
         workflow = artifact.primary_section().unwrap().meta
         workflow_vars = workflow.vars if isinstance(workflow, WorkflowMeta) else {}
         errors.extend(
@@ -419,10 +406,6 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
             if name not in workflow_vars and name not in meta.vars
         )
         errors.extend(self._output_target_errors(section, meta, workflow_vars))
-        for transition in meta.transitions():
-            result = validate_transition(artifact, section, transition, extra_sources=_STREAM_TYPES)
-            if result.is_err():
-                errors.extend(result.unwrap_err())
 
         if errors:
             return Err(errors)
@@ -481,12 +464,13 @@ def _script_inputs(operation: ArtifactSection, variables: VariableValues) -> Res
 
 
 def _decode_streams(
-    operation: ArtifactSection, route: AutomaticTransition, stdout: bytes, stderr: bytes
+    operation: ArtifactSection, transition: Transition, stdout: bytes, stderr: bytes
 ) -> Result[VariableValues]:
     meta = cast(RunScriptMeta, operation.meta)
+    assert transition.inputs_from is not None
     values: VariableValues = {}
     for stream, data in ((ScriptStream.stdout, stdout), (ScriptStream.stderr, stderr)):
-        if stream not in meta.outputs_to and stream.value not in route.inputs_from.values():
+        if stream not in meta.outputs_to and stream.value not in transition.inputs_from.values():
             continue
         try:
             values[VariableName(stream.value)] = VariableValue.from_builtin(StringType, data.decode("utf-8"))

@@ -2,7 +2,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, ClassVar, cast
 
 import pydantic
-from llm_tool_cli.core.errors import FieldValidationError
+from llm_tool_cli.core.errors import EnvironmentErrors, FieldValidationError
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from pydantic_core import InitErrorDetails
 
@@ -22,10 +22,11 @@ from donna.machine.artifacts import (
 from donna.machine.errors import ArtifactValidationError, WorkflowSectionNotWorkflow
 from donna.machine.operations import (
     FsmMode,
-    NamedTransition,
     OperationMeta,
+    Transition,
     WorkflowMeta,
     prepare_transition,
+    validate_operation_transitions,
     validate_transition,
 )
 from donna.machine.primitives import Primitive
@@ -67,20 +68,12 @@ class StartOperationMissing(ArtifactValidationError):
     ]
 
 
-class SectionIsNotAnOperation(ArtifactValidationError):
-    code: str = "donna.workflows.section_is_not_an_operation"
-    message: str = "Section `{error.workflow_section_id}` is not an operation and cannot be part of the workflow."
-    ways_to_fix: list[str] = ["Ensure that the section has a kind of one of operation primitives."]
-    workflow_section_id: SectionId
-
-
 class FinalOperationHasTransitions(ArtifactValidationError):
     code: str = "donna.workflows.final_operation_has_transitions"
-    message: str = "Final operation `{error.workflow_section_id}` should not have outgoing transitions."
+    message: str = "Final operation `{error.workflow_section_id}` has outgoing transitions."
     ways_to_fix: list[str] = [
-        "Approach A: Remove all outgoing transitions from this operation.",
-        "Approach B: Change the `fsm_mode` of this operation from `final` to `normal`",
-        "Approach C: Remove the `fsm_mode` setting from this operation, as `normal` is the default.",
+        'If this operation continues the workflow, remove `fsm_mode = "final"`.',
+        "For a terminal operation, use `donna.lib.finish` and remove its routing fields.",
     ]
     workflow_section_id: SectionId
 
@@ -91,37 +84,10 @@ class NoOutgoingTransitions(ArtifactValidationError):
         "Operation `{error.workflow_section_id}` must have at least one outgoing transition or be marked as final."
     )
     ways_to_fix: list[str] = [
-        "Approach A: Add at least one outgoing transition from this operation.",
-        "Approach B: Change the kind of this operation to `donna.lib.finish`",
-        "Approach C: Mark this operation as final by setting its `fsm_mode` to `final`.",
+        "Declare a transition to an H2 operation in this workflow.",
+        "Use `donna.lib.finish` for a terminal operation or `donna.lib.text` for notes.",
     ]
     workflow_section_id: SectionId
-
-
-def find_workflow_sections(start_operation_id: SectionId, artifact: Artifact) -> set[SectionId]:
-    workflow_sections = set()
-    to_visit = [start_operation_id]
-
-    while to_visit:
-        current = to_visit.pop()
-
-        if current in workflow_sections:
-            continue
-
-        workflow_sections.add(current)
-
-        section_result = artifact.get_section(current)
-        if section_result.is_err():
-            continue
-
-        section = section_result.unwrap()
-
-        if not isinstance(section.meta, OperationMeta):
-            continue
-
-        to_visit.extend(section.meta.allowed_transitions)
-
-    return workflow_sections
 
 
 class WorkflowContractConfig(InputContractConfig):
@@ -206,11 +172,11 @@ class Workflow(MarkdownSectionMixin, Primitive):
     ) -> Result[list["Change"]]:
         section = artifact.get_section(section_id).unwrap()
         transition = self._resolve_start_transition(artifact, section).unwrap()
-        validate_transition(artifact, section, transition, extra_sources={}).unwrap()
+        validate_transition(artifact, section, transition).unwrap()
         return prepare_transition(artifact, task, unit.visit, transition, extra_sources={}, workflow_updates={})
 
     @staticmethod
-    def _resolve_start_transition(artifact: Artifact, section: ArtifactSection) -> Result[NamedTransition]:
+    def _resolve_start_transition(artifact: Artifact, section: ArtifactSection) -> Result[Transition]:
         if not isinstance(section.meta, WorkflowMeta):
             return Err([WorkflowSectionNotWorkflow(artifact_id=artifact.id, section_id=section.id)])
 
@@ -220,7 +186,7 @@ class Workflow(MarkdownSectionMixin, Primitive):
             if first is None:
                 return Err([StartOperationMissing(artifact_id=artifact.id, section_id=section.id)])
             route = AutomaticTransition(id=first.id, inputs_from={})
-        return Ok(("start_operation_id", route))
+        return Ok(Transition.automatic("start_operation_id", route))
 
     @unwrap_to_error
     def validate_section(self, artifact: Artifact, section_id: SectionId) -> Result[None]:
@@ -229,10 +195,7 @@ class Workflow(MarkdownSectionMixin, Primitive):
 
         workflow_meta = cast(WorkflowMeta, section.meta)
         self._validate_variables(artifact, workflow_meta).unwrap()
-        validate_transition(artifact, section, transition, extra_sources={}).unwrap()
-
-        _, route = transition
-        return self._validate_transitions(artifact, section_id, route.id)
+        return self._validate_transitions(artifact, section, transition)
 
     @staticmethod
     @unwrap_to_error
@@ -244,33 +207,31 @@ class Workflow(MarkdownSectionMixin, Primitive):
         return Ok(None)
 
     @staticmethod
-    @unwrap_to_error
-    def _validate_transitions(  # noqa: CCR001
-        artifact: Artifact, section_id: SectionId, start_operation_id: SectionId
-    ) -> Result[None]:
-        workflow_sections = find_workflow_sections(start_operation_id, artifact)
+    def _validate_transitions(artifact: Artifact, workflow: ArtifactSection, start: Transition) -> Result[None]:
+        errors: EnvironmentErrors = []
+        errors.extend(validate_transition(artifact, workflow, start).err() or [])
 
-        for workflow_section_id in sorted(workflow_sections):
-            meta = artifact.get_section(workflow_section_id).unwrap().meta
-
+        for operation in artifact.sections:
+            meta = operation.meta
             if not isinstance(meta, OperationMeta):
-                invalid_section = SectionIsNotAnOperation(
-                    artifact_id=artifact.id, section_id=section_id, workflow_section_id=workflow_section_id
-                )
-                return Err([invalid_section])
-
-            if meta.fsm_mode == FsmMode.final:
-                if meta.allowed_transitions:
-                    unexpected = FinalOperationHasTransitions(
-                        artifact_id=artifact.id, section_id=section_id, workflow_section_id=workflow_section_id
-                    )
-                    return Err([unexpected])
                 continue
 
-            if not meta.allowed_transitions:
-                missing = NoOutgoingTransitions(
-                    artifact_id=artifact.id, section_id=section_id, workflow_section_id=workflow_section_id
-                )
-                return Err([missing])
+            match meta.fsm_mode:
+                case FsmMode.final if meta.allowed_transitions:
+                    errors.append(
+                        FinalOperationHasTransitions(
+                            artifact_id=artifact.id, section_id=workflow.id, workflow_section_id=operation.id
+                        )
+                    )
+                case FsmMode.normal | FsmMode.start if not meta.allowed_transitions:
+                    errors.append(
+                        NoOutgoingTransitions(
+                            artifact_id=artifact.id, section_id=workflow.id, workflow_section_id=operation.id
+                        )
+                    )
 
+            errors.extend(validate_operation_transitions(artifact, operation).err() or [])
+
+        if errors:
+            return Err(errors)
         return Ok(None)

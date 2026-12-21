@@ -382,7 +382,7 @@ class RunWorkflowInvalidOutput(ArtifactValidationError):
 class NoActionDestinations(ArtifactValidationError):
     code: str = "donna.workflows.no_action_destinations"
     message: str = "The pending action in `{error.artifact_id}:{error.section_id}` has no available destinations."
-    ways_to_fix: list[str] = ["Restore the operation and its `goto` choices, then run `donna details`."]
+    ways_to_fix: list[str] = ["Restore the operation and its action choices, then run `donna details`."]
 
 
 class InvalidTransitionDestination(ArtifactValidationError):
@@ -427,6 +427,15 @@ class UnassignedTransitionSource(ArtifactValidationError):
     destination_id: SectionId
     input_name: VariableName
     variable_name: VariableName
+
+
+class DuplicateSectionId(ArtifactValidationError):
+    code: str = "donna.artifacts.duplicate_section_id"
+    message: str = "Section ID `{error.section_id}` occurs more than once in `{error.artifact_id}`."
+    ways_to_fix: list[str] = [
+        "Give each section a unique ID, including text sections. Update references to any renamed section.",
+        "If the H1 omits its ID, check `defaults.primary_section_id` in `donna.toml`. Its default is `primary`.",
+    ]
 
 
 class MultiplePrimarySectionsError(ArtifactValidationError):

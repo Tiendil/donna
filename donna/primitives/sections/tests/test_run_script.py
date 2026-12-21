@@ -16,8 +16,15 @@ from donna.domain.variable_types import StringType
 from donna.machine.artifacts import Artifact, ArtifactSection, AutomaticTransition, VariableConfig
 from donna.machine.changes import Change, ChangeAddWorkUnit, ChangeSetTaskVariable
 from donna.machine.context import ExecutionContext, execution_context
-from donna.machine.errors import UnassignedTransitionSource
-from donna.machine.operations import FsmMode, OperationMeta, WorkflowMeta, variable_defaults
+from donna.machine.errors import InvalidTransitionBinding, UnassignedTransitionSource
+from donna.machine.operations import (
+    FsmMode,
+    OperationMeta,
+    Transition,
+    WorkflowMeta,
+    validate_operation_transitions,
+    variable_defaults,
+)
 from donna.machine.tasks import Task
 from donna.machine.tests import make as machine_make
 from donna.machine.tests.helpers import MachineServices, native_values, services_scope
@@ -43,6 +50,14 @@ from donna.primitives.sections.run_script import (
 )
 from donna.primitives.tests import make
 from donna.workspaces.tests import make as workspace_make
+
+
+def script_transition(field: str, destination: str, **bindings: str) -> Transition:
+    return Transition(
+        destination_id=make.section_id(destination),
+        field=field,
+        inputs_from={VariableName(name): VariableName(source) for name, source in bindings.items()},
+    )
 
 
 def finish_section(name: str, *inputs: str) -> ArtifactSection:
@@ -73,9 +88,10 @@ def output_artifact(stdout: str, stderr: str) -> Artifact:
         meta=RunScriptMeta(
             vars={VariableName("local"): VariableConfig()},
             outputs_to={ScriptStream.stdout: VariableName(stdout), ScriptStream.stderr: VariableName(stderr)},
-            goto_on_success=AutomaticTransition.model_validate(done),
-            goto_on_failure=AutomaticTransition.model_validate(done),
-            allowed_transitions=[done],
+            allowed_transitions=[
+                script_transition("goto_on_success", "done"),
+                script_transition("goto_on_failure", "done"),
+            ],
         ),
     )
     finish = machine_make.artifact_section(
@@ -147,14 +163,11 @@ def execute_transfer(
             vars={VariableName("input"): VariableConfig()},
             inputs=[VariableName("input")],
             outputs_to={ScriptStream.stdout: VariableName("result")},
-            goto_on_success=AutomaticTransition.model_validate(
-                {"id": "done", "inputs_from": {"result": "stderr", "message": "result", "stdout": "input"}}
-            ),
-            goto_on_failure=AutomaticTransition.model_validate(
-                {"id": "done", "inputs_from": {"result": "stderr", "message": "pending", "stdout": "input"}}
-            ),
-            goto_on_code={"2": AutomaticTransition.model_validate("stop")},
-            allowed_transitions=[make.section_id("done"), make.section_id("stop")],
+            allowed_transitions=[
+                script_transition("goto_on_success", "done", result="stderr", message="result", stdout="input"),
+                script_transition("goto_on_failure", "done", result="stderr", message="pending", stdout="input"),
+                script_transition("goto_on_code.2", "stop"),
+            ],
         ),
     )
     finish = machine_make.artifact_section(
@@ -212,6 +225,24 @@ class TestValidateEnvironmentName:
 
 
 class TestRunScriptConfig:
+    def test_build_transitions__appends_exit_codes_in_declaration_order(self) -> None:
+        config = RunScriptConfig.model_validate(
+            {
+                "id": "run",
+                "kind": "donna.lib.run_script",
+                "goto_on_success": "done",
+                "goto_on_failure": "retry",
+                "goto_on_code": {"12": "stop", "-2": "interrupted"},
+            }
+        )
+
+        assert config.build_transitions(machine_make.ARTIFACT_ID).unwrap() == [
+            script_transition("goto_on_success", "done"),
+            script_transition("goto_on_failure", "retry"),
+            script_transition("goto_on_code.12", "stop"),
+            script_transition("goto_on_code.-2", "interrupted"),
+        ]
+
     @pytest.mark.parametrize(
         ("field", "bindings"),
         [("arguments_from", [" x"]), ("arguments_from", [{"-a": "x "}]), ("environment_from", {"A": " x"})],
@@ -250,22 +281,17 @@ class TestRunScriptMeta:
             ("environment_from.X", name),
         ]
 
-    def test_transitions__keeps_bindings_for_every_route_to_a_shared_destination(self) -> None:
-        success = AutomaticTransition.model_validate("next")
-        failure = AutomaticTransition.model_validate({"id": "next", "inputs_from": {"text": "stdout"}})
-        special = AutomaticTransition.model_validate({"id": "next", "inputs_from": {"text": "stderr"}})
-        meta = RunScriptMeta(
-            allowed_transitions=[make.section_id("next")],
-            goto_on_success=success,
-            goto_on_failure=failure,
-            goto_on_code={"2": special},
+    def test_select_transition__keeps_bindings_for_every_route_to_a_shared_destination(self) -> None:
+        artifact = input_artifact(
+            goto_on_failure={"id": "done", "inputs_from": {"text": "stdout"}},
+            goto_on_code={"2": {"id": "done", "inputs_from": {"text": "stderr"}}},
         )
+        meta = artifact.get_section(make.section_id("start")).unwrap().meta
+        assert isinstance(meta, RunScriptMeta)
 
-        assert dict(meta.transitions()) == {
-            "goto_on_success": success,
-            "goto_on_failure": failure,
-            "goto_on_code.2": special,
-        }
+        assert meta.select_transition(0) == script_transition("goto_on_success", "done")
+        assert meta.select_transition(1) == script_transition("goto_on_failure", "done", text="stdout")
+        assert meta.select_transition(2) == script_transition("goto_on_code.2", "done", text="stderr")
 
     @pytest.mark.parametrize(
         ("exit_code", "field", "target"),
@@ -275,16 +301,17 @@ class TestRunScriptMeta:
         self, exit_code: int, field: str, target: str
     ) -> None:
         meta = RunScriptMeta(
-            allowed_transitions=[make.section_id("next"), make.section_id("done"), make.section_id("other")],
-            goto_on_success=AutomaticTransition.model_validate("next"),
-            goto_on_failure=AutomaticTransition.model_validate("done"),
-            goto_on_code={"2": AutomaticTransition.model_validate("other")},
+            allowed_transitions=[
+                script_transition("goto_on_success", "next"),
+                script_transition("goto_on_failure", "done"),
+                script_transition("goto_on_code.2", "other"),
+            ],
         )
 
-        route, transition = meta.select_transition(exit_code)
+        transition = meta.select_transition(exit_code)
 
-        assert route == field
-        assert transition.id == make.section_id(target)
+        assert transition.field == field
+        assert transition.destination_id == make.section_id(target)
 
 
 class TestScriptInputs:
@@ -426,11 +453,13 @@ class TestRunScript:
             ScriptStream.stdout: VariableName("report"),
             ScriptStream.stderr: VariableName("log"),
         }
-        _, transition = meta.select_transition(2)
-        assert transition.id == make.section_id("other")
-        assert transition.inputs_from == {VariableName("message"): VariableName("stderr")}
         assert meta.timeout == 5
-        assert meta.allowed_transitions == [make.section_id("next"), make.section_id("done"), make.section_id("other")]
+        assert meta.allowed_transitions == [
+            script_transition("goto_on_success", "next"),
+            script_transition("goto_on_failure", "done"),
+            script_transition("goto_on_code.2", "other", message="stderr"),
+            script_transition("goto_on_code.3", "next"),
+        ]
 
     def test_markdown_construct_meta__requires_script_block(self) -> None:
         result = RunScript().markdown_construct_meta(
@@ -439,6 +468,8 @@ class TestRunScript:
             section_config=RunScriptConfig(
                 id=make.section_id("start"),
                 kind=make.primitive_kind("donna.primitives.sections.run_script.RunScript"),
+                goto_on_success=AutomaticTransition.model_validate("done"),
+                goto_on_failure=AutomaticTransition.model_validate("done"),
             ),
             description="run",
         )
@@ -447,24 +478,18 @@ class TestRunScript:
         assert isinstance(result.unwrap_err()[0], RunScriptMissingScriptBlock)
 
     @pytest.mark.parametrize("invalid", [" 2 ", "2\t", "02", "+2", "2_0", "-0", "not-an-int"])
-    def test_validate_section__collects_transition_config_errors(self, invalid: str) -> None:
+    def test_markdown_construct_meta__collects_transition_config_errors(self, invalid: str) -> None:
         target = AutomaticTransition.model_validate("next")
-        artifact = machine_make.artifact(
-            [
-                machine_make.artifact_section(primary=True, meta=WorkflowMeta()),
-                machine_make.artifact_section(
-                    id=make.section_id("start"),
-                    kind=make.primitive_kind("donna.primitives.sections.run_script.RunScript"),
-                    meta=RunScriptMeta(
-                        allowed_transitions=[make.section_id("next")],
-                        goto_on_code={"2": target, invalid: target, "-2": target, "0": target},
-                    ),
-                ),
-                finish_section("next"),
-            ]
+        source = workspace_make.section_source(
+            configs=[workspace_make.code_source("sh", "true", donna=True, script=True)]
+        )
+        config = RunScriptConfig(
+            id=make.section_id("start"),
+            kind=make.primitive_kind("donna.lib.run_script"),
+            goto_on_code={"2": target, invalid: target, "-2": target, "0": target},
         )
 
-        result = RunScript().validate_section(artifact, make.section_id("start"))
+        result = RunScript().markdown_construct_meta(machine_make.ARTIFACT_ID, source, config, "")
 
         assert result.is_err()
         assert {type(error) for error in result.unwrap_err()} == {
@@ -475,6 +500,18 @@ class TestRunScript:
         }
         assert [e.exit_code for e in result.unwrap_err() if isinstance(e, RunScriptInvalidExitCode)] == [invalid]
 
+    def test_validate_operation_transitions__checks_later_bindings_to_a_shared_destination(self) -> None:
+        artifact = input_artifact(goto_on_code={"2": {"id": "done", "inputs_from": {"missing": "stderr"}}})
+        script = artifact.get_section(make.section_id("start")).unwrap()
+
+        [error] = validate_operation_transitions(artifact, script).unwrap_err()
+
+        assert isinstance(error, InvalidTransitionBinding)
+        assert error.section_id == script.id
+        assert error.destination_id == make.section_id("done")
+        assert error.field == "goto_on_code.2"
+        assert error.input_name == VariableName("missing")
+
     @pytest.mark.parametrize("stream", ["stdout", "stderr"])
     @pytest.mark.parametrize("scope", ["workflow", "script", "inputs"])
     def test_validate_section__reserves_stream_names_in_script_scope(self, stream: str, scope: str) -> None:
@@ -484,14 +521,14 @@ class TestRunScript:
             kind=make.primitive_kind("donna.lib.workflow"),
             meta=WorkflowMeta(vars={name: VariableConfig()} if scope == "workflow" else {}),
         )
-        done = AutomaticTransition.model_validate("done")
         script = machine_make.artifact_section(
             id=make.section_id("start"),
             kind=make.primitive_kind("donna.lib.run_script"),
             meta=RunScriptMeta(
-                allowed_transitions=[done.id],
-                goto_on_success=done,
-                goto_on_failure=done,
+                allowed_transitions=[
+                    script_transition("goto_on_success", "done"),
+                    script_transition("goto_on_failure", "done"),
+                ],
                 vars={name: VariableConfig()} if scope == "script" else {},
                 inputs=[name] if scope == "inputs" else [],
             ),
@@ -550,18 +587,15 @@ class TestRunScript:
                     title="Run checks",
                     meta=RunScriptMeta(
                         allowed_transitions=[
-                            make.section_id("next"),
-                            make.section_id("done"),
-                            make.section_id("other"),
+                            script_transition("goto_on_success", "next"),
+                            script_transition("goto_on_failure", "done"),
+                            script_transition("goto_on_code.2", "other"),
                         ],
                         script="#!/bin/sh\n  echo ok\n",
                         outputs_to={
                             ScriptStream.stdout: VariableName("stdout_key"),
                             ScriptStream.stderr: VariableName("stderr_key"),
                         },
-                        goto_on_success=AutomaticTransition.model_validate("next"),
-                        goto_on_failure=AutomaticTransition.model_validate("done"),
-                        goto_on_code={"2": AutomaticTransition.model_validate("other")},
                     ),
                 ),
                 finish_section("next"),

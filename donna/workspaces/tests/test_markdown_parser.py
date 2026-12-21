@@ -15,7 +15,7 @@ from donna.domain.ids import SectionId, VariableName
 from donna.domain.python_path import PythonPath
 from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig
 from donna.machine.errors import DuplicateVariableReference, UnknownVariableType
-from donna.machine.operations import OperationMeta
+from donna.machine.operations import OperationMeta, Transition
 from donna.machine.primitives import Primitive
 from donna.machine.templates import RENDER_CONTEXT_VIEW, ArtifactRenderContext, RenderMode
 from donna.machine.tests import make as machine_make
@@ -229,6 +229,8 @@ class TestConstructArtifactFromMarkdownSource:
 ## Check
 ```toml donna
 kind = "donna.lib.run_script"
+goto_on_success = "done"
+goto_on_failure = "done"
 # {{ donna.lib.task_variable("ignored") }}
 ```
 Read {{ donna.lib.task_variable("x") }}.
@@ -270,7 +272,11 @@ Choose {{ donna.lib.goto("finish") }} or `{{ donna.lib.goto("_approve") }}`.
         action = artifact.sections[1]
         assert isinstance(action.meta, OperationMeta)
         assert action.meta.referenced_variables == [VariableName("x")]
-        assert action.meta.allowed_transitions == [SectionId("_approve"), SectionId("revise_"), SectionId("finish")]
+        assert action.meta.allowed_transitions == [
+            Transition(destination_id=SectionId("_approve"), field="goto", inputs_from=None),
+            Transition(destination_id=SectionId("revise_"), field="goto", inputs_from=None),
+            Transition(destination_id=SectionId("finish"), field="goto", inputs_from=None),
+        ]
         assert "Choose finish" in action.description
         assert "echo" not in action.description
 

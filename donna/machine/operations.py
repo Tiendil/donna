@@ -1,8 +1,10 @@
 import enum
 from collections import deque
 from collections.abc import Iterator, Mapping, Sequence, Set
+from typing import ClassVar, Self
 
 import pydantic
+from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.core.errors import EnvironmentErrors, error_scope
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 
@@ -77,12 +79,27 @@ class OperationKind(Primitive):
     pass
 
 
-type NamedTransition = tuple[str, AutomaticTransition]
+class Transition(BaseEntity):
+    """One route declared by the owning section.
+
+    The field identifies the route in diagnostics. An external caller supplies inputs
+    when inputs_from is None. Automatic routes map destination inputs to source names.
+    Use an empty mapping for automatic entry without explicit bindings.
+    """
+
+    destination_id: SectionId
+    field: str
+    inputs_from: dict[VariableName, VariableName] | None
+
+    @classmethod
+    def automatic(cls, field: str, route: AutomaticTransition) -> Self:
+        return cls(destination_id=route.id, field=field, inputs_from=route.inputs_from)
 
 
 class VariableScopeMeta(ArtifactSectionMeta):
     """Variables declared by a section and inputs it accepts on entry."""
 
+    extra_sources: ClassVar[Mapping[VariableName, VariableTypeName]] = {}
     vars: VariableDeclarations = pydantic.Field(default_factory=dict)
     inputs: list[VariableName] = pydantic.Field(default_factory=list)
 
@@ -91,10 +108,10 @@ class VariableScopeMeta(ArtifactSectionMeta):
         return self.vars[name].default is not None or name in self.inputs
 
     def bindings_to_check(
-        self, destination_inputs: Sequence[VariableName], route: AutomaticTransition
+        self, destination_inputs: Sequence[VariableName], inputs_from: dict[VariableName, VariableName]
     ) -> Mapping[VariableName, VariableName]:
         """Return the input-to-source mapping for validation. Only explicit bindings assign values."""
-        return route.inputs_from
+        return inputs_from
 
     def local_values(self, visit_values: VariableValues) -> VariableValues:
         """Return local sources for this transition. Workflow values live on the task."""
@@ -108,11 +125,11 @@ class WorkflowMeta(VariableScopeMeta):
     outputs: list[VariableName] = pydantic.Field(default_factory=list)
 
     def bindings_to_check(
-        self, destination_inputs: Sequence[VariableName], route: AutomaticTransition
+        self, destination_inputs: Sequence[VariableName], inputs_from: dict[VariableName, VariableName]
     ) -> Mapping[VariableName, VariableName]:
         # At entry, unbound workflow inputs must already have startup values.
         implicit = {name: name for name in destination_inputs if name in self.vars}
-        return implicit | route.inputs_from
+        return implicit | inputs_from
 
     def output_declarations(self) -> Iterator[NamedVariableDeclaration]:
         """Yield output names and their declarations in contract order.
@@ -170,12 +187,15 @@ class OperationConfig(ArtifactSectionConfig):
 class OperationMeta(VariableScopeMeta):
     """Pass vars=config.vars and inputs=config.contract.inputs when building metadata for workflow validation.
 
+    Include each route in allowed_transitions, even when several share a destination.
+    Declare any additional binding sources and their types in extra_sources.
+    Their names must be distinct from workflow and operation variables.
     List each task_variable name once, in order of first use in the body followed by the executable script.
     Omit referenced_variables for operations without such references.
     """
 
     fsm_mode: FsmMode = FsmMode.normal
-    allowed_transitions: list[SectionId]
+    allowed_transitions: list[Transition]
     referenced_variables: list[VariableName] = pydantic.Field(default_factory=list)
 
     @unwrap_to_error
@@ -235,12 +255,18 @@ class OperationMeta(VariableScopeMeta):
 
 
 class WorkflowCallMeta(OperationMeta):
-    """Map child inputs and outputs to caller variables. The transition runs after the child returns."""
+    """Map child inputs and outputs to caller variables. A single automatic route follows the child return."""
 
     workflow_id: ArtifactId
     inputs_from: dict[VariableName, VariableName]
     outputs_to: dict[VariableName, VariableName]
-    next_operation_id: AutomaticTransition
+
+    @pydantic.field_validator("allowed_transitions")
+    @classmethod
+    def validate_continuation(cls, transitions: list[Transition]) -> list[Transition]:
+        if len(transitions) != 1 or transitions[0].inputs_from is None:
+            raise ValueError("A workflow call requires exactly one automatic transition.")
+        return transitions
 
     def can_supply_child_input(self, name: VariableName) -> bool:
         """Check a visible source before the call. Earlier operations may have assigned workflow variables.
@@ -259,28 +285,34 @@ def _workflow_variables(artifact: Artifact) -> Result[VariableDeclarations]:
     return Ok(primary.vars if isinstance(primary, WorkflowMeta) else {})
 
 
-@unwrap_to_error
-def validate_transition(
-    artifact: Artifact,
-    source: ArtifactSection,
-    transition: NamedTransition,
-    *,
-    extra_sources: Mapping[VariableName, VariableTypeName],
-) -> Result[None]:
-    """Check a route from a section with VariableScopeMeta to an operation.
-
-    The caller pairs the routing field name with its transition and supplies the types of any
-    extra sources. Only operations can supply extra sources. Their names must be distinct
-    from workflow and source operation variables.
-    """
-    field, route = transition
-    target = artifact.get_section(route.id)
+def _transition_destination(artifact: Artifact, source: SectionId, transition: Transition) -> Result[OperationMeta]:
+    target = artifact.get_section(transition.destination_id)
     destination = None if target.is_err() else target.unwrap().meta
-    if not isinstance(destination, OperationMeta):
-        error = InvalidTransitionDestination(
-            artifact_id=artifact.id, section_id=source.id, field=field, destination_id=route.id
-        )
-        return Err([error])
+    if isinstance(destination, OperationMeta):
+        return Ok(destination)
+    error = InvalidTransitionDestination(
+        artifact_id=artifact.id, section_id=source, field=transition.field, destination_id=transition.destination_id
+    )
+    return Err([error])
+
+
+def validate_operation_transitions(artifact: Artifact, section: ArtifactSection) -> Result[None]:
+    """Check every route of an operation before execution, including all outcomes of a script."""
+    assert isinstance(section.meta, OperationMeta)
+    errors: EnvironmentErrors = []
+    for transition in section.meta.allowed_transitions:
+        errors.extend(validate_transition(artifact, section, transition).err() or [])
+    if errors:
+        return Err(errors)
+    return Ok(None)
+
+
+@unwrap_to_error
+def validate_transition(artifact: Artifact, source: ArtifactSection, transition: Transition) -> Result[None]:
+    """Check the destination of any route and the bindings of an automatic route."""
+    destination = _transition_destination(artifact, source.id, transition).unwrap()
+    if transition.inputs_from is None:
+        return Ok(None)
 
     assert isinstance(source.meta, VariableScopeMeta)
     workflow_vars = _workflow_variables(artifact).unwrap()
@@ -288,10 +320,10 @@ def validate_transition(
     problems = {
         name: "This local input has no default or binding."
         for name in destination.inputs
-        if name in destination.vars and destination.vars[name].default is None and name not in route.inputs_from
+        if name in destination.vars and destination.vars[name].default is None and name not in transition.inputs_from
     }
-    for name, variable in source.meta.bindings_to_check(destination.inputs, route).items():
-        reason = _binding_problem(source.meta, destination, workflow_vars, extra_sources, name, variable)
+    for name, variable in source.meta.bindings_to_check(destination.inputs, transition.inputs_from).items():
+        reason = _binding_problem(source.meta, destination, workflow_vars, name, variable)
         if reason is not None:
             problems[name] = reason
 
@@ -302,8 +334,8 @@ def validate_transition(
         InvalidTransitionBinding(
             artifact_id=artifact.id,
             section_id=source.id,
-            field=field,
-            destination_id=route.id,
+            field=transition.field,
+            destination_id=transition.destination_id,
             input_name=name,
             reason=reason,
         )
@@ -316,7 +348,6 @@ def _binding_problem(
     source: VariableScopeMeta,
     destination: OperationMeta,
     workflow_vars: VariableDeclarations,
-    extra_sources: Mapping[VariableName, VariableTypeName],
     name: VariableName,
     variable: VariableName,
 ) -> str | None:
@@ -325,13 +356,21 @@ def _binding_problem(
     target = destination.vars.get(name, workflow_vars.get(name))
     if target is None:
         return "The destination operation or workflow must declare this input."
+    return _binding_source_problem(source, workflow_vars, variable, target.type.name)
+
+
+def _binding_source_problem(
+    source: VariableScopeMeta, workflow_vars: VariableDeclarations, variable: VariableName, expected: VariableTypeName
+) -> str | None:
     declared_here = source.vars.get(variable)
     declaration = workflow_vars.get(variable, declared_here)
-    source_type = declaration.type.name if declaration is not None else extra_sources.get(variable)
+    if declaration is not None and variable in source.extra_sources:
+        return f"Source `{variable}` names both a declared variable and an extra source."
+    source_type = declaration.type.name if declaration is not None else source.extra_sources.get(variable)
     if source_type is None:
         return f"Source `{variable}` is not visible in the source section."
-    if source_type != target.type.name:
-        return f"Source `{variable}` has type `{source_type}` but this input has type `{target.type.name}`."
+    if source_type != expected:
+        return f"Source `{variable}` has type `{source_type}` but this input has type `{expected}`."
     if declared_here is not None and not source.provides_value(variable):
         return f"Give `{variable}` a default or list it in the source section's `contract.inputs` and supply a value."
     return None
@@ -576,30 +615,25 @@ def _operation_entry_changes(
     return changes
 
 
+def _action_transitions(section: ArtifactSection) -> dict[SectionId, Transition]:
+    """Keep the first externally selectable route to each destination in declaration order."""
+    transitions: dict[SectionId, Transition] = {}
+    if isinstance(section.meta, OperationMeta):
+        for transition in section.meta.allowed_transitions:
+            if transition.inputs_from is None:
+                transitions.setdefault(transition.destination_id, transition)
+    return transitions
+
+
 @unwrap_to_error
 def _resolve_action_destination(
     artifact: Artifact, source: ArtifactSectionParts, target: ArtifactSectionParts
 ) -> Result[OperationMeta]:
-    operation = artifact.get_section(source.section_id).unwrap().meta
-    if (
-        target.artifact_id != source.artifact_id
-        or not isinstance(operation, OperationMeta)
-        or target.section_id not in operation.allowed_transitions
-    ):
+    section = artifact.get_section(source.section_id).unwrap()
+    transition = _action_transitions(section).get(target.section_id)
+    if target.artifact_id != source.artifact_id or transition is None:
         return Err([InvalidOperationTransition(operation_id=source.full_id, next_operation_id=target.full_id)])
-
-    return _action_destination_meta(artifact, source.section_id, target.section_id)
-
-
-@unwrap_to_error
-def _action_destination_meta(artifact: Artifact, source: SectionId, target: SectionId) -> Result[OperationMeta]:
-    destination = artifact.get_section(target).unwrap().meta
-    if not isinstance(destination, OperationMeta):
-        error = InvalidTransitionDestination(
-            artifact_id=artifact.id, section_id=source, field="goto", destination_id=target
-        )
-        return Err([error])
-    return Ok(destination)
+    return _transition_destination(artifact, source.section_id, transition)
 
 
 type ActionDestinations = dict[ArtifactSectionId, OperationMeta]
@@ -609,21 +643,21 @@ type ActionDestinations = dict[ArtifactSectionId, OperationMeta]
 def resolve_action_destinations(
     operation_id: ArtifactSectionId,
 ) -> Result[tuple[VariableDeclarations, ActionDestinations]]:
-    """Return workflow declarations and validated destinations in order of first goto.
+    """Return workflow declarations and externally selectable destinations in declaration order.
 
     Load the issuing operation's workflow in view mode through the bound artifact cache.
     """
     source = split_artifact_section_id(operation_id)
     assert source is not None
     artifact = caches.get().artifacts.load_for_view(source.artifact_id).unwrap()
-    operation = artifact.get_section(source.section_id).unwrap().meta
-    if not isinstance(operation, OperationMeta) or not operation.allowed_transitions:
+    transitions = _action_transitions(artifact.get_section(source.section_id).unwrap())
+    if not transitions:
         return Err([NoActionDestinations(artifact_id=artifact.id, section_id=source.section_id)])
 
     workflow_vars = _workflow_variables(artifact).unwrap()
     destinations: ActionDestinations = {}
-    for section_id in operation.allowed_transitions:
-        destination = _action_destination_meta(artifact, source.section_id, section_id).unwrap()
+    for section_id, transition in transitions.items():
+        destination = _transition_destination(artifact, source.section_id, transition).unwrap()
         destination.validate_variables(artifact.id, section_id, workflow_vars).unwrap()
         destinations[artifact_section_id(artifact.id, section_id)] = destination
     return Ok((workflow_vars, destinations))
@@ -729,13 +763,13 @@ def prepare_retry_assignments(unit: WorkUnit | None, assignments: Mapping[Variab
 def _validate_input_values(
     source: ArtifactSection,
     destination: OperationMeta,
-    transition: NamedTransition,
+    transition: Transition,
     sources: Set[VariableName],
     assigned_workflow_vars: Set[VariableName],
 ) -> Result[None]:
-    field, route = transition
+    assert transition.inputs_from is not None
     for name in destination.inputs:
-        variable = route.inputs_from.get(name)
+        variable = transition.inputs_from.get(name)
         if variable is None:
             if not destination.requires_assignment(name, assigned_workflow_vars):
                 continue
@@ -746,8 +780,8 @@ def _validate_input_values(
         missing = UnassignedTransitionSource(
             artifact_id=source.artifact_id,
             section_id=source.id,
-            field=field,
-            destination_id=route.id,
+            field=transition.field,
+            destination_id=transition.destination_id,
             input_name=name,
             variable_name=variable,
         )
@@ -760,12 +794,12 @@ def prepare_transition(
     artifact: Artifact,
     task: Task,
     visit: OperationVisit,
-    transition: NamedTransition,
+    transition: Transition,
     *,
     extra_sources: Mapping[VariableName, VariableValue[object]],
     workflow_updates: Mapping[VariableName, VariableValue[object]],
 ) -> Result[list[Change]]:
-    """Return changes for a validated transition without mutating the task or current visit.
+    """Return changes for a validated automatic transition without mutating the task or current visit.
 
     visit.operation_id must identify the source section passed to validate_transition.
     At workflow entry this is the primary workflow section.
@@ -774,12 +808,12 @@ def prepare_transition(
     the referenced extra sources with their declared types and validates the targets and types
     of workflow_updates. All bindings read the same pending updates.
     """
-    _, route = transition
+    assert transition.inputs_from is not None
     parts = split_artifact_section_id(visit.operation_id)
     assert parts is not None
     source = artifact.get_section(parts.section_id).unwrap()
     assert isinstance(source.meta, VariableScopeMeta)
-    destination = artifact.get_section(route.id).unwrap().meta
+    destination = artifact.get_section(transition.destination_id).unwrap().meta
     assert isinstance(destination, OperationMeta)
 
     # Read every binding from the same snapshot, including pending workflow assignments.
@@ -791,8 +825,8 @@ def prepare_transition(
     _validate_input_values(source, destination, transition, sources.keys(), assigned).unwrap()
 
     assignments = dict(workflow_updates)
-    assignments.update({name: sources[variable] for name, variable in route.inputs_from.items()})
-    operation_id = artifact_section_id(artifact.id, route.id)
+    assignments.update({name: sources[variable] for name, variable in transition.inputs_from.items()})
+    operation_id = artifact_section_id(artifact.id, transition.destination_id)
     return Ok(_operation_entry_changes(task.id, operation_id, destination, assignments))
 
 
@@ -807,14 +841,16 @@ def prepare_return_to_caller(
     """
     call = section.meta
     assert isinstance(call, WorkflowCallMeta)
-    route = call.next_operation_id
-    destination = artifact.get_section(route.id).unwrap().meta
+    [transition] = call.allowed_transitions
+    assert transition.inputs_from is not None
+    destination = artifact.get_section(transition.destination_id).unwrap().meta
     assert isinstance(destination, OperationMeta)
 
     targets = set(call.outputs_to.values())
     sources = task.variables.keys() | call.local_values(visit.variables).keys() | targets
     assigned = task.variables.keys() | (targets - call.vars.keys())
-    _validate_input_values(section, destination, ("next_operation_id", route), sources, assigned).unwrap()
+    _validate_input_values(section, destination, transition, sources, assigned).unwrap()
+    route = AutomaticTransition(id=transition.destination_id, inputs_from=transition.inputs_from)
     return Ok(ReturnToCaller(caller=visit, outputs_to=call.outputs_to, next_operation_id=route))
 
 
@@ -833,7 +869,9 @@ def prepare_workflow_return(caller: Task, return_to: ReturnToCaller, outputs: Va
     assert isinstance(section.meta, WorkflowCallMeta)
 
     # Bindings belong to the saved visit. Check them against the values and declarations available at finish.
-    call = section.meta.replace(outputs_to=return_to.outputs_to, next_operation_id=return_to.next_operation_id)
+    [continuation] = section.meta.allowed_transitions
+    transition = Transition.automatic(continuation.field, return_to.next_operation_id)
+    call = section.meta.replace(outputs_to=return_to.outputs_to, allowed_transitions=[transition])
     source = section.replace(meta=call)
     output_types = {name: value.type.name for name, value in outputs.items()}
     errors: EnvironmentErrors = list(
@@ -841,8 +879,7 @@ def prepare_workflow_return(caller: Task, return_to: ReturnToCaller, outputs: Va
     )
     if errors:
         return Err(errors)
-    transition = ("next_operation_id", call.next_operation_id)
-    validate_transition(artifact, source, transition, extra_sources={}).unwrap()
+    validate_transition(artifact, source, transition).unwrap()
 
     local_updates: VariableValues = {}
     workflow_updates: VariableValues = {}

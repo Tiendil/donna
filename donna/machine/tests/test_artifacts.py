@@ -89,6 +89,28 @@ class TestArtifactSectionMeta:
 
 
 class TestArtifact:
+    def test_model_validate__rejects_the_first_repeated_section_id(self) -> None:
+        names = ("alpha", "review", "note", "review", "alpha")
+        sections = [make.artifact_section(id=SectionId(name)) for name in names]
+
+        with pytest.raises(ValidationError) as caught:
+            Artifact(id=make.ARTIFACT_ID, sections=[make.artifact_section(primary=True), *sections])
+
+        [error] = caught.value.errors()
+        failure = error["ctx"]["error"]
+        assert isinstance(failure, FieldValidationError)
+        assert isinstance(failure.diagnostic, machine_errors.DuplicateSectionId)
+        assert failure.diagnostic.artifact_id == make.ARTIFACT_ID
+        assert failure.diagnostic.section_id == SectionId("review")
+
+    def test_model_validate__section_ids_are_case_sensitive(self) -> None:
+        first = make.artifact_section(id=SectionId("review"), primary=True)
+        second = make.artifact_section(id=SectionId("Review"))
+
+        artifact = Artifact(id=make.ARTIFACT_ID, sections=[first, second])
+
+        assert artifact.get_section(second.id).unwrap() == second
+
     def test_primary_section__returns_single_primary_section(self) -> None:
         primary = make.artifact_section(primary=True)
         secondary = make.artifact_section(id=make.SECONDARY_SECTION_ID)

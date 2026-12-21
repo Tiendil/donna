@@ -9,7 +9,7 @@ from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import SectionId
 from donna.machine.action_requests import ActionRequest
 from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta
-from donna.machine.operations import FsmMode, OperationConfig, OperationKind, OperationMeta
+from donna.machine.operations import FsmMode, OperationConfig, OperationKind, OperationMeta, Transition
 from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector
 from donna.workspaces import markdown
 
@@ -75,7 +75,10 @@ class RequestAction(MarkdownTailSectionMixin, OperationKind):
                 vars=request_config.vars,
                 inputs=request_config.contract.inputs,
                 referenced_variables=TaskVariableCollector.from_tokens(*tokens).names(),
-                allowed_transitions=TransitionCollector.from_tokens(*tokens).destinations(),
+                allowed_transitions=[
+                    Transition(destination_id=destination, field="goto", inputs_from=None)
+                    for destination in TransitionCollector.from_tokens(*tokens).destinations()
+                ],
             )
         )
 

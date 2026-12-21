@@ -161,6 +161,7 @@ Common fields:
 - `kind`: primitive path that tells Donna how to interpret the section. The H1 defaults to `donna.lib.workflow`; H2 sections default to `donna.lib.text`.
 - `fsm_mode` — Optional operation mode. Possible values are `start`, `normal`, and `final`. The default is `normal`. For `kind = "donna.lib.finish"`, the default and only allowed value is `final`.
 
+Section ids must be unique across the H1 and all H2 sections in one workflow, including unreachable text sections.
 Section ids and variable names are case-sensitive.
 Start each with an ASCII letter or underscore.
 The remaining characters can be ASCII letters, digits, underscores, hyphens or dots.
@@ -261,7 +262,7 @@ Standard operation kinds are:
 - `donna.lib.output`: add information to the command output, then continue automatically.
 - `donna.lib.finish`: add final information to the command output and finish the workflow task.
 
-`donna.lib.text` is not an operation. It can be used for unreachable notes in an artifact, but a reachable workflow section must be an operation or validation fails.
+Use `donna.lib.text` for notes. Keep text sections outside the workflow's entry point and transition destinations.
 
 ### Local Variables and Operation Inputs
 
@@ -330,7 +331,7 @@ Each `goto` declares an allowed transition from the current request action to th
 
 Rules:
 
-- A reachable `request_action` operation must contain at least one `goto`.
+- Every `request_action` operation must contain at least one `goto`.
 - `request_action` cannot use `fsm_mode = "final"`.
 - The next operation passed to `complete-action-request` must be one of the operation's declared `goto` targets.
 - Use explicit result-based choices in the text so the agent knows which transition to select.
@@ -636,25 +637,19 @@ Workflow completed. Report the files changed, verification performed, and remain
 
 ## Transitions And Validation
 
-Donna validates the reachable operation graph starting from the workflow start operation.
+Donna validates every operation, even if no path from the start operation reaches it.
+Each transition must lead to an existing H2 operation in the same workflow.
+Every non-final operation needs an outgoing transition. Final operations must have none.
 
-An operation is reachable when it is the start operation or it can be reached through outgoing transitions from another reachable operation.
-
-Outgoing transitions come from operation metadata:
+The operation kind determines which transitions it declares.
 
 - `request_action`: every `{{ donna.lib.goto("...") }}` in the analyzed request body.
 - `run_script`: `goto_on_success`, `goto_on_failure`, and all `goto_on_code` values.
 - `output` and `run_workflow` both use `next_operation_id`.
 - `finish`: no transitions.
 
-Validation rules for the reachable graph:
-
-- Every reachable section must exist.
-- Every reachable section must be an H2 operation.
-- Every reachable non-final operation must have at least one outgoing transition.
-- Every reachable final operation must have no outgoing transitions.
-
-Primitive-specific validation also runs for all sections.
+Donna checks the bindings of each automatic transition separately, even when several lead to the same operation.
+For action requests, the agent supplies the selected destination's required inputs at completion.
 Both `validate` and `run` check all workflows called through `run_workflow` before execution.
 Recursive calls are allowed. The workflow depth limit applies when Donna starts each child.
 
@@ -979,7 +974,7 @@ Before considering a workflow ready:
 2. The H1 summary explains the workflow outcome.
 3. Every operation H2 has a stable `id` and explicit `kind`.
 4. The start operation is intentional.
-5. Every non-final reachable operation has an outgoing transition.
+5. Every non-final operation has an outgoing transition.
 6. Every final operation is `donna.lib.finish` or has `fsm_mode = "final"` with no transitions.
 7. Every `request_action` gives the agent clear completion choices.
 8. Every `run_script` has success and failure routing.

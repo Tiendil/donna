@@ -21,10 +21,11 @@ from donna.machine.errors import RunWorkflowUnassignedInput
 from donna.machine.operations import (
     OperationConfig,
     OperationKind,
+    Transition,
     WorkflowCallMeta,
     prepare_return_to_caller,
     prepare_workflow_start,
-    validate_transition,
+    validate_operation_transitions,
     validate_workflow_call,
 )
 from donna.machine.tasks import Task, VariableValues, WorkUnit
@@ -71,26 +72,19 @@ class RunWorkflow(MarkdownTailSectionMixin, OperationKind):
                 vars=config.vars,
                 inputs=config.contract.inputs,
                 referenced_variables=TaskVariableCollector.from_tokens(*source.analysis_source.tokens).names(),
-                allowed_transitions=[config.next_operation_id.id],
+                allowed_transitions=[Transition.automatic("next_operation_id", config.next_operation_id)],
                 workflow_id=workflow_id,
                 inputs_from=config.inputs_from,
                 outputs_to=config.outputs_to,
-                next_operation_id=config.next_operation_id,
             )
         )
-
-    @unwrap_to_error
-    def validate_section(self, artifact: Artifact, section_id: SectionId) -> Result[None]:
-        section = artifact.get_section(section_id).unwrap()
-        meta = cast(WorkflowCallMeta, section.meta)
-        return validate_transition(artifact, section, ("next_operation_id", meta.next_operation_id), extra_sources={})
 
     @unwrap_to_error
     def execute_section(
         self, task: Task, unit: WorkUnit, artifact: Artifact, section_id: SectionId
     ) -> Result[list[Change]]:
-        self.validate_section(artifact, section_id).unwrap()
         section = artifact.get_section(section_id).unwrap()
+        validate_operation_transitions(artifact, section).unwrap()
         meta = cast(WorkflowCallMeta, section.meta)
         return_to = prepare_return_to_caller(artifact, section, task, unit.visit).unwrap()
         with error_scope(unit.visit.operation_id, environment=True):

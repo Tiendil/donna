@@ -7,9 +7,9 @@ from donna.domain.ids import VariableName
 from donna.machine.artifacts import Artifact, AutomaticTransition, VariableConfig
 from donna.machine.changes import ChangeAddWorkUnit
 from donna.machine.errors import InvalidTransitionBinding, UnassignedTransitionSource
-from donna.machine.operations import FsmMode, OperationMeta, WorkflowMeta
+from donna.machine.operations import FsmMode, OperationMeta, Transition, WorkflowMeta, validate_operation_transitions
 from donna.machine.tests import make as machine_make
-from donna.primitives.sections.output import Output, OutputConfig, OutputMeta, OutputMissingNextOperation
+from donna.primitives.sections.output import Output, OutputConfig, OutputMissingNextOperation
 from donna.primitives.tests import make
 from donna.workspaces.tests import make as workspace_make
 
@@ -21,9 +21,8 @@ def output_artifact(route: str | dict[str, object], message: VariableConfig) -> 
     source = machine_make.artifact_section(
         id=make.section_id("start"),
         description="Agent message",
-        meta=OutputMeta(
-            allowed_transitions=[machine_make.SECONDARY_SECTION_ID],
-            next_operation_id=AutomaticTransition.model_validate(route),
+        meta=OperationMeta(
+            allowed_transitions=[Transition.automatic("next_operation_id", AutomaticTransition.model_validate(route))]
         ),
     )
     destination = machine_make.artifact_section(
@@ -60,14 +59,17 @@ class TestOutput:
 
         assert result.is_ok()
         meta = result.unwrap()
-        assert isinstance(meta, OutputMeta)
+        assert isinstance(meta, OperationMeta)
         assert meta.fsm_mode == FsmMode.start
-        assert meta.next_operation_id is not None
-        assert meta.next_operation_id.id == make.section_id("next")
-        assert meta.next_operation_id.inputs_from == bindings
-        assert meta.allowed_transitions == [make.section_id("next")]
+        assert meta.allowed_transitions == [
+            Transition(
+                destination_id=make.section_id("next"),
+                field="next_operation_id",
+                inputs_from={VariableName(name): VariableName(source) for name, source in bindings.items()},
+            )
+        ]
 
-    def test_markdown_construct_meta__allows_missing_next_operation_for_validation(self) -> None:
+    def test_markdown_construct_meta__requires_next_operation(self) -> None:
         result = Output().markdown_construct_meta(
             artifact_id=machine_make.ARTIFACT_ID,
             source=workspace_make.section_source(),
@@ -78,33 +80,19 @@ class TestOutput:
             description="message",
         )
 
-        assert result.is_ok()
-        meta = result.unwrap()
-        assert isinstance(meta, OutputMeta)
-        assert meta.next_operation_id is None
-        assert meta.allowed_transitions == []
-
-    def test_validate_section__requires_next_operation(self) -> None:
-        artifact = machine_make.artifact(
-            [
-                machine_make.artifact_section(
-                    id=make.section_id("start"),
-                    kind=make.primitive_kind("donna.primitives.sections.text.Text"),
-                    meta=OutputMeta(allowed_transitions=[], next_operation_id=None),
-                )
-            ]
-        )
-
-        result = Output().validate_section(artifact, make.section_id("start"))
-
-        assert result.is_err()
-        assert isinstance(result.unwrap_err()[0], OutputMissingNextOperation)
+        [error] = result.unwrap_err()
+        assert isinstance(error, OutputMissingNextOperation)
+        assert error.artifact_id == machine_make.ARTIFACT_ID
+        assert error.section_id == make.section_id("start")
 
     @pytest.mark.parametrize("route", ["next", {"id": "next", "inputs_from": {"message": "stdout"}}])
-    def test_validate_section__rejects_missing_binding_or_script_stream(self, route: str | dict[str, object]) -> None:
+    def test_validate_operation_transitions__rejects_missing_binding_or_script_stream(
+        self, route: str | dict[str, object]
+    ) -> None:
         artifact = output_artifact(route, VariableConfig())
+        section = artifact.get_section(make.section_id("start")).unwrap()
 
-        [error] = Output().validate_section(artifact, make.section_id("start")).unwrap_err()
+        [error] = validate_operation_transitions(artifact, section).unwrap_err()
 
         assert isinstance(error, InvalidTransitionBinding)
         assert error.section_id == make.section_id("start")

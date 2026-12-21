@@ -10,7 +10,6 @@ from donna.domain.variable_types import BUILTIN_TYPES, DecimalType, IntegerType,
 from donna.machine.artifacts import ArtifactSection, AutomaticTransition
 from donna.machine.changes import ChangeAddWorkUnit
 from donna.machine.errors import (
-    ArtifactSectionNotFound,
     DuplicateVariableReference,
     InvalidTransitionBinding,
     InvalidTransitionDestination,
@@ -20,17 +19,15 @@ from donna.machine.errors import (
     UnknownVariableType,
     WorkflowSectionNotWorkflow,
 )
-from donna.machine.operations import FsmMode, OperationMeta, WorkflowMeta
+from donna.machine.operations import FsmMode, OperationMeta, Transition, WorkflowMeta
 from donna.machine.tests import make as machine_make
 from donna.primitives.artifacts.workflow import (
     FinalOperationHasTransitions,
     NoOutgoingTransitions,
-    SectionIsNotAnOperation,
     StartOperationMissing,
     UndeclaredWorkflowVariable,
     Workflow,
     WorkflowOutsideH1,
-    find_workflow_sections,
 )
 from donna.primitives.tests import make
 from donna.workspaces.errors import MarkdownInvalidSectionConfig
@@ -69,7 +66,7 @@ def workflow_section(meta: WorkflowMeta | None = None) -> ArtifactSection:
 def operation_section(
     *,
     id: SectionId,
-    transitions: list[SectionId] | None = None,
+    transitions: list[Transition] | None = None,
     fsm_mode: FsmMode = FsmMode.normal,
 ) -> ArtifactSection:
     return machine_make.artifact_section(
@@ -80,38 +77,6 @@ def operation_section(
             allowed_transitions=transitions or [],
         ),
     )
-
-
-class TestFindWorkflowSections:
-    def test_follows_operation_transitions_once(self) -> None:
-        artifact = machine_make.artifact(
-            [
-                operation_section(id=make.section_id("start"), transitions=[make.section_id("next")]),
-                operation_section(id=make.section_id("next"), transitions=[make.section_id("start")]),
-            ]
-        )
-
-        sections = find_workflow_sections(make.section_id("start"), artifact)
-
-        assert sections == {make.section_id("start"), make.section_id("next")}
-
-    def test_stops_at_missing_or_non_operation_sections(self) -> None:
-        artifact = machine_make.artifact(
-            [
-                operation_section(
-                    id=make.section_id("start"),
-                    transitions=[make.section_id("next"), make.section_id("other")],
-                ),
-                machine_make.artifact_section(
-                    id=make.section_id("next"),
-                    kind=make.primitive_kind("donna.primitives.sections.text.Text"),
-                ),
-            ]
-        )
-
-        sections = find_workflow_sections(make.section_id("start"), artifact)
-
-        assert sections == {make.section_id("start"), make.section_id("next"), make.section_id("other")}
 
 
 class TestWorkflowConfig:
@@ -474,17 +439,17 @@ class TestWorkflow:
         assert error.section_id == SectionId("unused")
         assert error.variable_name == VariableName(name)
 
-    def test_validate_transitions__ignores_unreachable_operations(self) -> None:
+    def test_validate_section__allows_cycles_and_text_notes(self) -> None:
         artifact = machine_make.artifact(
             [
                 workflow_section(),
-                operation_section(id=make.section_id("start"), transitions=[make.section_id("next")]),
-                operation_section(id=make.section_id("next"), fsm_mode=FsmMode.final),
-                operation_section(id=make.section_id("unused")),
+                operation_section(id=SectionId("start"), transitions=machine_make.goto_transitions(SectionId("next"))),
+                operation_section(id=SectionId("next"), transitions=machine_make.goto_transitions(SectionId("start"))),
+                machine_make.artifact_section(id=SectionId("note")),
             ]
         )
 
-        result = Workflow._validate_transitions(artifact, make.section_id("workflow"), make.section_id("start"))
+        result = Workflow().validate_section(artifact, SectionId("workflow"))
 
         assert result.is_ok()
 
@@ -553,71 +518,92 @@ class TestWorkflow:
         [error] = Workflow().validate_section(artifact, SectionId("workflow")).unwrap_err()
 
         assert isinstance(error, InvalidTransitionDestination)
+        assert error.artifact_id == artifact.id
         assert error.section_id == SectionId("workflow")
         assert error.field == "start_operation_id"
         assert error.destination_id == SectionId(target)
 
-    def test_validate_section__reports_non_operation_workflow_section(self) -> None:
+    @pytest.mark.parametrize("target", ["note", "missing"])
+    def test_validate_section__reports_a_custom_operation_field(self, target: str) -> None:
+        route = Transition(destination_id=SectionId(target), field="on_retry", inputs_from={})
         artifact = machine_make.artifact(
             [
                 workflow_section(),
-                operation_section(id=make.section_id("start"), transitions=[make.section_id("next")]),
-                machine_make.artifact_section(
-                    id=make.section_id("next"),
-                    kind=make.primitive_kind("donna.primitives.sections.text.Text"),
-                ),
+                operation_section(id=SectionId("start"), fsm_mode=FsmMode.final),
+                operation_section(id=SectionId("unused"), transitions=[route]),
+                machine_make.artifact_section(id=SectionId("note")),
             ]
         )
 
-        result = Workflow().validate_section(artifact, make.section_id("workflow"))
+        [error] = Workflow().validate_section(artifact, SectionId("workflow")).unwrap_err()
 
-        assert result.is_err()
-        assert isinstance(result.unwrap_err()[0], SectionIsNotAnOperation)
-
-    def test_validate_section__rejects_goto_to_the_workflow_header(self) -> None:
-        primary = workflow_section()
-        ask = operation_section(id=SectionId("start"), transitions=[primary.id])
-        artifact = machine_make.artifact([primary, ask])
-
-        [error] = Workflow().validate_section(artifact, primary.id).unwrap_err()
-
-        assert isinstance(error, SectionIsNotAnOperation)
-        assert error.workflow_section_id == primary.id
+        assert isinstance(error, InvalidTransitionDestination)
         assert error.artifact_id == artifact.id
+        assert error.section_id == SectionId("unused")
+        assert error.field == "on_retry"
+        assert error.destination_id == SectionId(target)
 
-    def test_validate_transitions__reports_missing_destination(self) -> None:
-        start = SectionId("start")
-        missing = SectionId("missing")
-        artifact = machine_make.artifact([workflow_section(), operation_section(id=start, transitions=[missing])])
+    @pytest.mark.parametrize("entry", ["start", "done"])
+    @pytest.mark.parametrize("target", ["missing", "note", "review"])
+    def test_validate_section__reports_invalid_goto_even_in_unreachable_actions(self, entry: str, target: str) -> None:
+        header = construct_workflow(f'start_operation_id = "{entry}"').unwrap()
+        invalid_goto = f"$$donna goto {target} donna$$"
+        sources = [
+            operation_source('id = "start"\nkind = "donna.lib.output"\nnext_operation_id = "verify"'),
+            operation_source(
+                'id = "verify"\nkind = "donna.lib.request_action"', f"$$donna goto done donna$$ or {invalid_goto}"
+            ),
+            operation_source('id = "done"\nkind = "donna.lib.finish"'),
+            operation_source('id = "note"'),
+        ]
+        operations = construct_sections_from_markdown(
+            machine_make.ARTIFACT_ID, sources, default_section_kind=make.primitive_kind("donna.lib.text")
+        ).unwrap()
+        artifact = machine_make.artifact([header, *operations])
 
-        [error] = Workflow._validate_transitions(artifact, SectionId("workflow"), start).unwrap_err()
+        [error] = Workflow().validate_section(artifact, header.id).unwrap_err()
 
-        assert isinstance(error, ArtifactSectionNotFound)
-        assert error.section_id == missing
+        assert isinstance(error, InvalidTransitionDestination)
+        assert error.artifact_id == artifact.id
+        assert error.section_id == SectionId("verify")
+        assert error.field == "goto"
+        assert error.destination_id == SectionId(target)
 
-    def test_validate_transitions__rejects_outgoing_transitions_on_final_operation(self) -> None:
-        start = SectionId("start")
-        final = operation_section(id=start, transitions=[start], fsm_mode=FsmMode.final)
-        artifact = machine_make.artifact([workflow_section(), final])
+    def test_validate_section__allows_action_inputs_to_be_supplied_at_completion(self) -> None:
+        header = construct_workflow("").unwrap()
+        sources = [
+            operation_source('id = "ask"\nkind = "donna.lib.request_action"', "$$donna goto done donna$$"),
+            operation_source('id = "done"\nkind = "donna.lib.finish"\n[vars.answer]\n[contract]\ninputs = ["answer"]'),
+        ]
+        operations = construct_sections_from_markdown(
+            machine_make.ARTIFACT_ID, sources, default_section_kind=make.primitive_kind("donna.lib.text")
+        ).unwrap()
+        artifact = machine_make.artifact([header, *operations])
 
-        [error] = Workflow._validate_transitions(artifact, SectionId("workflow"), start).unwrap_err()
+        assert Workflow().validate_section(artifact, header.id).is_ok()
+
+    def test_validate_section__rejects_outgoing_transitions_on_unreachable_final_operation(self) -> None:
+        start = operation_section(id=SectionId("start"), fsm_mode=FsmMode.final)
+        final = operation_section(
+            id=SectionId("unused"), transitions=machine_make.goto_transitions(start.id), fsm_mode=FsmMode.final
+        )
+        artifact = machine_make.artifact([workflow_section(), start, final])
+
+        [error] = Workflow().validate_section(artifact, SectionId("workflow")).unwrap_err()
 
         assert isinstance(error, FinalOperationHasTransitions)
-        assert error.workflow_section_id == start
+        assert error.workflow_section_id == final.id
 
-    def test_validate_transitions__stops_at_first_operation_without_outgoing_transitions(self) -> None:
-        start = SectionId("start")
-        destinations = [SectionId("right"), SectionId("left")]
+    def test_validate_section__rejects_unreachable_nonfinal_operation_without_transitions(self) -> None:
         artifact = machine_make.artifact(
             [
                 workflow_section(),
-                operation_section(id=start, transitions=destinations),
-                operation_section(id=SectionId("left")),
-                operation_section(id=SectionId("right")),
+                operation_section(id=SectionId("start"), fsm_mode=FsmMode.final),
+                operation_section(id=SectionId("unused")),
             ]
         )
 
-        [error] = Workflow._validate_transitions(artifact, SectionId("workflow"), start).unwrap_err()
+        [error] = Workflow().validate_section(artifact, SectionId("workflow")).unwrap_err()
 
         assert isinstance(error, NoOutgoingTransitions)
-        assert error.workflow_section_id == SectionId("left")
+        assert error.workflow_section_id == SectionId("unused")

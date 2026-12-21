@@ -39,7 +39,8 @@ class TestActionRequest:
         primary = make.artifact_section(primary=True, meta=WorkflowMeta(vars={x: VariableConfig(default="initial")}))
         done = make.artifact_section(id=SectionId("done"), meta=OperationMeta(allowed_transitions=[]))
         source = make.artifact_section(
-            id=SectionId("ask"), meta=OperationMeta(allowed_transitions=[make.SECONDARY_SECTION_ID, done.id])
+            id=SectionId("ask"),
+            meta=OperationMeta(allowed_transitions=make.goto_transitions(make.SECONDARY_SECTION_ID, done.id)),
         )
         destination = make.artifact_section(
             id=make.SECONDARY_SECTION_ID,
@@ -83,7 +84,8 @@ class TestActionRequest:
         primary = make.artifact_section(primary=True, meta=WorkflowMeta())
         first = make.artifact_section(id=SectionId("done"), meta=OperationMeta(allowed_transitions=[]))
         source = make.artifact_section(
-            id=SectionId("ask"), meta=OperationMeta(allowed_transitions=[first.id, make.SECONDARY_SECTION_ID])
+            id=SectionId("ask"),
+            meta=OperationMeta(allowed_transitions=make.goto_transitions(first.id, make.SECONDARY_SECTION_ID)),
         )
         invalid = OperationMeta(allowed_transitions=[], inputs=[VariableName("x")])
         last = make.artifact_section(id=make.SECONDARY_SECTION_ID, meta=invalid)

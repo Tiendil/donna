@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from donna.context.tests import make as context_make
 from donna.domain.ids import SectionId, VariableName
-from donna.machine.artifacts import Artifact, ArtifactSection, AutomaticTransition, VariableConfig
+from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
 from donna.machine.caches import caches
 from donna.machine.changes import ChangeStartWorkflow
 from donna.machine.errors import (
@@ -19,7 +19,13 @@ from donna.machine.errors import (
     RunWorkflowUnassignedInput,
     UnassignedTransitionSource,
 )
-from donna.machine.operations import OperationMeta, WorkflowCallMeta, WorkflowMeta
+from donna.machine.operations import (
+    OperationMeta,
+    Transition,
+    WorkflowCallMeta,
+    WorkflowMeta,
+    validate_operation_transitions,
+)
 from donna.machine.tasks import ReturnToCaller
 from donna.machine.tests import make as machine_make
 from donna.primitives.sections.run_workflow import RunWorkflow, RunWorkflowConfig, _workflow_inputs
@@ -95,13 +101,13 @@ class TestWorkflowInputs:
     @pytest.fixture
     def call(self) -> ArtifactSection:
         x, y = VariableName("x"), VariableName("y")
-        route = AutomaticTransition.model_validate("next")
         meta = WorkflowCallMeta(
             workflow_id=machine_make.ARTIFACT_ID,
             inputs_from={x: y, y: x},
             outputs_to={},
-            next_operation_id=route,
-            allowed_transitions=[route.id],
+            allowed_transitions=[
+                Transition(destination_id=SectionId("next"), field="next_operation_id", inputs_from={})
+            ],
         )
         return machine_make.artifact_section(id=SectionId("call"), meta=meta)
 
@@ -220,19 +226,20 @@ kind = "donna.lib.finish"
         assert task.variables == machine_make.variables(x="parent")
         assert unit.visit.variables == machine_make.variables(label="")
 
-    def test_validate_section__requires_destination_in_caller(self) -> None:
+    def test_validate_operation_transitions__requires_destination_in_caller(self) -> None:
         caller = _caller("./child.donna.md", next_operation_id="finish")
 
-        [error] = RunWorkflow().validate_section(caller, SectionId("call")).unwrap_err()
+        [error] = validate_operation_transitions(caller, caller.get_section(SectionId("call")).unwrap()).unwrap_err()
 
         assert isinstance(error, InvalidTransitionDestination)
+        assert error.section_id == SectionId("call")
         assert error.destination_id == "finish"
         assert error.field == "next_operation_id"
 
-    def test_validate_section__rejects_required_local_destination_input(self) -> None:
+    def test_validate_operation_transitions__rejects_required_local_destination_input(self) -> None:
         caller = _caller("./child.donna.md", required_local=True)
 
-        [error] = RunWorkflow().validate_section(caller, SectionId("call")).unwrap_err()
+        [error] = validate_operation_transitions(caller, caller.get_section(SectionId("call")).unwrap()).unwrap_err()
 
         assert isinstance(error, InvalidTransitionBinding)
         assert error.input_name == "y"
@@ -241,7 +248,7 @@ kind = "donna.lib.finish"
     def test_execute_section__checks_unassigned_workflow_input_before_start(self) -> None:
         unit = machine_make.work_unit(operation_id=make.operation_id("call"))
         caller = _caller("./child.donna.md")
-        assert RunWorkflow().validate_section(caller, SectionId("call")).is_ok()
+        assert validate_operation_transitions(caller, caller.get_section(SectionId("call")).unwrap()).is_ok()
 
         result = RunWorkflow().execute_section(machine_make.task(), unit, caller, SectionId("call"))
 
@@ -250,14 +257,14 @@ kind = "donna.lib.finish"
         assert error.variable_name == "x"
         assert error.field == "next_operation_id"
 
-    def test_validate_section__rejects_a_local_without_a_value_or_output_binding(self) -> None:
+    def test_validate_operation_transitions__rejects_a_local_without_a_value_or_output_binding(self) -> None:
         caller = _caller(
             "./child.donna.md",
             vars={"local": {}},
             next_operation_id={"id": "next", "inputs_from": {"y": "local"}},
         )
 
-        [error] = RunWorkflow().validate_section(caller, SectionId("call")).unwrap_err()
+        [error] = validate_operation_transitions(caller, caller.get_section(SectionId("call")).unwrap()).unwrap_err()
 
         assert isinstance(error, InvalidTransitionBinding)
         assert error.input_name == "y"

@@ -18,6 +18,7 @@ from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
 from donna.machine.state import ConsistentState, MutableState
 from donna.machine.tasks import OperationVisit, ReturnToCli, Task, WorkUnit
+from donna.machine.tests import make as machine_make
 from donna.primitives.sections import FinishWorkflow
 from donna.runtime import sessions
 from donna.runtime.tests import make
@@ -71,7 +72,7 @@ def _operation_section(
     *,
     id: SectionId,
     primary: bool = False,
-    allowed_transitions: list[SectionId] | None = None,
+    destinations: list[SectionId] | None = None,
 ) -> ArtifactSection:
     return ArtifactSection(
         id=id,
@@ -80,7 +81,7 @@ def _operation_section(
         title=f"Operation {id}",
         description=f"Description for {id}",
         primary=primary,
-        meta=OperationMeta(allowed_transitions=allowed_transitions or []),
+        meta=OperationMeta(allowed_transitions=machine_make.goto_transitions(*(destinations or []))),
     )
 
 
@@ -88,7 +89,7 @@ def _artifact() -> Artifact:
     return Artifact(
         id=ARTIFACT_ID,
         sections=[
-            _operation_section(id=START_SECTION_ID, primary=True, allowed_transitions=[NEXT_SECTION_ID]),
+            _operation_section(id=START_SECTION_ID, primary=True, destinations=[NEXT_SECTION_ID]),
             _operation_section(id=NEXT_SECTION_ID),
             _operation_section(id=OTHER_SECTION_ID),
         ],
@@ -411,7 +412,7 @@ class TestStartWorkflow:
         x = VariableName("x")
         meta = WorkflowMeta(vars={x: VariableConfig()}, inputs=[x])
         primary = _operation_section(id=SectionId("primary"), primary=True).replace(meta=meta)
-        ask = _operation_section(id=START_SECTION_ID, allowed_transitions=[NEXT_SECTION_ID])
+        ask = _operation_section(id=START_SECTION_ID, destinations=[NEXT_SECTION_ID])
         return make.RuntimeServices(
             state=MutableState.build().freeze(),
             artifact=Artifact(id=ARTIFACT_ID, sections=[primary, ask, _operation_section(id=NEXT_SECTION_ID)]),
@@ -511,7 +512,7 @@ class TestCompleteActionRequest:
             last_id=4,
         )
         primary = _operation_section(id=OTHER_SECTION_ID, primary=True).replace(meta=WorkflowMeta())
-        ask = _operation_section(id=START_SECTION_ID, allowed_transitions=[NEXT_SECTION_ID])
+        ask = _operation_section(id=START_SECTION_ID, destinations=[NEXT_SECTION_ID])
         services = make.RuntimeServices(
             state=state.freeze(),
             artifact=Artifact(id=ARTIFACT_ID, sections=[primary, ask, _operation_section(id=NEXT_SECTION_ID)]),

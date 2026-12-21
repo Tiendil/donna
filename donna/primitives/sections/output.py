@@ -12,8 +12,9 @@ from donna.machine.operations import (
     OperationConfig,
     OperationKind,
     OperationMeta,
+    Transition,
     prepare_transition,
-    validate_transition,
+    validate_operation_transitions,
 )
 from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector
 from donna.workspaces import markdown
@@ -35,10 +36,6 @@ class OutputConfig(OperationConfig):
     next_operation_id: AutomaticTransition | None = None
 
 
-class OutputMeta(OperationMeta):
-    next_operation_id: AutomaticTransition | None = None
-
-
 class Output(MarkdownTailSectionMixin, OperationKind):
     config_class: ClassVar[type[OutputConfig]] = OutputConfig
 
@@ -52,15 +49,16 @@ class Output(MarkdownTailSectionMixin, OperationKind):
     ) -> Result[ArtifactSectionMeta]:
         output_config = cast(OutputConfig, section_config)
         route = output_config.next_operation_id
+        if route is None:
+            return Err([OutputMissingNextOperation(artifact_id=artifact_id, section_id=output_config.id)])
 
         return Ok(
-            OutputMeta(
+            OperationMeta(
                 fsm_mode=output_config.fsm_mode,
                 vars=output_config.vars,
                 inputs=output_config.contract.inputs,
                 referenced_variables=TaskVariableCollector.from_tokens(*source.analysis_source.tokens).names(),
-                allowed_transitions=[route.id] if route is not None else [],
-                next_operation_id=route,
+                allowed_transitions=[Transition.automatic("next_operation_id", route)],
             )
         )
 
@@ -68,15 +66,15 @@ class Output(MarkdownTailSectionMixin, OperationKind):
     def execute_section(
         self, task: "Task", unit: "WorkUnit", artifact: Artifact, section_id: SectionId
     ) -> Result[list["Change"]]:
-        self.validate_section(artifact, section_id).unwrap()
         operation = artifact.get_section(section_id).unwrap()
-        meta = cast(OutputMeta, operation.meta)
-        assert meta.next_operation_id is not None
+        validate_operation_transitions(artifact, operation).unwrap()
+        meta = cast(OperationMeta, operation.meta)
+        [transition] = meta.allowed_transitions
         changes = prepare_transition(
             artifact,
             task,
             unit.visit,
-            ("next_operation_id", meta.next_operation_id),
+            transition,
             extra_sources={},
             workflow_updates={},
         ).unwrap()
@@ -85,13 +83,3 @@ class Output(MarkdownTailSectionMixin, OperationKind):
         output.get().emit([info]).unwrap()
 
         return Ok(changes)
-
-    @unwrap_to_error
-    def validate_section(self, artifact: Artifact, section_id: SectionId) -> Result[None]:
-        section = artifact.get_section(section_id).unwrap()
-        meta = cast(OutputMeta, section.meta)
-
-        if meta.next_operation_id is None:
-            return Err([OutputMissingNextOperation(artifact_id=artifact.id, section_id=section_id)])
-
-        return validate_transition(artifact, section, ("next_operation_id", meta.next_operation_id), extra_sources={})

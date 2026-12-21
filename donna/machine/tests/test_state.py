@@ -157,7 +157,8 @@ class TestBaseState:
     def details_artifact(self) -> Artifact:
         primary = make.artifact_section(primary=True, meta=WorkflowMeta())
         source = make.artifact_section(
-            id=SectionId("ask"), meta=OperationMeta(allowed_transitions=[make.SECONDARY_SECTION_ID])
+            id=SectionId("ask"),
+            meta=OperationMeta(allowed_transitions=make.goto_transitions(make.SECONDARY_SECTION_ID)),
         )
         target = make.artifact_section(id=make.SECONDARY_SECTION_ID, meta=OperationMeta(allowed_transitions=[]))
         return make.artifact([primary, source, target])
@@ -284,7 +285,8 @@ class TestMutableState:
             primary=True, meta=WorkflowMeta(vars={VariableName("result"): VariableConfig()})
         )
         source = make.artifact_section(
-            id=SectionId("ask"), meta=OperationMeta(allowed_transitions=[make.SECONDARY_SECTION_ID])
+            id=SectionId("ask"),
+            meta=OperationMeta(allowed_transitions=make.goto_transitions(make.SECONDARY_SECTION_ID)),
         )
         destination = make.artifact_section(
             id=make.SECONDARY_SECTION_ID,

@@ -1,5 +1,5 @@
 import uuid
-from typing import ClassVar, Protocol, cast
+from typing import ClassVar, Never, Protocol, cast
 
 from llm_tool_cli.core.errors import EnvironmentErrors, error_scope
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
@@ -211,8 +211,17 @@ def construct_artifact_from_markdown_source(  # noqa: CCR001
         sections=original_sections[1:],
         default_section_kind=default_section_kind,
     ).unwrap()
-    sections = [primary_section, *sections]
-    return Ok(Artifact(id=artifact_id, sections=sections))
+
+    def unexpected_artifact_error(field: str, reason: str) -> Never:
+        # The artifact ID and individual sections have already passed validation.
+        raise world_errors.InternalError(f"Invalid `{field}` while assembling `{artifact_id}`. {reason}")
+
+    return validate_model(
+        Artifact,
+        {"id": artifact_id, "sections": [primary_section, *sections]},
+        root_field="sections",
+        fallback=unexpected_artifact_error,
+    )
 
 
 @unwrap_to_error

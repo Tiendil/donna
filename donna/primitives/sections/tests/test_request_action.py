@@ -3,7 +3,7 @@ from pydantic import ValidationError
 
 from donna.domain.errors import InvalidIdentifier
 from donna.machine.changes import ChangeAddActionRequest
-from donna.machine.operations import FsmMode, OperationMeta
+from donna.machine.operations import FsmMode, OperationMeta, Transition
 from donna.machine.tests import make as machine_make
 from donna.primitives.sections.request_action import RequestAction, RequestActionConfig, TransitionCollector
 from donna.primitives.tests import make
@@ -81,7 +81,9 @@ class TestRequestAction:
         assert result.is_ok()
         meta = result.unwrap()
         assert isinstance(meta, OperationMeta)
-        assert meta.allowed_transitions == [make.section_id("next")]
+        assert meta.allowed_transitions == [
+            Transition(destination_id=make.section_id("next"), field="goto", inputs_from=None)
+        ]
 
     def test_execute_section__adds_action_request_for_current_operation(self) -> None:
         artifact = machine_make.artifact(
@@ -91,7 +93,7 @@ class TestRequestAction:
                     kind=make.primitive_kind("donna.primitives.sections.request_action.RequestAction"),
                     title="Ask agent",
                     description="Do the work",
-                    meta=OperationMeta(fsm_mode=FsmMode.normal, allowed_transitions=[make.section_id("next")]),
+                    meta=OperationMeta(allowed_transitions=machine_make.goto_transitions(make.section_id("next"))),
                 )
             ]
         )

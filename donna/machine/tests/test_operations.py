@@ -45,15 +45,17 @@ from donna.machine.operations import (
     FsmMode,
     OperationConfig,
     OperationMeta,
+    Transition,
     VariableScopeMeta,
     WorkflowCallMeta,
     WorkflowMeta,
-    _action_destination_meta,
+    _action_transitions,
     _operation_entry_changes,
     _parse_input,
     _parse_operation_inputs,
     _queue_workflow_calls,
     _resolve_action_destination,
+    _transition_destination,
     _workflow_input_errors,
     _workflow_output_errors,
     get_workflow_meta,
@@ -65,6 +67,7 @@ from donna.machine.operations import (
     prepare_workflow_start,
     resolve_action_destinations,
     validate_artifacts,
+    validate_operation_transitions,
     validate_transition,
     validate_workflow_call,
     variable_defaults,
@@ -89,6 +92,10 @@ def section_parts(section: str, artifact_id: ArtifactId = make.ARTIFACT_ID) -> A
     return parts
 
 
+class _SourceMeta(OperationMeta):
+    extra_sources = {VariableName("generated"): StringType.name}
+
+
 def transition_artifact(*inputs: str) -> Artifact:
     workflow = make.artifact_section(
         primary=True,
@@ -104,8 +111,8 @@ def transition_artifact(*inputs: str) -> Artifact:
     )
     source = make.artifact_section(
         id=SectionId("start"),
-        meta=OperationMeta(
-            allowed_transitions=[make.SECONDARY_SECTION_ID],
+        meta=_SourceMeta(
+            allowed_transitions=make.goto_transitions(make.SECONDARY_SECTION_ID),
             inputs=[VariableName("incoming")],
             vars={
                 VariableName("incoming"): VariableConfig(),
@@ -131,6 +138,23 @@ def transition_artifact(*inputs: str) -> Artifact:
     return make.artifact([workflow, source, destination])
 
 
+class TestTransition:
+    def test_automatic__keeps_the_field_destination_and_bindings(self) -> None:
+        bindings = {VariableName("message"): VariableName("report")}
+        route = AutomaticTransition(id=make.SECONDARY_SECTION_ID, inputs_from=bindings)
+
+        assert Transition.automatic("next_operation_id", route) == Transition(
+            destination_id=make.SECONDARY_SECTION_ID, field="next_operation_id", inputs_from=bindings
+        )
+
+    def test_model_validate__requires_explicit_input_mode(self) -> None:
+        with pytest.raises(ValidationError) as caught:
+            Transition.model_validate({"destination_id": "next", "field": "goto"})
+
+        [error] = caught.value.errors()
+        assert error["loc"] == ("inputs_from",)
+
+
 class TestVariableScopeMeta:
     def test_provides_value__requires_a_default_or_input(self) -> None:
         supplied, defaulted, absent = map(VariableName, ("supplied", "defaulted", "absent"))
@@ -146,9 +170,9 @@ class TestVariableScopeMeta:
     def test_bindings_to_check__only_includes_explicit_bindings(self) -> None:
         report, message = VariableName("report"), VariableName("message")
         scope = VariableScopeMeta(vars={report: VariableConfig()})
-        route = AutomaticTransition(id=make.SECONDARY_SECTION_ID, inputs_from={message: report})
+        bindings = {message: report}
 
-        assert scope.bindings_to_check([report, message], route) == {message: report}
+        assert scope.bindings_to_check([report, message], bindings) == {message: report}
 
     def test_local_values__ignores_declarations_and_visit_values(self) -> None:
         scope = VariableScopeMeta(vars={VariableName("label"): VariableConfig(default="default")})
@@ -168,15 +192,15 @@ class TestWorkflowMeta:
 
         assert list(meta.required_inputs()) == [(z, count), (x, text)]
 
-    def test_bindings_to_check__adds_only_implicit_workflow_reads_without_changing_the_route(self) -> None:
+    def test_bindings_to_check__adds_implicit_workflow_reads_without_changing_explicit_bindings(self) -> None:
         report, summary = VariableName("report"), VariableName("summary")
         workflow = WorkflowMeta(vars={report: VariableConfig(), summary: VariableConfig()})
-        route = AutomaticTransition(id=make.SECONDARY_SECTION_ID, inputs_from={summary: report})
+        explicit = {summary: report}
 
-        bindings = workflow.bindings_to_check([report, summary, VariableName("local")], route)
+        bindings = workflow.bindings_to_check([report, summary, VariableName("local")], explicit)
 
         assert bindings == {report: report, summary: report}
-        assert route.inputs_from == {summary: report}
+        assert explicit == {summary: report}
 
     def test_output_declarations__yields_only_outputs_in_contract_order(self) -> None:
         x, y, z = map(VariableName, "xyz")
@@ -457,8 +481,7 @@ def _call(
         inputs_from={VariableName(key): VariableName(value) for key, value in (inputs_from or {}).items()},
         outputs_to={VariableName(key): VariableName(value) for key, value in outputs_to.items()},
         vars={VariableName("local"): VariableConfig(), VariableName("label"): VariableConfig(default="default")},
-        next_operation_id=route,
-        allowed_transitions=[route.id],
+        allowed_transitions=[Transition.automatic("next_operation_id", route)],
     )
     return make.artifact_section(id=SectionId(name), artifact_id=owner, meta=meta)
 
@@ -469,6 +492,25 @@ def _child(meta: WorkflowMeta | None, *operations: ArtifactSection) -> Artifact:
 
 
 class TestWorkflowCallMeta:
+    @pytest.mark.parametrize(
+        "routes",
+        [
+            [],
+            [
+                Transition(destination_id=SectionId("next"), field="then", inputs_from={}),
+                Transition(destination_id=SectionId("other"), field="otherwise", inputs_from={}),
+            ],
+            [Transition(destination_id=SectionId("next"), field="then", inputs_from=None)],
+        ],
+        ids=["empty", "multiple", "external"],
+    )
+    def test_validate_continuation__requires_one_automatic_route(self, routes: list[Transition]) -> None:
+        with pytest.raises(ValidationError) as caught:
+            WorkflowCallMeta(workflow_id=_CHILD_ID, inputs_from={}, outputs_to={}, allowed_transitions=routes)
+
+        [error] = caught.value.errors()
+        assert error["loc"] == ("allowed_transitions",)
+
     def test_can_supply_child_input__accepts_workflow_values_and_initialized_locals_only(self) -> None:
         local = VariableName("local")
         call = _call("call", outputs_to={"result": "local"}).meta
@@ -686,8 +728,12 @@ class TestPrepareReturnToCaller:
 
 
 class TestPrepareWorkflowReturn:
-    def test_rechecks_that_saved_bindings_supply_the_local_used_by_the_transition(self) -> None:
-        artifact = _return_artifact()
+    def test_rechecks_saved_bindings_and_destination_under_the_callers_current_field(self) -> None:
+        primary, call, destination = _return_artifact().sections
+        assert isinstance(call.meta, WorkflowCallMeta)
+        current = Transition(destination_id=call.id, field="then", inputs_from={})
+        call = call.replace(meta=call.meta.replace(allowed_transitions=[current]))
+        artifact = make.artifact([primary, call, destination])
         unit = make.work_unit(operation_id=artifact_section_id(artifact.id, "call"))
         saved = ReturnToCaller(
             caller=unit.visit,
@@ -701,6 +747,8 @@ class TestPrepareWorkflowReturn:
         assert isinstance(error, InvalidTransitionBinding)
         assert error.input_name == "copy"
         assert error.section_id == "call"
+        assert error.field == "then"
+        assert error.destination_id == saved.next_operation_id.id
 
     def test_reads_saved_bindings_from_the_same_snapshot_before_overwriting_the_workflow_value(self) -> None:
         artifact = _return_artifact()
@@ -872,6 +920,31 @@ class TestPrepareWorkflowStart:
 
 
 class TestValidateTransition:
+    @pytest.mark.parametrize("scope", ["operation", "workflow"])
+    def test_rejects_an_extra_source_that_shares_a_variable_name(self, scope: str) -> None:
+        name = VariableName("generated")
+        declarations = {name: VariableConfig(default="ready")}
+        route = Transition(
+            destination_id=make.SECONDARY_SECTION_ID, field="then", inputs_from={VariableName("message"): name}
+        )
+        workflow = make.artifact_section(
+            primary=True, meta=WorkflowMeta(vars=declarations if scope == "workflow" else {})
+        )
+        source = make.artifact_section(
+            id=SectionId("start"),
+            meta=_SourceMeta(allowed_transitions=[route], vars=declarations if scope == "operation" else {}),
+        )
+        destination = transition_artifact("message").get_section(route.destination_id).unwrap()
+        artifact = make.artifact([workflow, source, destination])
+
+        [error] = validate_transition(artifact, source, route).unwrap_err()
+
+        assert isinstance(error, InvalidTransitionBinding)
+        assert error.section_id == source.id
+        assert error.field == route.field
+        assert error.destination_id == destination.id
+        assert error.input_name == VariableName("message")
+
     def test_workflow_entry_accepts_inputs_and_defaults_before_values_are_known(self) -> None:
         artifact = transition_artifact("message", "pending", "requested", "report")
         route = AutomaticTransition.model_validate(
@@ -879,7 +952,7 @@ class TestValidateTransition:
         )
 
         result = validate_transition(
-            artifact, artifact.primary_section().unwrap(), ("start_operation_id", route), extra_sources={}
+            artifact, artifact.primary_section().unwrap(), Transition.automatic("start_operation_id", route)
         )
 
         assert result.is_ok()
@@ -901,7 +974,7 @@ class TestValidateTransition:
         route = AutomaticTransition.model_validate({"id": "next", "inputs_from": bindings})
 
         [error] = validate_transition(
-            artifact, artifact.primary_section().unwrap(), ("start_operation_id", route), extra_sources={}
+            artifact, artifact.primary_section().unwrap(), Transition.automatic("start_operation_id", route)
         ).unwrap_err()
 
         assert isinstance(error, InvalidTransitionBinding)
@@ -914,9 +987,9 @@ class TestValidateTransition:
     def test_requires_an_operation_in_the_artifact(self, destination: str) -> None:
         artifact = transition_artifact()
         source = artifact.get_section(SectionId("start")).unwrap()
-        transition = ("goto_on_code.124", AutomaticTransition.model_validate(destination))
+        transition = Transition(destination_id=SectionId(destination), field="goto_on_code.124", inputs_from={})
 
-        [error] = validate_transition(artifact, source, transition, extra_sources={}).unwrap_err()
+        [error] = validate_transition(artifact, source, transition).unwrap_err()
 
         assert isinstance(error, InvalidTransitionDestination)
         assert error.artifact_id == artifact.id
@@ -932,9 +1005,7 @@ class TestValidateTransition:
             {"id": "next", "inputs_from": {"message": name, "attempt": "count"}}
         )
 
-        result = validate_transition(
-            artifact, source, ("goto", route), extra_sources={VariableName("generated"): StringType.name}
-        )
+        result = validate_transition(artifact, source, Transition.automatic("goto", route))
 
         assert result.is_ok()
 
@@ -955,7 +1026,7 @@ class TestValidateTransition:
         source = artifact.get_section(SectionId("start")).unwrap()
         route = AutomaticTransition.model_validate({"id": "next", "inputs_from": bindings})
 
-        [error] = validate_transition(artifact, source, ("goto", route), extra_sources={}).unwrap_err()
+        [error] = validate_transition(artifact, source, Transition.automatic("goto", route)).unwrap_err()
 
         assert isinstance(error, InvalidTransitionBinding)
         assert error.artifact_id == artifact.id
@@ -964,6 +1035,23 @@ class TestValidateTransition:
         assert error.field == "goto"
         assert error.input_name == VariableName(invalid)
         assert error.reason
+
+
+class TestValidateOperationTransitions:
+    def test_only_external_transitions_can_defer_a_required_local_input(self) -> None:
+        primary, source, destination = transition_artifact("message").sections
+        external = Transition(destination_id=make.SECONDARY_SECTION_ID, field="choose", inputs_from=None)
+        automatic = Transition(destination_id=make.SECONDARY_SECTION_ID, field="on_timeout", inputs_from={})
+        source = source.replace(meta=OperationMeta(allowed_transitions=[external, automatic]))
+        artifact = make.artifact([primary, source, destination])
+
+        [error] = validate_operation_transitions(artifact, source).unwrap_err()
+
+        assert isinstance(error, InvalidTransitionBinding)
+        assert error.section_id == source.id
+        assert error.field == "on_timeout"
+        assert error.destination_id == make.SECONDARY_SECTION_ID
+        assert error.input_name == VariableName("message")
 
 
 class TestOperationEntryChanges:
@@ -983,6 +1071,20 @@ class TestOperationEntryChanges:
 
 
 class TestPrepareActionTransition:
+    def test_rejects_an_automatic_destination_even_without_bindings(self) -> None:
+        primary, source, target = transition_artifact().sections
+        route = Transition(destination_id=target.id, field="goto", inputs_from={})
+        source = source.replace(meta=OperationMeta(allowed_transitions=[route]))
+        artifact = make.artifact([primary, source, target])
+        operation_id = artifact_section_id(artifact.id, source.id)
+
+        with services_scope(MachineServices(artifact=artifact)):
+            result = prepare_action_transition(make.task(), operation_id, make.SECONDARY_OPERATION_ID, {})
+
+        assert result.unwrap_err() == [
+            InvalidOperationTransition(operation_id=operation_id, next_operation_id=make.SECONDARY_OPERATION_ID)
+        ]
+
     def test_prepares_typed_inputs_without_mutating_the_task(self) -> None:
         artifact = transition_artifact("report", "attempt")
         source = artifact_section_id(artifact.id, "start")
@@ -1079,6 +1181,17 @@ class TestPrepareRetryAssignments:
         assert result.unwrap_err() == [failure]
 
 
+class TestActionTransitions:
+    def test_keeps_the_first_external_route_for_a_repeated_destination(self) -> None:
+        target = make.SECONDARY_SECTION_ID
+        automatic = Transition(destination_id=target, field="on_timeout", inputs_from={})
+        first = Transition(destination_id=target, field="choose", inputs_from=None)
+        repeated = Transition(destination_id=target, field="retry", inputs_from=None)
+        section = make.artifact_section(meta=OperationMeta(allowed_transitions=[automatic, first, repeated]))
+
+        assert _action_transitions(section) == {target: first}
+
+
 class TestResolveActionDestination:
     def test_returns_the_allowed_operation_metadata(self) -> None:
         artifact = transition_artifact("message")
@@ -1104,58 +1217,68 @@ class TestResolveActionDestination:
             InvalidOperationTransition(operation_id=source.full_id, next_operation_id=target.full_id)
         ]
 
-    @pytest.mark.parametrize("missing", ["start", "next"])
-    def test_propagates_missing_section(self, missing: str) -> None:
-        artifact = transition_artifact()
-        remaining = [section for section in artifact.sections if section.id != missing]
+    def test_propagates_missing_source_section(self) -> None:
+        primary, _, target = transition_artifact().sections
+        artifact = make.artifact([primary, target])
 
-        result = _resolve_action_destination(make.artifact(remaining), section_parts("start"), section_parts("next"))
+        result = _resolve_action_destination(artifact, section_parts("start"), section_parts("next"))
 
-        assert result.unwrap_err() == [ArtifactSectionNotFound(artifact_id=artifact.id, section_id=SectionId(missing))]
+        assert result.unwrap_err() == [ArtifactSectionNotFound(artifact_id=artifact.id, section_id=SectionId("start"))]
+
+    def test_reports_the_field_of_a_missing_external_destination(self) -> None:
+        primary, source, target = transition_artifact().sections
+        route = Transition(destination_id=target.id, field="choose", inputs_from=None)
+        source = source.replace(meta=OperationMeta(allowed_transitions=[route]))
+        artifact = make.artifact([primary, source])
+
+        result = _resolve_action_destination(artifact, section_parts("start"), section_parts("next"))
+
+        assert result.unwrap_err() == [
+            InvalidTransitionDestination(
+                artifact_id=artifact.id, section_id=source.id, field="choose", destination_id=target.id
+            )
+        ]
 
 
-class TestActionDestinationMeta:
+class TestTransitionDestination:
     def test_returns_the_destinations_contract(self) -> None:
         artifact = transition_artifact("message")
         destination = make.SECONDARY_SECTION_ID
 
-        result = _action_destination_meta(artifact, SectionId("start"), destination)
+        route = Transition(destination_id=destination, field="goto", inputs_from=None)
+        result = _transition_destination(artifact, SectionId("start"), route)
 
         assert result.unwrap() == artifact.get_section(destination).unwrap().meta
 
-    def test_propagates_missing_destination(self) -> None:
+    @pytest.mark.parametrize("target", ["missing", "workflow"])
+    def test_identifies_the_source_of_an_invalid_destination(self, target: str) -> None:
         artifact = transition_artifact()
-        missing = SectionId("missing")
+        route = Transition(destination_id=SectionId(target), field="on_timeout", inputs_from={})
 
-        result = _action_destination_meta(artifact, SectionId("start"), missing)
-
-        assert result.unwrap_err() == [ArtifactSectionNotFound(artifact_id=artifact.id, section_id=missing)]
-
-    def test_rejects_an_allowed_destination_that_is_not_an_operation(self) -> None:
-        source = make.artifact_section(
-            primary=True, meta=OperationMeta(allowed_transitions=[make.SECONDARY_SECTION_ID])
-        )
-        target = make.artifact_section(id=make.SECONDARY_SECTION_ID)
-
-        artifact = make.artifact([source, target])
-        result = _action_destination_meta(artifact, source.id, target.id)
+        result = _transition_destination(artifact, SectionId("start"), route)
 
         [error] = result.unwrap_err()
         assert isinstance(error, InvalidTransitionDestination)
         assert error.artifact_id == make.ARTIFACT_ID
-        assert error.section_id == source.id
-        assert error.destination_id == target.id
-        assert error.field == "goto"
+        assert error.section_id == SectionId("start")
+        assert error.destination_id == SectionId(target)
+        assert error.field == "on_timeout"
 
 
 class TestResolveActionDestinations:
-    def test_returns_workflow_declarations_and_destination_metadata_in_goto_order(self) -> None:
+    def test_returns_workflow_declarations_and_only_external_destinations_in_order(self) -> None:
         artifact = transition_artifact("report", "attempt")
         primary, source, target = artifact.sections
         assert isinstance(primary.meta, WorkflowMeta)
         second = make.artifact_section(id=SectionId("after"), meta=OperationMeta(allowed_transitions=[]))
-        source = source.replace(meta=OperationMeta(allowed_transitions=[target.id, second.id]))
-        workflow = make.artifact([primary, source, second, target])
+        automatic = make.artifact_section(id=SectionId("auto"), meta=OperationMeta(allowed_transitions=[]))
+        transitions = [
+            Transition(destination_id=target.id, field="choose", inputs_from=None),
+            Transition(destination_id=automatic.id, field="goto", inputs_from={}),
+            Transition(destination_id=second.id, field="goto", inputs_from=None),
+        ]
+        source = source.replace(meta=OperationMeta(allowed_transitions=transitions))
+        workflow = make.artifact([primary, source, second, automatic, target])
 
         with services_scope(MachineServices(artifact=workflow)):
             declarations, destinations = resolve_action_destinations(section_parts("start").full_id).unwrap()
@@ -1186,14 +1309,39 @@ class TestResolveActionDestinations:
 
         assert result.unwrap_err() == [NoActionDestinations(artifact_id=artifact.id, section_id=SectionId(name))]
 
-    @pytest.mark.parametrize("missing", ["start", "next"])
-    def test_propagates_missing_source_or_destination(self, missing: str) -> None:
-        artifact = make.artifact([section for section in transition_artifact().sections if section.id != missing])
+    def test_rejects_source_with_only_automatic_destinations(self) -> None:
+        primary, source, target = transition_artifact().sections
+        route = Transition(destination_id=target.id, field="next_operation_id", inputs_from={})
+        artifact = make.artifact([primary, source.replace(meta=OperationMeta(allowed_transitions=[route])), target])
 
         with services_scope(MachineServices(artifact=artifact)):
             result = resolve_action_destinations(section_parts("start").full_id)
 
-        assert result.unwrap_err() == [ArtifactSectionNotFound(artifact_id=artifact.id, section_id=SectionId(missing))]
+        assert result.unwrap_err() == [NoActionDestinations(artifact_id=artifact.id, section_id=source.id)]
+
+    def test_propagates_missing_source(self) -> None:
+        primary, _, target = transition_artifact().sections
+        artifact = make.artifact([primary, target])
+
+        with services_scope(MachineServices(artifact=artifact)):
+            result = resolve_action_destinations(section_parts("start").full_id)
+
+        assert result.unwrap_err() == [ArtifactSectionNotFound(artifact_id=artifact.id, section_id=SectionId("start"))]
+
+    def test_reports_missing_destination_with_the_external_field(self) -> None:
+        primary, source, target = transition_artifact().sections
+        route = Transition(destination_id=target.id, field="choose", inputs_from=None)
+        source = source.replace(meta=OperationMeta(allowed_transitions=[route]))
+        artifact = make.artifact([primary, source])
+
+        with services_scope(MachineServices(artifact=artifact)):
+            result = resolve_action_destinations(section_parts("start").full_id)
+
+        assert result.unwrap_err() == [
+            InvalidTransitionDestination(
+                artifact_id=artifact.id, section_id=source.id, field="choose", destination_id=target.id
+            )
+        ]
 
     def test_validates_inputs_against_the_workflow_and_destination_declarations(self) -> None:
         artifact = transition_artifact("report", "incoming")
@@ -1286,7 +1434,7 @@ class TestPrepareTransition:
             artifact,
             task,
             make.work_unit().visit,
-            ("start_operation_id", route),
+            Transition.automatic("start_operation_id", route),
             extra_sources={},
             workflow_updates={},
         ).unwrap()
@@ -1311,7 +1459,7 @@ class TestPrepareTransition:
             artifact,
             task,
             unit.visit,
-            ("goto", route),
+            Transition.automatic("goto", route),
             extra_sources=make.variables(generated="replacement"),
             workflow_updates=updates,
         ).unwrap()
@@ -1335,7 +1483,7 @@ class TestPrepareTransition:
         route = AutomaticTransition.model_validate({"id": "next", "inputs_from": {"message": "label"}})
 
         changes = prepare_transition(
-            artifact, task, unit.visit, ("goto", route), extra_sources={}, workflow_updates={}
+            artifact, task, unit.visit, Transition.automatic("goto", route), extra_sources={}, workflow_updates={}
         )
 
         state = make.mutable_state(tasks=[task])
@@ -1354,7 +1502,7 @@ class TestPrepareTransition:
         route = AutomaticTransition.model_validate({"id": "next", "inputs_from": bindings})
 
         [error] = prepare_transition(
-            artifact, task, unit.visit, ("goto", route), extra_sources={}, workflow_updates={}
+            artifact, task, unit.visit, Transition.automatic("goto", route), extra_sources={}, workflow_updates={}
         ).unwrap_err()
 
         assert isinstance(error, UnassignedTransitionSource)
@@ -1375,7 +1523,7 @@ class TestPrepareTransition:
             artifact,
             task,
             unit.visit,
-            ("goto", route),
+            Transition.automatic("goto", route),
             extra_sources={},
             workflow_updates=make.variables(report="new"),
         )
