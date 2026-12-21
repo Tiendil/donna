@@ -18,13 +18,18 @@
   - Use the `transitions` array for automation. Read each destination's `next_operation` and `inputs`. A missing `default` means the input is required.
   - Keep the workflow available while requests are pending. Donna reads the current destinations and inputs when displaying a request.
 - Pass an ordered list of distinct local section ids to `OperationMeta.allowed_transitions` in custom operations.
-- In custom Markdown operations, import `extract_task_variables` from `donna.primitives.sections`. In `markdown_construct_meta`, pass `referenced_variables=extract_task_variables(source)` to `OperationMeta`. Donna checks these names against declarations at startup and checks for values before executing the operation.
+- In custom Markdown operations, import `TaskVariableCollector` from `donna.primitives.sections`. In `markdown_construct_meta`, use `collector = TaskVariableCollector.from_tokens(*source.analysis_source.tokens)` to collect references from the body.
+  - If your operation executes a `donna script` block, read `analysis_script = source.analysis_source.script().unwrap()`. If it is present, call `collector.push_texts(analysis_script)` after collecting the body.
+  - Pass `referenced_variables=collector.names()` to `OperationMeta`. The collector returns each name once in order of first use across calls. Donna checks declarations at startup and checks for values before executing the operation.
+  - Decorate `markdown_construct_meta` with `@unwrap_to_error` from `llm_tool_cli.core.result` to propagate script errors. Check `source.script().unwrap()` for `None` if the script is required. Only execute the script from a `RenderMode.execute` render.
+  - Use `source.tokens` and `source.as_markdown(with_title=False)` for the rendered body. Use the same attributes on `source.analysis_source` for the analysis render.
+  - Use `donna.workspaces.markdown.parse` to parse Markdown into a list of `ParsedSection` objects. Use `donna.workspaces.markdown_parser.parse_artifact_content` to pair each section in the requested render mode with its analysis. If you construct a `SectionSource` directly, pass the analysis section as `analysis_source`.
 - Call `state.details_cells()` on the current saved session and handle its `Result[list[LogicCell]]`. Use `donna.runtime.sessions.details()` to emit the cells.
   - Bind the machine caches and project configuration when projecting pending requests. For one request, call `request.to_cell()` and handle its `Result[ActionRequestCell]`. Donna looks up the issuing task by `request.task_id`.
   - If constructing `ActionRequestCell` directly, pass the assigned request id, request text, config path and ordered transitions. Import `ActionRequestCell`, `ActionTransition` and `ActionInput` from `donna.protocol`.
 - Import `LocalVariableShadowsWorkflowVariable`, `UndeclaredOperationInput` and `UndeclaredTaskVariable` from `donna.machine.errors` in Python code that handles these validation errors.
   - Check `result.is_err(UndeclaredTaskVariable)` on the workflow validation result to identify a reference outside the operation's scope.
-- Assign each variable before an operation reads it with `task_variable` in its body. To supply a missing value on retry, use `donna continue --var NAME=VALUE`.
+- Assign each variable before an operation reads it with `task_variable` in its body or script block. To supply a missing value on retry, use `donna continue --var NAME=VALUE`.
   - In Python, import `UnassignedTaskVariable` from `donna.machine.errors` and check `result.is_err(UnassignedTaskVariable)` on the execution result.
 - Call `donna.runtime.sessions.start_workflow(artifact_id, inputs)` with a mapping from `VariableName` to text. Pass `{}` when supplying no inputs.
   - To detect a rejected start at the depth limit, import `WorkflowDepthExceeded` from `donna.machine.errors` and check `result.is_err(WorkflowDepthExceeded)`. This also works for direct calls to `MutableState.start_workflow`.
@@ -58,6 +63,7 @@
 
 ### Changes
 
+- Extended direct `task_variable` checks to `donna script` blocks in `run_script`. Donna rejects undeclared names at validation and stops before launch if a value is missing.
 - Added the Jinja filters `quote`, `parse`, `render`, `strftime`, `encode` and `decode`. Extended `escape` with Markdown and regular expression formats and kept HTML as its default.
 - Changed execution to stop before an operation runs if a direct `task_variable` reference in its body has no value. The error identifies the operation and variable.
 - Added validation of direct `task_variable` references in operation bodies. Both `validate` and `run` now reject names outside the operation's local and workflow declarations before execution.

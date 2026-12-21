@@ -1,6 +1,8 @@
 import re
+from typing import Self
 
 from llm_tool_cli.core.result import Err, Result
+from markdown_it.token import Token
 
 from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import VariableName
@@ -20,15 +22,32 @@ class TailSectionOutsideH2(ArtifactValidationError):
     section_title: str
 
 
-def extract_task_variables(source: markdown.SectionSource) -> list[VariableName]:
-    """Return distinct task_variable names in order of first use in the operation body."""
-    # Formatting analysis Markdown can escape underscores in names such as _x.
-    names = (
-        name
-        for token in source.analysis_tokens
-        for name in re.findall(r"\$\$donna task_variable (\S+) donna\$\$", token.content)
-    )
-    return [VariableName(name) for name in dict.fromkeys(names) if VariableName.validate(name)]
+class TaskVariableCollector:
+    """Collect distinct task_variable names in first-use order across analysis tokens and text."""
+
+    __slots__ = ("_names",)
+
+    def __init__(self) -> None:
+        self._names: dict[VariableName, None] = {}
+
+    @classmethod
+    def from_tokens(cls, *values: Token) -> Self:
+        collector = cls()
+        collector.push_tokens(*values)
+        return collector
+
+    def push_tokens(self, *values: Token) -> None:
+        # Formatting analysis Markdown can escape underscores in names such as _x.
+        self.push_texts(*(token.content for token in values))
+
+    def push_texts(self, *values: str) -> None:
+        for text in values:
+            for name in re.findall(r"\$\$donna task_variable (\S+) donna\$\$", text):
+                if VariableName.validate(name):
+                    self._names[VariableName(name)] = None
+
+    def names(self) -> list[VariableName]:
+        return list(self._names)
 
 
 class MarkdownTailSectionMixin(MarkdownSectionMixin):

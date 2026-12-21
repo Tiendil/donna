@@ -418,7 +418,8 @@ Common built-in operation kinds:
 - `donna.lib.finish` finishes the workflow task.
 
 Workflow text can use directives such as `donna.lib.goto(...)` for transitions, `donna.lib.task_variable(...)` for workflow and local values, and `donna.lib.path(...)` for normalized project paths.
-Before starting a workflow, Donna checks that each direct `task_variable` reference in an operation body names a variable declared by the workflow or that operation.
+Before starting a workflow, Donna checks that the workflow or operation declares each variable referenced directly through `task_variable`.
+This check covers operation text and the `donna script` block in `run_script`.
 When Donna reaches that operation, it checks that each referenced variable has a value. If one is missing, use `donna continue --var NAME=VALUE` to retry the operation.
 
 Jinja filters format values for the surrounding text. For example, `{{ donna.lib.task_variable("current_time") | quote("md_fence", "text") }}` puts the captured time in a Markdown code block.

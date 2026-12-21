@@ -38,22 +38,14 @@ class TestCodeSource:
         assert error.format == "ini"
 
 
-class TestSectionSource:
-    def test_as_original_markdown__renders_title_and_original_tokens(self) -> None:
+class TestParsedSection:
+    @pytest.mark.parametrize(("level", "prefix"), [(SectionLevel.h1, "#"), (SectionLevel.h2, "##")])
+    def test_as_markdown__renders_body_with_or_without_heading(self, level: SectionLevel, prefix: str) -> None:
         tokens = MarkdownIt("commonmark").parse("Body\n")
-        section = make.section_source(level=SectionLevel.h1, title="Workflow")
-        section.original_tokens.extend(tokens)
+        section = markdown.ParsedSection(level=level, title="Example", configs=[], tokens=tokens)
 
-        assert section.as_original_markdown(with_title=True).startswith("# Workflow\n")
-        assert "Body" in section.as_original_markdown(with_title=False)
-
-    def test_as_analysis_markdown__renders_title_and_analysis_tokens(self) -> None:
-        tokens = MarkdownIt("commonmark").parse("Analysis\n")
-        section = make.section_source(level=SectionLevel.h2, title="Step")
-        section.analysis_tokens.extend(tokens)
-
-        assert section.as_analysis_markdown(with_title=True).startswith("## Step\n")
-        assert "Analysis" in section.as_analysis_markdown(with_title=False)
+        assert section.as_markdown(with_title=True) == f"{prefix} Example\nBody\n"
+        assert section.as_markdown(with_title=False) == "Body\n"
 
     def test_config__returns_empty_dict_without_config_blocks(self) -> None:
         assert make.section_source().config().unwrap() == {}
@@ -135,7 +127,7 @@ class TestParseHeading:
         result = markdown.parse("# Workflow\n\n### Detail\n", artifact_id=make.ARTIFACT_ID)
 
         assert result.is_ok()
-        assert "### Detail" in result.unwrap()[0].as_original_markdown(with_title=False)
+        assert "### Detail" in result.unwrap()[0].as_markdown(with_title=False)
 
 
 class TestParseFence:
@@ -146,7 +138,7 @@ class TestParseFence:
         [section] = markdown.parse(source).unwrap()
 
         assert section.script().unwrap() == script
-        assert section.as_original_markdown(with_title=False) == ""
+        assert section.as_markdown(with_title=False) == ""
 
     def test_parse_fence__keeps_toml_script_out_of_config_with_both_markers(self) -> None:
         script = 'id = "step"\n'
@@ -160,14 +152,14 @@ class TestParseFence:
     @pytest.mark.parametrize(
         "example", ["python\nprint(1)", 'json\n{"id": "step"}', "yaml\nid: step", "yml\nid: step"]
     )
-    def test_parse_fence__keeps_non_donna_fences_in_original_tokens(self, example: str) -> None:
+    def test_parse_fence__keeps_non_donna_fences_in_body(self, example: str) -> None:
         fence = f"```{example}\n```\n"
         result = markdown.parse(f"# Workflow\n\n{fence}", artifact_id=make.ARTIFACT_ID)
 
         assert result.is_ok()
         section = result.unwrap()[0]
         assert section.configs == []
-        assert fence in section.as_original_markdown(with_title=False)
+        assert fence in section.as_markdown(with_title=False)
 
     @pytest.mark.parametrize("marker", ["donna", "donna config"])
     def test_parse_fence__recognizes_toml_config(self, marker: str) -> None:
@@ -190,7 +182,7 @@ class TestParseNested:
         result = markdown.parse("# Workflow\n\n> Quote\n", artifact_id=make.ARTIFACT_ID)
 
         assert result.is_ok()
-        assert "> Quote" in result.unwrap()[0].as_original_markdown(with_title=False)
+        assert "> Quote" in result.unwrap()[0].as_markdown(with_title=False)
 
 
 class TestNextNode:
@@ -198,7 +190,7 @@ class TestNextNode:
         result = markdown.parse("# Workflow\n\nBody\n", artifact_id=make.ARTIFACT_ID)
 
         assert result.is_ok()
-        assert "Body" in result.unwrap()[0].as_original_markdown(with_title=False)
+        assert "Body" in result.unwrap()[0].as_markdown(with_title=False)
 
     @pytest.mark.parametrize(
         "body",
@@ -214,7 +206,7 @@ class TestNextNode:
 
         _, ask, done = markdown.parse(source).unwrap()
 
-        assert ask.as_original_markdown(with_title=False) == body
+        assert ask.as_markdown(with_title=False) == body
         assert done.config().unwrap() == {"id": "done"}
 
 
@@ -246,8 +238,8 @@ print("run")
         assert [section.title for section in sections] == ["Workflow", "Step"]
         assert sections[0].config().unwrap() == {"id": "primary"}
         assert sections[1].script().unwrap() == 'print("run")\n'
-        assert "Intro" in sections[0].as_original_markdown(with_title=False)
-        assert "Body" in sections[1].as_original_markdown(with_title=False)
+        assert "Intro" in sections[0].as_markdown(with_title=False)
+        assert "Body" in sections[1].as_markdown(with_title=False)
 
     def test_parse__rejects_h2_before_h1(self) -> None:
         result = markdown.parse("## Step\n", artifact_id=make.ARTIFACT_ID)

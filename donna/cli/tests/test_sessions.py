@@ -1334,6 +1334,40 @@ inputs = ["message", "attempt"]
         assert error["variable_name"] == expected.variable_name
         assert not (tmp_path / "script_started").exists()
 
+    def test_unassigned_script_reference_waits_for_retry_before_launch(
+        self, tmp_path: pathlib.Path, stream_workflow: pathlib.Path
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        source = stream_workflow.read_text(encoding="utf-8")
+        source = source.replace("[vars.success]", "[vars.label]\n[vars.success]")
+        source = source.replace(
+            ": > script_started",
+            """printf '[%s]' {{ donna.lib.task_variable("label") | quote("shell") }} >> script_started""",
+        )
+        stream_workflow.write_text(source, encoding="utf-8")
+        validated = helpers.invoke([*options, "validate", str(stream_workflow)])
+        assert validated.exit_code == 0, validated.exception
+
+        failed = helpers.invoke([*options, "run", str(stream_workflow)])
+
+        assert failed.exit_code == 3, failed.exception
+        expected = UnassignedTaskVariable(
+            operation_id=ArtifactSectionId("@/workflows/checks.donna.md:check"), variable_name=VariableName("label")
+        )
+        [error] = _session_cells(failed.stdout)
+        assert error["code"] == expected.code
+        assert error["operation_id"] == expected.operation_id
+        assert error["variable_name"] == expected.variable_name
+        assert not (tmp_path / "script_started").exists()
+
+        resumed = helpers.invoke([*options, "continue", "--var", "label=two words"])
+
+        assert resumed.exit_code == 0, resumed.exception
+        assert (tmp_path / "script_started").read_bytes() == b"[two words]"
+        status, _ = _session_cells(resumed.stdout)
+        assert status["pending_action_requests"] == 1
+        assert "failed_operation_id" not in status
+
     @pytest.mark.parametrize("protocol", ["human", "llm", "automation"])
     def test_unassigned_body_reference_blocks_only_the_current_action_until_retry(
         self, tmp_path: pathlib.Path, stream_workflow: pathlib.Path, protocol: str
@@ -1378,14 +1412,17 @@ inputs = ["message", "attempt"]
         assert (tmp_path / "script_started").read_bytes() == b"x"
 
     @pytest.mark.parametrize("command", ["validate", "run"])
-    @pytest.mark.parametrize("name", ["missing", "success"], ids=["undeclared", "another-operation"])
-    def test_rejects_out_of_scope_task_variable_in_a_later_action_before_script_execution(
-        self, tmp_path: pathlib.Path, stream_workflow: pathlib.Path, command: str, name: str
+    @pytest.mark.parametrize(("section", "name"), [("review", "missing"), ("review", "success"), ("check", "missing")])
+    def test_rejects_out_of_scope_task_variable_before_script_execution(
+        self, tmp_path: pathlib.Path, stream_workflow: pathlib.Path, command: str, section: str, name: str
     ) -> None:
         config = helpers.write_config(tmp_path)
         source = stream_workflow.read_text(encoding="utf-8")
-        # Only the script declares success. The action receives its value as message.
-        source = source.replace('task_variable("message")', f'task_variable("{name}")')
+        if section == "check":
+            source = source.replace("exit 0", 'echo {{ donna.lib.task_variable("' + name + '") }}\nexit 0')
+        else:
+            # Only the script declares success. The action receives its value as message.
+            source = source.replace('task_variable("message")', f'task_variable("{name}")')
         stream_workflow.write_text(source, encoding="utf-8")
 
         result = helpers.invoke(["--config", str(config), "-p", "automation", command, str(stream_workflow)])
@@ -1394,7 +1431,7 @@ inputs = ["message", "attempt"]
         assert not result.stderr
         expected = UndeclaredTaskVariable(
             artifact_id=ArtifactId("@/workflows/checks.donna.md"),
-            section_id=SectionId("review"),
+            section_id=SectionId(section),
             variable_name=VariableName(name),
         )
         [error] = _session_cells(result.stdout)

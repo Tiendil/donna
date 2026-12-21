@@ -28,7 +28,7 @@ from donna.machine.operations import (
     validate_workflow_call,
 )
 from donna.machine.tasks import Task, VariableValues, WorkUnit
-from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, extract_task_variables
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector
 from donna.workspaces import markdown
 from donna.workspaces.paths import normalize_artifact_id
 
@@ -64,12 +64,13 @@ class RunWorkflow(MarkdownTailSectionMixin, OperationKind):
             workflow_id = normalize_artifact_id(
                 config.workflow, PathInput(project_config.get().project_dir), relative_to=artifact_id
             ).unwrap()
+
         return Ok(
             WorkflowCallMeta(
                 fsm_mode=config.fsm_mode,
                 vars=config.vars,
                 inputs=config.contract.inputs,
-                referenced_variables=extract_task_variables(source),
+                referenced_variables=TaskVariableCollector.from_tokens(*source.analysis_source.tokens).names(),
                 allowed_transitions=[config.next_operation_id.id],
                 workflow_id=workflow_id,
                 inputs_from=config.inputs_from,

@@ -170,7 +170,7 @@ class OperationConfig(ArtifactSectionConfig):
 class OperationMeta(VariableScopeMeta):
     """Pass vars=config.vars and inputs=config.contract.inputs when building metadata for workflow validation.
 
-    List each variable referenced by task_variable in the operation body once, in order of first use.
+    List each task_variable name once, in order of first use in the body followed by the executable script.
     Omit referenced_variables for operations without such references.
     """
 
@@ -218,7 +218,7 @@ class OperationMeta(VariableScopeMeta):
         return Ok(None)
 
     def validate_visit(self, task: Task, visit: OperationVisit) -> Result[None]:
-        """Require values only for direct references in the current operation's body."""
+        """Require values only for direct references in the current operation."""
         for name in self.referenced_variables:
             if name not in visit.variables and name not in task.variables:
                 return Err([UnassignedTaskVariable(operation_id=visit.operation_id, variable_name=name)])

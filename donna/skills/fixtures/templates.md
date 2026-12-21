@@ -101,7 +101,9 @@ This command passes a label containing spaces as one argument.
 printf '%s\n' {{ donna.lib.task_variable("label") | quote("shell") }}
 ```
 
-Donna checks variable references in operation bodies. In a `donna script` or configuration fence, an unassigned variable can leave a placeholder in the rendered text. To have Donna check a script argument before launch, use `arguments_from` as described in `donna -p llm skill workflows`.
+In a `run_script` operation, Donna checks direct `task_variable` references in the `donna script` block just as it does in the surrounding text.
+If `label` is declared but has no value, Donna stops before launching the script. Use `donna -p llm continue --var 'label=ready for review'` to retry.
+These checks exclude configuration blocks. To pass values without inserting them into script source, use `arguments_from` or `environment_from` as described in `donna -p llm skill workflows`.
 
 ## Organize Template Libraries
 

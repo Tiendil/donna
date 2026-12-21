@@ -15,7 +15,7 @@ from donna.machine.operations import (
     prepare_transition,
     validate_transition,
 )
-from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, extract_task_variables
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector
 from donna.workspaces import markdown
 
 if TYPE_CHECKING:
@@ -51,7 +51,6 @@ class Output(MarkdownTailSectionMixin, OperationKind):
         primary: bool = False,
     ) -> Result[ArtifactSectionMeta]:
         output_config = cast(OutputConfig, section_config)
-
         route = output_config.next_operation_id
 
         return Ok(
@@ -59,7 +58,7 @@ class Output(MarkdownTailSectionMixin, OperationKind):
                 fsm_mode=output_config.fsm_mode,
                 vars=output_config.vars,
                 inputs=output_config.contract.inputs,
-                referenced_variables=extract_task_variables(source),
+                referenced_variables=TaskVariableCollector.from_tokens(*source.analysis_source.tokens).names(),
                 allowed_transitions=[route.id] if route is not None else [],
                 next_operation_id=route,
             )

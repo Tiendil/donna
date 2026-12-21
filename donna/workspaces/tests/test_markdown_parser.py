@@ -11,18 +11,19 @@ from pytest_mock import MockerFixture
 from donna.domain.artifact_ids import ArtifactId
 from donna.domain.errors import InvalidIdentifierFormat, InvalidVariableDefault
 from donna.domain.id_paths import NormalizedRawIdPath
-from donna.domain.ids import SectionId
+from donna.domain.ids import SectionId, VariableName
 from donna.domain.python_path import PythonPath
 from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig
 from donna.machine.errors import DuplicateVariableReference, UnknownVariableType
 from donna.machine.operations import OperationMeta
 from donna.machine.primitives import Primitive
-from donna.machine.templates import RENDER_CONTEXT_VIEW
+from donna.machine.templates import RENDER_CONTEXT_VIEW, ArtifactRenderContext, RenderMode
+from donna.machine.tests import make as machine_make
 from donna.primitives.sections.run_script import RunScript
 from donna.primitives.sections.text import Text
 from donna.workspaces import errors as workspace_errors
 from donna.workspaces import markdown_parser
-from donna.workspaces.markdown import CodeSource, SectionLevel, SectionSource
+from donna.workspaces.markdown import CodeSource, SectionSource
 from donna.workspaces.markdown_parser import MarkdownSectionMixin, construct_sections_from_markdown
 from donna.workspaces.tests import make
 from donna.workspaces.tests.fixtures import default_workspace_config
@@ -135,13 +136,35 @@ class TestMarkdownSectionMixin:
 
 @pytest.mark.usefixtures("project_settings", "default_workspace_config")
 class TestParseArtifactContent:
-    def test_returns_original_sections_with_analysis_tokens(self) -> None:
-        result = markdown_parser.parse_artifact_content(make.ARTIFACT_ID, "# Workflow\n\nBody\n", RENDER_CONTEXT_VIEW)
+    def test_pairs_each_rendered_section_with_its_analysis(self) -> None:
+        text = '# Workflow\n\n## Ask\n\nChoose {{ donna.lib.goto("finish") }}.\n'
 
-        assert result.is_ok()
-        section = result.unwrap()[0]
-        assert section.title == "Workflow"
-        assert section.analysis_tokens
+        workflow, action = markdown_parser.parse_artifact_content(make.ARTIFACT_ID, text, RENDER_CONTEXT_VIEW).unwrap()
+
+        assert workflow.title == workflow.analysis_source.title == "Workflow"
+        assert action.title == action.analysis_source.title == "Ask"
+        assert "Choose finish" in action.as_markdown(with_title=False)
+        assert "$$donna goto finish donna$$" in action.analysis_source.as_markdown(with_title=False)
+
+    def test_keeps_the_executable_script_separate_from_its_analysis(self) -> None:
+        text = """# Workflow
+
+## Check {{ donna.lib.task_variable("x") }}
+```sh donna script
+echo {{ donna.lib.task_variable("x") }}
+```
+"""
+        task = machine_make.task().replace(variables=machine_make.variables(x="ready"))
+        context = ArtifactRenderContext(primary_mode=RenderMode.execute, current_task=task)
+
+        _, section = markdown_parser.parse_artifact_content(make.ARTIFACT_ID, text, context).unwrap()
+
+        assert section.title == "Check ready"
+        assert section.analysis_source.title == "Check $$donna task_variable x donna$$"
+        assert section.script().unwrap() == "echo ready\n"
+        assert section.analysis_source.script().unwrap() == "echo $$donna task_variable x donna$$\n"
+        assert section.as_markdown(with_title=False) == ""
+        assert section.analysis_source.as_markdown(with_title=False) == ""
 
     def test_returns_error_for_source_without_sections(self) -> None:
         result = markdown_parser.parse_artifact_content(make.ARTIFACT_ID, "", RENDER_CONTEXT_VIEW)
@@ -199,6 +222,53 @@ class TestConstructArtifactFromMarkdownSource:
             default_primary_section_kind=LIB_WORKFLOW_KIND,
             default_primary_section_id=SectionId("primary"),
         )
+
+    def test_collects_distinct_body_references_before_script_references_and_excludes_config(self) -> None:
+        artifact = self._construct("""# Workflow
+
+## Check
+```toml donna
+kind = "donna.lib.run_script"
+# {{ donna.lib.task_variable("ignored") }}
+```
+Read {{ donna.lib.task_variable("x") }}.
+```sh donna script
+#!/bin/sh
+echo {{ donna.lib.task_variable("y") | quote("shell") }} {{ donna.lib.task_variable("x") }}
+echo {{ donna.lib.task_variable("w") }} {{ donna.lib.task_variable("z") }}
+```
+Read {{ donna.lib.task_variable("z") }} and {{ donna.lib.task_variable("x") }}.
+""").unwrap()
+
+        meta = artifact.sections[1].meta
+        assert isinstance(meta, OperationMeta)
+        assert meta.referenced_variables == [
+            VariableName("x"),
+            VariableName("z"),
+            VariableName("y"),
+            VariableName("w"),
+        ]
+
+    def test_request_action_reads_directives_only_from_the_body(self) -> None:
+        artifact = self._construct("""# Workflow
+
+## Review {{ donna.lib.goto("heading") }}
+```toml donna
+kind = "donna.lib.request_action"
+```
+Read {{ donna.lib.task_variable("x") }}.
+```sh donna script
+echo {{ donna.lib.task_variable("y") }} {{ donna.lib.goto("unused") }}
+```
+Choose {{ donna.lib.goto("finish") }}.
+""").unwrap()
+
+        action = artifact.sections[1]
+        assert isinstance(action.meta, OperationMeta)
+        assert action.meta.referenced_variables == [VariableName("x")]
+        assert action.meta.allowed_transitions == [SectionId("finish")]
+        assert "Choose finish" in action.description
+        assert "echo" not in action.description
 
     @pytest.mark.parametrize("config", ["", "[contract]", "[contract]\ninputs = []"])
     def test_omitted_or_empty_operation_inputs_leave_local_variables_unlisted(self, config: str) -> None:
@@ -302,9 +372,7 @@ class TestConstructArtifactFromMarkdownSource:
 
 class TestConstructSectionsFromMarkdown:
     def test_parses_raw_string_kind_at_workspace_boundary(self) -> None:
-        section = SectionSource(
-            level=SectionLevel.h2,
-            title="Section",
+        section = make.section_source(
             configs=[
                 CodeSource(
                     format="toml",
@@ -312,8 +380,6 @@ class TestConstructSectionsFromMarkdown:
                     content='id = "section"\nkind = "donna.primitives.sections.text.Text"',
                 )
             ],
-            original_tokens=[],
-            analysis_tokens=[],
         )
 
         result = construct_sections_from_markdown(

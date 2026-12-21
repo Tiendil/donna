@@ -8,7 +8,7 @@ from donna.primitives.sections.finish_workflow import FinishWorkflow
 from donna.primitives.sections.tail_section import (
     MarkdownTailSectionMixin,
     TailSectionOutsideH2,
-    extract_task_variables,
+    TaskVariableCollector,
 )
 from donna.primitives.tests import make
 from donna.workspaces.markdown import SectionLevel
@@ -104,18 +104,21 @@ class TestMarkdownTailSectionMixin:
         assert operation.meta.referenced_variables == [VariableName("x")]
 
 
-class TestExtractTaskVariables:
+class TestTaskVariableCollector:
     @pytest.mark.usefixtures("project_settings", "default_workspace_config")
     @pytest.mark.parametrize("escape", ["e", "escape"])
-    def test_html_escaping_keeps_the_reference_through_encoding(self, escape: str) -> None:
+    def test_push_tokens__html_escaping_keeps_the_reference_through_encoding(self, escape: str) -> None:
         markdown = '# Workflow\n\n## Finish\n\n{{ donna.lib.task_variable("x") | ' + escape + ' | encode("hex") }}'
 
         _, source = parse_artifact_content(workspace_make.ARTIFACT_ID, markdown, RENDER_CONTEXT_VIEW).unwrap()
 
-        assert extract_task_variables(source) == [VariableName("x")]
+        collector = TaskVariableCollector()
+        collector.push_tokens(*source.analysis_source.tokens)
+
+        assert collector.names() == [VariableName("x")]
 
     @pytest.mark.usefixtures("project_settings", "default_workspace_config")
-    def test_recognizes_references_through_filter_chains(self) -> None:
+    def test_push_tokens__recognizes_references_through_filter_chains(self) -> None:
         markdown = """# Workflow
 
 ## Finish
@@ -125,10 +128,13 @@ class TestExtractTaskVariables:
 """
         _, source = parse_artifact_content(workspace_make.ARTIFACT_ID, markdown, RENDER_CONTEXT_VIEW).unwrap()
 
-        assert extract_task_variables(source) == [VariableName("_x"), VariableName("y")]
+        collector = TaskVariableCollector()
+        collector.push_tokens(*source.analysis_source.tokens)
+
+        assert collector.names() == [VariableName("_x"), VariableName("y")]
 
     @pytest.mark.usefixtures("project_settings", "default_workspace_config")
-    def test_records_each_body_reference_once_in_first_use_order(self) -> None:
+    def test_from_tokens__keeps_first_use_order_when_text_is_added(self) -> None:
         markdown = """# Workflow
 
 ## Finish
@@ -142,9 +148,12 @@ Use {{ donna.lib.task_variable("_x") }} and `{{ donna.lib.task_variable("a.b-2")
 """
         _, source = parse_artifact_content(workspace_make.ARTIFACT_ID, markdown, RENDER_CONTEXT_VIEW).unwrap()
 
-        assert extract_task_variables(source) == [VariableName("_x"), VariableName("a.b-2"), VariableName("x_")]
+        collector = TaskVariableCollector.from_tokens(*source.analysis_source.tokens)
+        collector.push_texts("$$donna task_variable y donna$$")
 
-    def test_ignores_other_directives_and_non_body_text(self) -> None:
+        assert collector.names() == [VariableName("_x"), VariableName("a.b-2"), VariableName("x_"), VariableName("y")]
+
+    def test_push_tokens__ignores_other_directives_and_non_body_text(self) -> None:
         source = workspace_make.section_source_from_markdown(
             """# Workflow
 
@@ -164,4 +173,27 @@ Ignore $$donna task_variable 42 donna$$.
             section_index=1,
         )
 
-        assert extract_task_variables(source) == []
+        collector = TaskVariableCollector()
+        collector.push_tokens(*source.analysis_source.tokens)
+
+        assert collector.names() == []
+
+    def test_push_texts__keeps_first_use_order_across_texts_and_tokens(self) -> None:
+        source = workspace_make.section_source_from_markdown(
+            "# Workflow\n\n$$donna task_variable y donna$$ and $$donna task_variable z donna$$."
+        )
+        collector = TaskVariableCollector()
+
+        collector.push_texts("$$donna task_variable z donna$$", "$$donna task_variable x donna$$")
+        collector.push_tokens(*source.analysis_source.tokens)
+        collector.push_texts("$$donna task_variable 42 donna$$ $$donna task_variable a donna$$")
+
+        assert collector.names() == [VariableName("z"), VariableName("x"), VariableName("y"), VariableName("a")]
+
+    def test_names__empty_inputs(self) -> None:
+        collector = TaskVariableCollector()
+
+        collector.push_tokens()
+        collector.push_texts()
+
+        assert collector.names() == []

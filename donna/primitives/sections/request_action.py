@@ -10,7 +10,7 @@ from donna.domain.ids import SectionId
 from donna.machine.action_requests import ActionRequest
 from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta
 from donna.machine.operations import FsmMode, OperationConfig, OperationKind, OperationMeta
-from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, extract_task_variables
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector
 from donna.workspaces import markdown
 
 if TYPE_CHECKING:
@@ -56,14 +56,14 @@ class RequestAction(MarkdownTailSectionMixin, OperationKind):
         primary: bool = False,
     ) -> Result[ArtifactSectionMeta]:
         request_config = cast(RequestActionConfig, section_config)
-        analysis = source.as_analysis_markdown(with_title=True)
+        analysis = source.analysis_source.as_markdown(with_title=False)
 
         return Ok(
             OperationMeta(
                 fsm_mode=request_config.fsm_mode,
                 vars=request_config.vars,
                 inputs=request_config.contract.inputs,
-                referenced_variables=extract_task_variables(source),
+                referenced_variables=TaskVariableCollector.from_tokens(*source.analysis_source.tokens).names(),
                 allowed_transitions=extract_transitions(analysis),
             )
         )

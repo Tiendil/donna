@@ -47,7 +47,7 @@ class MarkdownSectionMixin:
         section_config: ArtifactSectionConfig,
         primary: bool = False,
     ) -> str:
-        return source.as_original_markdown(with_title=False)
+        return source.as_markdown(with_title=False)
 
     def markdown_construct_meta(
         self,
@@ -140,10 +140,18 @@ def parse_artifact_content(
         # return Environment errors
         return Err([world_errors.MarkdownArtifactWithoutSections(artifact_id=artifact_id)])
 
-    for original, analyzed in zip(original_sections, analyzed_sections):
-        original.analysis_tokens.extend(analyzed.original_tokens)
-
-    return Ok(original_sections)
+    return Ok(
+        [
+            markdown.SectionSource(
+                level=original.level,
+                title=original.title,
+                configs=original.configs,
+                tokens=original.tokens,
+                analysis_source=analyzed,
+            )
+            for original, analyzed in zip(original_sections, analyzed_sections, strict=True)
+        ]
+    )
 
 
 def construct_artifact_from_bytes(

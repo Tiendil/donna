@@ -55,15 +55,15 @@ class CodeSource(BaseEntity):
             return Err([error.with_cause(exc)])
 
 
-class SectionSource(BaseEntity):
+class ParsedSection(BaseEntity):
+    """One Markdown section with Donna fences separated from its body tokens."""
+
     level: SectionLevel
     title: str | None
     configs: list[CodeSource]
+    tokens: list[Token]
 
-    original_tokens: list[Token]
-    analysis_tokens: list[Token]
-
-    def _as_markdown(self, tokens: list[Token], with_title: bool) -> str:
+    def as_markdown(self, with_title: bool) -> str:
         parts = []
 
         if with_title and self.title is not None:
@@ -75,15 +75,9 @@ class SectionSource(BaseEntity):
 
             parts.append(f"{prefix} {self.title}")
 
-        parts.append(render_back(tokens))
+        parts.append(render_back(self.tokens))
 
         return "\n".join(parts)
-
-    def as_original_markdown(self, with_title: bool) -> str:
-        return self._as_markdown(self.original_tokens, with_title)
-
-    def as_analysis_markdown(self, with_title: bool) -> str:
-        return self._as_markdown(self.analysis_tokens, with_title)
 
     def config(self, *, artifact_id: ArtifactId | None = None) -> Result[dict[str, object]]:
         """Decode the section config. Pass the artifact ID to identify the file in error results."""
@@ -114,6 +108,12 @@ class SectionSource(BaseEntity):
         return Ok(script_blocks[0])
 
 
+class SectionSource(ParsedSection):
+    """A section in the requested render mode, paired with its analysis render."""
+
+    analysis_source: ParsedSection
+
+
 def render_back(tokens: list[Token]) -> str:
     renderer = MDRenderer()
     return renderer.render(tokens, {}, {})
@@ -123,19 +123,18 @@ def clear_heading(text: str) -> str:
     return text.lstrip("#").strip()
 
 
-def _parse_h1(sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: ArtifactId | None) -> Result[None]:
+def _parse_h1(sections: list[ParsedSection], node: SyntaxTreeNode, artifact_id: ArtifactId | None) -> Result[None]:
     if sections and any(section.level == SectionLevel.h1 for section in sections):
         return Err([world_errors.MarkdownMultipleH1Sections(artifact_id=artifact_id)])
 
     if sections:
         return Err([world_errors.MarkdownH1SectionMustBeFirst(artifact_id=artifact_id)])
 
-    new_section = SectionSource(
+    new_section = ParsedSection(
         level=SectionLevel.h1,
         title=clear_heading(render_back(node.to_tokens())),
-        original_tokens=[],
-        analysis_tokens=[],
         configs=[],
+        tokens=[],
     )
 
     sections.append(new_section)
@@ -143,17 +142,16 @@ def _parse_h1(sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: 
     return Ok(None)
 
 
-def _parse_h2(sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: ArtifactId | None) -> Result[None]:
+def _parse_h2(sections: list[ParsedSection], node: SyntaxTreeNode, artifact_id: ArtifactId | None) -> Result[None]:
 
     if not sections:
         return Err([world_errors.MarkdownH1SectionMustBeFirst(artifact_id=artifact_id)])
 
-    new_section = SectionSource(
+    new_section = ParsedSection(
         level=SectionLevel.h2,
         title=clear_heading(render_back(node.to_tokens())),
-        original_tokens=[],
-        analysis_tokens=[],
         configs=[],
+        tokens=[],
     )
 
     sections.append(new_section)
@@ -162,7 +160,7 @@ def _parse_h2(sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: 
 
 
 def _parse_heading(
-    sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: ArtifactId | None
+    sections: list[ParsedSection], node: SyntaxTreeNode, artifact_id: ArtifactId | None
 ) -> Result[None]:
 
     if node.tag == "h1":
@@ -174,7 +172,7 @@ def _parse_heading(
     if not sections:
         return Err([world_errors.MarkdownH1SectionMustBeFirst(artifact_id=artifact_id)])
 
-    sections[-1].original_tokens.extend(node.to_tokens())
+    sections[-1].tokens.extend(node.to_tokens())
 
     return Ok(None)
 
@@ -202,33 +200,33 @@ def _parse_fence(node: SyntaxTreeNode) -> CodeSource | None:
     return CodeSource(format=info_parts[0], properties=properties, content=node.content)
 
 
-def _parse_nested(sections: list[SectionSource], node: SyntaxTreeNode) -> SyntaxTreeNode | None:
+def _parse_nested(sections: list[ParsedSection], node: SyntaxTreeNode) -> SyntaxTreeNode | None:
     section = sections[-1]
 
     assert node.nester_tokens is not None
 
-    section.original_tokens.append(node.nester_tokens.opening)
+    section.tokens.append(node.nester_tokens.opening)
 
     return node.children[0]
 
 
-def _next_node(section: SectionSource, node: SyntaxTreeNode) -> SyntaxTreeNode | None:
+def _next_node(section: ParsedSection, node: SyntaxTreeNode) -> SyntaxTreeNode | None:
     while node.next_sibling is None:
         parent = node.parent
         if parent is None or parent.type == "root":
             return None
         assert parent.nester_tokens is not None
-        section.original_tokens.append(parent.nester_tokens.closing)
+        section.tokens.append(parent.nester_tokens.closing)
         node = parent
 
     return node.next_sibling
 
 
 @unwrap_to_error
-def parse(text: str, *, artifact_id: ArtifactId | None = None) -> Result[list[SectionSource]]:  # noqa: CCR001
+def parse(text: str, *, artifact_id: ArtifactId | None = None) -> Result[list[ParsedSection]]:  # noqa: CCR001
     root = SyntaxTreeNode(MarkdownIt("commonmark").parse(text))
     node: SyntaxTreeNode | None = root.children[0] if root.children else None
-    sections: list[SectionSource] = []
+    sections: list[ParsedSection] = []
 
     while node is not None:
         fence = _parse_fence(node) if node.type == "fence" else None
@@ -242,7 +240,7 @@ def parse(text: str, *, artifact_id: ArtifactId | None = None) -> Result[list[Se
             node = _parse_nested(sections, node)
             continue
         else:
-            sections[-1].original_tokens.extend(node.to_tokens())
+            sections[-1].tokens.extend(node.to_tokens())
 
         node = _next_node(sections[-1], node)
 
