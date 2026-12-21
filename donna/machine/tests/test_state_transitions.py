@@ -82,10 +82,10 @@ def _return_artifact(*, source: str | ChildOutput = "local") -> Artifact:
     call = make.workflow_call(
         "call", outputs_from={"report": "summary", "local": "text"}, next_inputs_from={"copy": source}
     )
-    workflow = WorkflowMeta(vars={VariableName(key): VariableConfig() for key in ("report", "pending")})
+    workflow = WorkflowMeta(vars={VariableName(key): make.string_config() for key in ("report", "pending")})
     destination = OperationMeta(
         allowed_transitions=[],
-        vars={VariableName("copy"): VariableConfig(default="fallback")},
+        vars={VariableName("copy"): make.string_config(default="fallback")},
         inputs=[VariableName("report"), VariableName("copy")],
     )
     return make.artifact(
@@ -101,7 +101,7 @@ class TestPrepareReturnToCaller:
     @pytest.fixture
     def child(self) -> WorkflowMeta:
         text, summary, count = map(VariableName, ("text", "summary", "count"))
-        declarations = {name: VariableConfig() for name in (text, summary, count)}
+        declarations = {name: make.string_config() for name in (text, summary, count)}
         return WorkflowMeta(vars=declarations, outputs=[text, summary, count])
 
     def test_counts_mapped_outputs_for_implicit_and_explicit_inputs(self, child: WorkflowMeta) -> None:
@@ -254,7 +254,7 @@ class TestPrepareWorkflowStart:
         failure = PrimitiveNotAvailable(import_path="example.missing", module_path="example")
         machine_context.primitives.error = [failure]
         x = VariableName("x")
-        artifact = workflow_artifact(WorkflowMeta(vars={x: VariableConfig()}, inputs=[x]))
+        artifact = workflow_artifact(WorkflowMeta(vars={x: make.string_config()}, inputs=[x]))
 
         assert prepare_workflow_start(artifact, {}).unwrap_err() == [failure]
         assert machine_context.output.journal_records == []
@@ -264,13 +264,13 @@ class TestPrepareWorkflowStart:
         x = VariableName("x")
         workflow = WorkflowMeta(
             vars={
-                x: VariableConfig(default="original"),
+                x: make.string_config(default="original"),
                 VariableName("y"): VariableConfig.model_validate({"type": "integer", "default": 0}),
-                VariableName("z"): VariableConfig(),
+                VariableName("z"): make.string_config(),
             },
             inputs=[x],
         )
-        cached = workflow.replace(vars={**workflow.vars, x: VariableConfig(default="")})
+        cached = workflow.replace(vars={**workflow.vars, x: make.string_config(default="")})
         primary = make.artifact_section(primary=True, title="Cached workflow", meta=cached)
 
         change = prepare_workflow_start(workflow_artifact(workflow), {}).unwrap()
@@ -299,8 +299,8 @@ class TestPrepareWorkflowStart:
         workflow = WorkflowMeta(
             vars={
                 x: VariableConfig.model_validate({"type": "integer"}),
-                y: VariableConfig(default="default"),
-                z: VariableConfig(default="private"),
+                y: make.string_config(default="default"),
+                z: make.string_config(default="private"),
             },
             inputs=[x, y],
         )
@@ -329,7 +329,7 @@ class TestPrepareWorkflowStart:
 
     def test_reports_a_missing_required_input(self) -> None:
         x = VariableName("x")
-        workflow = WorkflowMeta(vars={x: VariableConfig()}, inputs=[x])
+        workflow = WorkflowMeta(vars={x: make.string_config()}, inputs=[x])
 
         [error] = prepare_workflow_start(workflow_artifact(workflow), {}).unwrap_err()
 
@@ -339,7 +339,7 @@ class TestPrepareWorkflowStart:
 
     def test_reports_unexpected_names_in_caller_order_then_missing_inputs_in_contract_order(self) -> None:
         w, x, y, z = map(VariableName, "wxyz")
-        workflow = WorkflowMeta(vars={x: VariableConfig(), y: VariableConfig()}, inputs=[y, x])
+        workflow = WorkflowMeta(vars={x: make.string_config(), y: make.string_config()}, inputs=[y, x])
 
         errors = prepare_workflow_start(workflow_artifact(workflow), {z: "1", w: "2"}).unwrap_err()
 
@@ -353,7 +353,7 @@ class TestPrepareWorkflowStart:
     @pytest.mark.parametrize("name", [VariableName("x"), VariableName("y")])
     def test_rejects_output_only_and_unknown_names(self, name: VariableName) -> None:
         x = VariableName("x")
-        workflow = WorkflowMeta(vars={x: VariableConfig()}, outputs=[x])
+        workflow = WorkflowMeta(vars={x: make.string_config()}, outputs=[x])
 
         [error] = prepare_workflow_start(workflow_artifact(workflow), {name: "value"}).unwrap_err()
 
@@ -511,7 +511,7 @@ class TestParseOperationInputs:
     def test_only_parses_explicit_inputs(self, destination: OperationMeta) -> None:
         pending = VariableName("pending")
         inputs = {VariableName("message"): " a=b ", VariableName("attempt"): "+0051"}
-        workflow_vars = {pending: VariableConfig()}
+        workflow_vars = {pending: make.string_config()}
 
         result = _parse_operation_inputs(
             make.section_parts("next"),
@@ -528,7 +528,7 @@ class TestParseOperationInputs:
     ) -> None:
         target = make.SECONDARY_OPERATION_ID
         inputs = {VariableName("report"): "ignored", VariableName("copy"): "1"}
-        workflow_vars = {VariableName("pending"): VariableConfig(), VariableName("report"): VariableConfig()}
+        workflow_vars = {VariableName("pending"): make.string_config(), VariableName("report"): make.string_config()}
 
         errors = _parse_operation_inputs(
             make.section_parts("next"), destination, inputs, workflow_vars=workflow_vars, assigned_workflow_vars=set()

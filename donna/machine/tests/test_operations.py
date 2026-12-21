@@ -77,14 +77,14 @@ class TestVariableScopeMeta:
         scope = make.SourceMeta(
             vars={
                 count: VariableConfig.model_validate({"type": "integer"}),
-                label: VariableConfig(default=""),
-                missing: VariableConfig(),
+                label: make.string_config(default=""),
+                missing: make.string_config(),
             },
             inputs=[count],
             allowed_transitions=[],
         )
 
-        assert scope.source_types({pending: VariableConfig()}) == {
+        assert scope.source_types({pending: make.string_config()}) == {
             pending: StringType.name,
             count: IntegerType.name,
             label: StringType.name,
@@ -93,7 +93,7 @@ class TestVariableScopeMeta:
 
     def test_source_values__reads_captures_and_typed_outputs_without_changing_caller_values(self) -> None:
         report, label = VariableName("report"), VariableName("label")
-        scope = OperationMeta(vars={label: VariableConfig(default="default")}, allowed_transitions=[])
+        scope = OperationMeta(vars={label: make.string_config(default="default")}, allowed_transitions=[])
         workflow = make.variables(report="previous")
         visit = make.variables(label="")
         output = ChildOutput(name=report)
@@ -107,7 +107,11 @@ class TestVariableScopeMeta:
     def test_provides_value__requires_a_default_or_input(self) -> None:
         supplied, defaulted, absent = map(VariableName, ("supplied", "defaulted", "absent"))
         scope = VariableScopeMeta(
-            vars={supplied: VariableConfig(), defaulted: VariableConfig(default=""), absent: VariableConfig()},
+            vars={
+                supplied: make.string_config(),
+                defaulted: make.string_config(default=""),
+                absent: make.string_config(),
+            },
             inputs=[supplied],
         )
 
@@ -117,13 +121,13 @@ class TestVariableScopeMeta:
 
     def test_bindings_to_check__only_includes_explicit_bindings(self) -> None:
         report, message = VariableName("report"), VariableName("message")
-        scope = VariableScopeMeta(vars={report: VariableConfig()})
+        scope = VariableScopeMeta(vars={report: make.string_config()})
         bindings = {message: report}
 
         assert scope.bindings_to_check([report, message], bindings) == {message: report}
 
     def test_local_values__ignores_declarations_and_visit_values(self) -> None:
-        scope = VariableScopeMeta(vars={VariableName("label"): VariableConfig(default="default")})
+        scope = VariableScopeMeta(vars={VariableName("label"): make.string_config(default="default")})
 
         assert scope.local_values(make.variables(label="current")) == {}
 
@@ -132,9 +136,9 @@ class TestWorkflowMeta:
     def test_required_inputs__skips_defaults_and_private_variables_in_contract_order(self) -> None:
         x, y, z, private = map(VariableName, ("x", "y", "z", "private"))
         count = VariableConfig.model_validate({"type": "integer"})
-        text = VariableConfig()
+        text = make.string_config()
         meta = WorkflowMeta(
-            vars={x: text, y: VariableConfig(default=""), z: count, private: VariableConfig()},
+            vars={x: text, y: make.string_config(default=""), z: count, private: make.string_config()},
             inputs=[z, y, x],
         )
 
@@ -142,7 +146,7 @@ class TestWorkflowMeta:
 
     def test_bindings_to_check__adds_implicit_workflow_reads_without_changing_explicit_bindings(self) -> None:
         report, summary = VariableName("report"), VariableName("summary")
-        workflow = WorkflowMeta(vars={report: VariableConfig(), summary: VariableConfig()})
+        workflow = WorkflowMeta(vars={report: make.string_config(), summary: make.string_config()})
         explicit = {summary: report}
 
         bindings = workflow.bindings_to_check([report, summary, VariableName("local")], explicit)
@@ -152,14 +156,14 @@ class TestWorkflowMeta:
 
     def test_output_declarations__yields_only_outputs_in_contract_order(self) -> None:
         x, y, z = map(VariableName, "xyz")
-        label = VariableConfig(description="Label")
+        label = VariableConfig.model_validate({"type": "string", "description": "Label"})
         count = VariableConfig.model_validate({"type": "integer"})
-        workflow = WorkflowMeta(vars={x: label, y: VariableConfig(), z: count}, outputs=[z, x])
+        workflow = WorkflowMeta(vars={x: label, y: make.string_config(), z: count}, outputs=[z, x])
 
         assert list(workflow.output_declarations()) == [(z, count), (x, label)]
 
     def test_output_declarations__omitted_outputs_yield_nothing(self) -> None:
-        workflow = WorkflowMeta(vars={VariableName("x"): VariableConfig()})
+        workflow = WorkflowMeta(vars={VariableName("x"): make.string_config()})
 
         assert list(workflow.output_declarations()) == []
 
@@ -169,7 +173,8 @@ class TestWorkflowMeta:
     def test_collect_outputs__selects_current_values_in_contract_order(self) -> None:
         x, y, z = map(VariableName, "xyz")
         workflow = WorkflowMeta(
-            vars={x: VariableConfig(default="original"), y: VariableConfig(), z: VariableConfig()}, outputs=[z, x]
+            vars={x: make.string_config(default="original"), y: make.string_config(), z: make.string_config()},
+            outputs=[z, x],
         )
         values = make.variables(x="", y="private", z="current")
 
@@ -180,7 +185,7 @@ class TestWorkflowMeta:
     def test_collect_outputs__reports_all_invalid_outputs_in_contract_order(self) -> None:
         x, y, z = map(VariableName, "xyz")
         workflow_id = make.PRIMARY_OPERATION_ID
-        workflow = WorkflowMeta(vars={name: VariableConfig() for name in (x, y, z)}, outputs=[z, x, y])
+        workflow = WorkflowMeta(vars={name: make.string_config() for name in (x, y, z)}, outputs=[z, x, y])
         values = make.variables(x="ready", y=1)
 
         assert workflow.collect_outputs(workflow_id, values).unwrap_err() == [
@@ -197,15 +202,17 @@ class TestWorkflowMeta:
 class TestOperationMeta:
     def test_validate_variables__accepts_inputs_from_both_scopes(self) -> None:
         x, y = VariableName("x"), VariableName("y")
-        operation = OperationMeta(allowed_transitions=[], vars={x: VariableConfig()}, inputs=[x, y])
+        operation = OperationMeta(allowed_transitions=[], vars={x: make.string_config()}, inputs=[x, y])
 
-        assert operation.validate_variables(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {y: VariableConfig()}).is_ok()
+        assert operation.validate_variables(
+            make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {y: make.string_config()}
+        ).is_ok()
 
     def test_validate_variables__reports_shadowing_before_undeclared_inputs(self) -> None:
         x, y = VariableName("x"), VariableName("y")
-        operation = OperationMeta(allowed_transitions=[], vars={x: VariableConfig()}, inputs=[y])
+        operation = OperationMeta(allowed_transitions=[], vars={x: make.string_config()}, inputs=[y])
 
-        result = operation.validate_variables(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {x: VariableConfig()})
+        result = operation.validate_variables(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {x: make.string_config()})
 
         [error] = result.unwrap_err()
         assert isinstance(error, LocalVariableShadowsWorkflowVariable)
@@ -227,8 +234,8 @@ class TestOperationMeta:
 
     def test_validate_no_variable_shadowing__accepts_distinct_names_without_checking_inputs(self) -> None:
         x, y = VariableName("x"), VariableName("y")
-        operation = OperationMeta(allowed_transitions=[], vars={x: VariableConfig()}, inputs=[VariableName("z")])
-        workflow_vars = {y: VariableConfig()}
+        operation = OperationMeta(allowed_transitions=[], vars={x: make.string_config()}, inputs=[VariableName("z")])
+        workflow_vars = {y: make.string_config()}
 
         result = operation._validate_no_variable_shadowing(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, workflow_vars)
 
@@ -236,8 +243,8 @@ class TestOperationMeta:
 
     def test_validate_no_variable_shadowing__rejects_shadowing_even_for_private_locals(self) -> None:
         x = VariableName("x")
-        operation = OperationMeta(allowed_transitions=[], vars={x: VariableConfig()})
-        workflow_vars = {x: VariableConfig()}
+        operation = OperationMeta(allowed_transitions=[], vars={x: make.string_config()})
+        workflow_vars = {x: make.string_config()}
 
         result = operation._validate_no_variable_shadowing(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, workflow_vars)
 
@@ -249,8 +256,8 @@ class TestOperationMeta:
 
     def test_validate_input_declarations__accepts_inputs_from_both_scopes(self) -> None:
         x, y = VariableName("x"), VariableName("y")
-        operation = OperationMeta(allowed_transitions=[], vars={x: VariableConfig()}, inputs=[x, y])
-        workflow_vars = {y: VariableConfig()}
+        operation = OperationMeta(allowed_transitions=[], vars={x: make.string_config()}, inputs=[x, y])
+        workflow_vars = {y: make.string_config()}
 
         result = operation._validate_input_declarations(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, workflow_vars)
 
@@ -270,8 +277,8 @@ class TestOperationMeta:
 
     def test_validate_body_references__accepts_unassigned_names_outside_inputs(self) -> None:
         x, y = VariableName("x"), VariableName("y")
-        operation = OperationMeta(allowed_transitions=[], vars={x: VariableConfig()}, referenced_variables=[x, y])
-        workflow_vars = {y: VariableConfig()}
+        operation = OperationMeta(allowed_transitions=[], vars={x: make.string_config()}, referenced_variables=[x, y])
+        workflow_vars = {y: make.string_config()}
 
         result = operation.validate_body_references(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, workflow_vars)
 
@@ -280,7 +287,7 @@ class TestOperationMeta:
     def test_validate_body_references__reports_the_first_undeclared_name_case_sensitively(self) -> None:
         x, other = VariableName("x"), VariableName("X")
         operation = OperationMeta(
-            allowed_transitions=[], vars={x: VariableConfig()}, referenced_variables=[x, other, VariableName("y")]
+            allowed_transitions=[], vars={x: make.string_config()}, referenced_variables=[x, other, VariableName("y")]
         )
 
         result = operation.validate_body_references(make.ARTIFACT_ID, make.SECONDARY_SECTION_ID, {})
@@ -294,7 +301,9 @@ class TestOperationMeta:
     def test_validate_visit__requires_only_referenced_values_from_either_scope(self) -> None:
         x, y, z = map(VariableName, "xyz")
         operation = OperationMeta(
-            allowed_transitions=[], vars={x: VariableConfig(), z: VariableConfig()}, referenced_variables=[x, y]
+            allowed_transitions=[],
+            vars={x: make.string_config(), z: make.string_config()},
+            referenced_variables=[x, y],
         )
         task = make.task().replace(variables=make.variables(y=""))
         visit = make.work_unit(operation_id=make.SECONDARY_OPERATION_ID, variables=make.variables(x="local")).visit
@@ -315,8 +324,8 @@ class TestOperationMeta:
         operation = OperationMeta(
             allowed_transitions=[],
             vars={
-                VariableName("label"): VariableConfig(default="default"),
-                VariableName("suffix"): VariableConfig(default="!"),
+                VariableName("label"): make.string_config(default="default"),
+                VariableName("suffix"): make.string_config(default="!"),
             },
         )
         visit = make.variables(label="")
@@ -361,9 +370,9 @@ class TestVariableDefaults:
     def test_includes_typed_zero_and_empty_text_but_omits_unassigned_names(self) -> None:
         defaults = variable_defaults(
             {
-                VariableName("label"): VariableConfig(default=""),
+                VariableName("label"): make.string_config(default=""),
                 VariableName("attempt"): VariableConfig.model_validate({"type": "integer", "default": 0}),
-                VariableName("missing"): VariableConfig(),
+                VariableName("missing"): make.string_config(),
             }
         )
 
@@ -372,7 +381,7 @@ class TestVariableDefaults:
 
 class TestGetWorkflowMeta:
     def test_returns_the_primary_workflow_metadata(self) -> None:
-        meta = WorkflowMeta(vars={VariableName("x"): VariableConfig(default="value")})
+        meta = WorkflowMeta(vars={VariableName("x"): make.string_config(default="value")})
         section = make.artifact_section(primary=True, meta=meta)
 
         assert get_workflow_meta(section).unwrap() == meta
@@ -395,7 +404,7 @@ def _child(meta: WorkflowMeta | None, *operations: ArtifactSection) -> Artifact:
 
 def _next_section(owner: ArtifactId = make.ARTIFACT_ID) -> ArtifactSection:
     message = VariableName("message")
-    meta = OperationMeta(allowed_transitions=[], vars={message: VariableConfig(default="")}, inputs=[message])
+    meta = OperationMeta(allowed_transitions=[], vars={message: make.string_config(default="")}, inputs=[message])
     return make.artifact_section(id=make.SECONDARY_SECTION_ID, artifact_id=owner, meta=meta)
 
 
@@ -457,7 +466,7 @@ class TestWorkflowOutputErrors:
         call = make.workflow_call("call", outputs_from={target: output})
         output_types = {VariableName("x"): StringType.name}
         variables = {
-            VariableName("result"): VariableConfig(),
+            VariableName("result"): make.string_config(),
             VariableName("count"): VariableConfig.model_validate({"type": "integer"}),
         }
 
@@ -477,7 +486,7 @@ class TestWorkflowInputProblem:
     def test_distinguishes_a_child_output_from_a_caller_variable_with_the_same_name(self) -> None:
         text, report = VariableName("text"), VariableName("report")
         sources: SourceTypes = {report: StringType.name}
-        declarations = {text: VariableConfig(), report: VariableConfig()}
+        declarations = {text: make.string_config(), report: make.string_config()}
         child = WorkflowMeta(vars=declarations, inputs=[text], outputs=[report])
 
         problem = _workflow_input_problem(sources, child, text, ChildOutput(name=report))
@@ -491,9 +500,9 @@ class TestWorkflowInputErrors:
     def test_accepts_a_local_default_and_an_unassigned_workflow_variable(self) -> None:
         x, y = VariableName("x"), VariableName("y")
         call = make.workflow_call("call", inputs_from={"x": "label", "y": "pending"}, outputs_from={})
-        child = WorkflowMeta(vars={x: VariableConfig(), y: VariableConfig()}, inputs=[x, y])
+        child = WorkflowMeta(vars={x: make.string_config(), y: make.string_config()}, inputs=[x, y])
 
-        assert list(_workflow_input_errors(call, {VariableName("pending"): VariableConfig()}, child)) == []
+        assert list(_workflow_input_errors(call, {VariableName("pending"): make.string_config()}, child)) == []
 
     @pytest.mark.parametrize(
         ("name", "source"),
@@ -503,7 +512,7 @@ class TestWorkflowInputErrors:
         x = VariableName("x")
         call = make.workflow_call("call", inputs_from={name: source}, outputs_from={"local": "x"})
         variables = {VariableName("count"): VariableConfig.model_validate({"type": "integer"})}
-        declarations = {x: VariableConfig(default=""), VariableName("private"): VariableConfig()}
+        declarations = {x: make.string_config(default=""), VariableName("private"): make.string_config()}
         child = WorkflowMeta(vars=declarations, inputs=[x], outputs=[x])
 
         [error] = _workflow_input_errors(call, variables, child)
@@ -521,7 +530,7 @@ class TestValidateWorkflowCall:
     def test_accepts_a_direct_child_output_without_a_capture(self) -> None:
         label = VariableName("label")
         call = make.workflow_call("call", outputs_from={}, next_inputs_from={"message": ChildOutput(name=label)})
-        child = _child(WorkflowMeta(vars={label: VariableConfig()}, outputs=[label]))
+        child = _child(WorkflowMeta(vars={label: make.string_config()}, outputs=[label]))
 
         assert validate_workflow_call(_caller(call), call, child).is_ok()
 
@@ -529,7 +538,7 @@ class TestValidateWorkflowCall:
     def test_rejects_an_unavailable_child_output_even_with_a_matching_local(self, exported: bool) -> None:
         label = VariableName("label")
         call = make.workflow_call("call", outputs_from={}, next_inputs_from={"message": ChildOutput(name=label)})
-        declaration = VariableConfig.model_validate({"type": "integer"}) if exported else VariableConfig()
+        declaration = VariableConfig.model_validate({"type": "integer"}) if exported else make.string_config()
         child = _child(WorkflowMeta(vars={label: declaration}, outputs=[label] if exported else []))
 
         [error] = validate_workflow_call(_caller(call), call, child).unwrap_err()
@@ -548,7 +557,7 @@ class TestValidateWorkflowCall:
         x, y = VariableName("x"), VariableName("y")
         call = make.workflow_call("call", inputs_from={"x": "label", "y": "label"}, outputs_from={})
         caller = _caller(call)
-        child = _child(WorkflowMeta(vars={x: VariableConfig(), y: VariableConfig()}, inputs=[x, y]))
+        child = _child(WorkflowMeta(vars={x: make.string_config(), y: make.string_config()}, inputs=[x, y]))
 
         assert validate_workflow_call(caller, call, child).is_ok()
 
@@ -556,7 +565,7 @@ class TestValidateWorkflowCall:
         x, y, z = map(VariableName, "xyz")
         call = make.workflow_call("call", inputs_from={"x": "label"}, outputs_from={})
         caller = _caller(call)
-        variables = {x: VariableConfig(), y: VariableConfig(), z: VariableConfig(default="")}
+        variables = {x: make.string_config(), y: make.string_config(), z: make.string_config(default="")}
         child = _child(WorkflowMeta(vars=variables, inputs=[x, y, z]))
 
         [error] = validate_workflow_call(caller, call, child).unwrap_err()
@@ -568,10 +577,12 @@ class TestValidateWorkflowCall:
     def test_accepts_selected_outputs_into_both_scopes_with_only_defaulted_child_inputs(self, output: str) -> None:
         x, y, z = map(VariableName, "xyz")
         call = make.workflow_call("call", outputs_from={"local": "x", "result": output})
-        parent = WorkflowMeta(vars={VariableName("result"): VariableConfig()})
+        parent = WorkflowMeta(vars={VariableName("result"): make.string_config()})
         caller = _caller(call, workflow=parent)
         child = _child(
-            WorkflowMeta(vars={key: VariableConfig(default="") for key in (x, y, z)}, inputs=[x], outputs=[x, y, z])
+            WorkflowMeta(
+                vars={key: make.string_config(default="") for key in (x, y, z)}, inputs=[x], outputs=[x, y, z]
+            )
         )
 
         assert validate_workflow_call(caller, call, child).is_ok()
@@ -579,7 +590,7 @@ class TestValidateWorkflowCall:
     def test_rejects_a_declared_variable_outside_the_child_output_list(self) -> None:
         call = make.workflow_call("call", outputs_from={"local": "private"})
         caller = _caller(call)
-        child = _child(WorkflowMeta(vars={VariableName("private"): VariableConfig(default="private")}))
+        child = _child(WorkflowMeta(vars={VariableName("private"): make.string_config(default="private")}))
 
         [error] = validate_workflow_call(caller, call, child).unwrap_err()
 
@@ -612,7 +623,7 @@ class TestQueueWorkflowCalls:
 class TestValidateArtifacts:
     def test_checks_every_call_and_visits_a_shared_recursive_child_once_even_after_input_errors(self) -> None:
         x = VariableName("x")
-        required = WorkflowMeta(vars={x: VariableConfig()}, inputs=[x])
+        required = WorkflowMeta(vars={x: make.string_config()}, inputs=[x])
         first = make.workflow_call("first", outputs_from={})
         second = make.workflow_call("second", outputs_from={})
         recursive = make.workflow_call("again", make.CHILD_ID, outputs_from={})
@@ -639,7 +650,7 @@ class TestBindingProblem:
         report, message = VariableName("report"), VariableName("message")
         output = ChildOutput(name=report)
         sources: SourceTypes = {report: StringType.name, output: IntegerType.name}
-        destination = OperationMeta(inputs=[message], vars={message: VariableConfig()}, allowed_transitions=[])
+        destination = OperationMeta(inputs=[message], vars={message: make.string_config()}, allowed_transitions=[])
 
         problem = _binding_problem(destination, {}, sources, message, output)
 
@@ -667,7 +678,7 @@ class TestValidateTransition:
     @pytest.mark.parametrize("scope", ["operation", "workflow"])
     def test_rejects_an_extra_source_that_shares_a_variable_name(self, scope: str) -> None:
         name = VariableName("generated")
-        declarations = {name: VariableConfig(default="ready")}
+        declarations = {name: make.string_config(default="ready")}
         route = Transition(
             destination_id=make.SECONDARY_SECTION_ID, field="then", inputs_from={VariableName("message"): name}
         )

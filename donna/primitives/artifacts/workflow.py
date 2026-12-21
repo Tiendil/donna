@@ -46,7 +46,7 @@ class InternalError(core_errors.InternalError):
 class UndeclaredWorkflowVariable(core_errors.EnvironmentError):
     code: str = "donna.workflows.undeclared_variable"
     message: str = "The workflow does not declare the variable `{error.variable_name}`."
-    ways_to_fix: list[str] = ['Check the name or add `[vars."{error.variable_name}"]` to the H1 config block.']
+    ways_to_fix: list[str] = ['Check the name or set `type` under `[vars."{error.variable_name}"]` in the H1 config.']
     variable_name: VariableName
 
 

@@ -25,15 +25,19 @@ def _write_contract_workflow(project: pathlib.Path) -> pathlib.Path:
 
 ```toml donna
 [vars.internal]
+type = "string"
 default = "private"
 [vars.count]
 type = "integer"
 default = 0
 [vars.result]
+type = "string"
 description = "Final report."
 [vars.name]
+type = "string"
 description = "Name to check."
 [vars.note]
+type = "string"
 default = ""
 [contract]
 inputs = ["name", "note", "count"]
@@ -57,6 +61,7 @@ Check {{ donna.lib.task_variable("name") }}, then {{ donna.lib.goto("finish") }}
 id = "finish"
 kind = "donna.lib.finish"
 [vars.local]
+type = "string"
 [contract]
 inputs = ["result", "local"]
 ```

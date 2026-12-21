@@ -42,24 +42,7 @@ The following modules are its direct children.
 
 ### Entity references
 
-Code SHOULD prefer identifiers when retaining references to independently managed entities for later use.
-
-**Rationale:** Retained entity instances can become stale when their owner copies, replaces, or reloads them.
-
-**Example:** A change that starts a workflow stores the ID of the primary section.
-When the machine applies the change, it resolves the ID through the artifact cache and reads the current defaults.
-
-**Counterexample:** A change that starts a workflow retains the primary section itself.
-If the artifact cache refreshes before the machine applies the change, the new task can receive outdated defaults.
-
-**Example:** A change that sets a task variable stores the task ID.
-The machine uses the ID to find the task in the session state it updates.
-
-**Counterexample:** A change writes to a task it retained from an earlier copy of the session state.
-The variable in the current state keeps its old value.
-
-**Example:** A validator can accept a rendered section directly because it uses the section only during the call.
-Reloading the section by ID in another render mode could cause the validator to check different content.
+To avoid stale references, code SHOULD store the ID of an independently managed entity for later lookup.
 
 ## Roles
 
@@ -129,10 +112,9 @@ Tach MUST enforce the declared production dependencies and preserve the order of
 It MAY impose a finer order within a kind.
 Agents MUST NOT relax the dependency rules to silence a finding.
 
-As an exception to the module kind order above, `donna.machine` MAY import `config` from `donna.workspaces.config` to read the active workspace configuration.
-The import MUST be local to the function that reads the configuration.
+As an exception to the module order, `donna.machine` MAY import `config` from `donna.workspaces.config` only inside the function that reads the active configuration.
 Tach MUST place `donna.machine` and `donna.workspaces` in the same layer.
-Only the resulting `donna.machine` → `donna.workspaces` → `donna.machine` cycle MAY violate the acyclicity requirement in `specs/programming/modules_and_roles.md`.
+Only the resulting cycle between these modules MAY violate the acyclicity rule in `specs/programming/modules_and_roles.md`.
 
 ### Role dependencies
 
@@ -151,8 +133,7 @@ An initializer SHOULD export commonly used names and declare its public names in
 An initializer with no public names MAY be empty or define an empty `__all__`.
 A re-exported submodule exposes the public definitions it owns.
 Names explicitly re-exported in a public subpackage’s `__all__` form its public facade.
-
-**Example:** `donna.primitives` exposes the `donna.primitives.directives` subpackage.
+For example, `donna.primitives` exposes the `donna.primitives.directives` subpackage.
 
 Public submodules SHOULD be cohesive.
 Public interfaces MUST exclude incidental imports, private helpers and storage details.

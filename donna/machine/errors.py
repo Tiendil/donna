@@ -278,7 +278,7 @@ class UndeclaredOperationInput(ArtifactValidationError):
     )
     ways_to_fix: list[str] = [
         "Check the name or remove the input from `contract.inputs`.",
-        'If the name is not reserved, declare `[vars."{error.variable_name}"]` in the operation or workflow.',
+        'If the name is not reserved, set `type` under `[vars."{error.variable_name}"]` in the operation or workflow.',
     ]
     variable_name: VariableName
 
@@ -291,7 +291,7 @@ class UndeclaredTaskVariable(ArtifactValidationError):
     )
     ways_to_fix: list[str] = [
         "Check the name. Scripts reserve `stdout` and `stderr` for their output streams.",
-        'For a new variable, declare `[vars."{error.variable_name}"]` in this operation (H2) or the workflow (H1).',
+        'Set `type` under `[vars."{error.variable_name}"]` in this operation (H2) or the workflow (H1).',
         "To share another operation's local value, move its declaration to the workflow "
         "or pass the value to an input of this operation.",
     ]

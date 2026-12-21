@@ -74,9 +74,9 @@ def transition_artifact(*inputs: str) -> Artifact:
         meta=WorkflowMeta(
             inputs=[VariableName("requested")],
             vars={
-                VariableName("requested"): VariableConfig(),
-                VariableName("report"): VariableConfig(default="default"),
-                VariableName("pending"): VariableConfig(),
+                VariableName("requested"): string_config(),
+                VariableName("report"): string_config(default="default"),
+                VariableName("pending"): string_config(),
                 VariableName("price"): VariableConfig.model_validate({"type": "decimal"}),
             },
         ),
@@ -87,10 +87,10 @@ def transition_artifact(*inputs: str) -> Artifact:
             allowed_transitions=goto_transitions(SECONDARY_SECTION_ID),
             inputs=[VariableName("incoming")],
             vars={
-                VariableName("incoming"): VariableConfig(),
-                VariableName("label"): VariableConfig(default=""),
+                VariableName("incoming"): string_config(),
+                VariableName("label"): string_config(default=""),
                 VariableName("count"): VariableConfig.model_validate({"type": "integer", "default": 0}),
-                VariableName("unassigned"): VariableConfig(),
+                VariableName("unassigned"): string_config(),
             },
         ),
     )
@@ -101,8 +101,8 @@ def transition_artifact(*inputs: str) -> Artifact:
             allowed_transitions=[],
             inputs=[VariableName(name) for name in inputs],
             vars={
-                VariableName("message"): VariableConfig(),
-                VariableName("copy"): VariableConfig(),
+                VariableName("message"): string_config(),
+                VariableName("copy"): string_config(),
                 VariableName("attempt"): VariableConfig.model_validate({"type": "integer", "default": 0}),
             },
         ),
@@ -123,7 +123,7 @@ def workflow_call(
         workflow_id=CHILD_ID,
         inputs_from={VariableName(key): VariableName(value) for key, value in (inputs_from or {}).items()},
         outputs_from={VariableName(key): VariableName(value) for key, value in outputs_from.items()},
-        vars={VariableName("local"): VariableConfig(), VariableName("label"): VariableConfig(default="default")},
+        vars={VariableName("local"): string_config(), VariableName("label"): string_config(default="default")},
         allowed_transitions=[Transition.automatic("next", route)],
     )
     return artifact_section(id=SectionId(name), artifact_id=owner, meta=meta)
@@ -131,15 +131,15 @@ def workflow_call(
 
 def recursive_workflow() -> Artifact:
     x, pending, copy = map(VariableName, ("x", "pending", "copy"))
-    workflow = WorkflowMeta(vars={x: VariableConfig(default="child"), pending: VariableConfig()}, outputs=[x])
+    workflow = WorkflowMeta(vars={x: string_config(default="child"), pending: string_config()}, outputs=[x])
     call = WorkflowCallMeta(
         workflow_id=ARTIFACT_ID,
         inputs_from={},
         allowed_transitions=[Transition(destination_id=SECONDARY_SECTION_ID, field="next", inputs_from={copy: x})],
-        vars={VariableName("label"): VariableConfig(default="default")},
+        vars={VariableName("label"): string_config(default="default")},
         outputs_from={x: x},
     )
-    destination = OperationMeta(allowed_transitions=[], vars={copy: VariableConfig()}, inputs=[copy])
+    destination = OperationMeta(allowed_transitions=[], vars={copy: string_config()}, inputs=[copy])
     return artifact(
         [
             artifact_section(primary=True, meta=workflow),
@@ -164,6 +164,13 @@ def directive_context(
             current_work_unit=current_work_unit,
         ),
     )
+
+
+def string_config(*, default: str | None = None) -> VariableConfig:
+    config = {"type": "string"}
+    if default is not None:
+        config["default"] = default
+    return VariableConfig.model_validate(config)
 
 
 def variable(value: str | int) -> VariableValue[object]:

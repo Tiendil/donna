@@ -8,10 +8,10 @@ from llm_tool_cli.protocol.logic_cells import EnvironmentErrorCell
 from pydantic_core import InitErrorDetails
 
 from donna.domain.artifact_ids import ArtifactId
-from donna.domain.entities import VariableDeclaration, VariableType, VariableTypeName
+from donna.domain.entities import VariableDeclaration, VariableTypeName
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.python_path import PythonPath
-from donna.domain.variable_types import BUILTIN_TYPES, StringType
+from donna.domain.variable_types import BUILTIN_TYPES
 from donna.machine.caches import caches
 from donna.machine.errors import (
     ArtifactPrimarySectionMissing,
@@ -29,8 +29,6 @@ if TYPE_CHECKING:
 
 class VariableConfig(VariableDeclaration[object]):
     """Resolve the TOML type name before the declaration parses its default."""
-
-    type: VariableType[object] = pydantic.Field(default=StringType.name, validate_default=True)
 
     @pydantic.field_validator("type", mode="before")
     @classmethod

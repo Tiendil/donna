@@ -76,7 +76,7 @@ def output_artifact(stdout: str, stderr: str) -> Artifact:
         kind=make.primitive_kind("donna.lib.workflow"),
         meta=WorkflowMeta(
             vars={
-                VariableName("report"): VariableConfig(),
+                VariableName("report"): machine_make.string_config(),
                 VariableName("count"): VariableConfig.model_validate({"type": "integer"}),
             }
         ),
@@ -85,7 +85,7 @@ def output_artifact(stdout: str, stderr: str) -> Artifact:
         id=make.section_id("start"),
         kind=make.primitive_kind("donna.lib.run_script"),
         meta=RunScriptMeta(
-            vars={VariableName("local"): VariableConfig()},
+            vars={VariableName("local"): machine_make.string_config()},
             outputs_from={VariableName(stdout): ScriptStream.stdout, VariableName(stderr): ScriptStream.stderr},
             allowed_transitions=[
                 script_transition("on_success", "done"),
@@ -97,7 +97,9 @@ def output_artifact(stdout: str, stderr: str) -> Artifact:
         id=done,
         kind=make.primitive_kind("donna.lib.finish"),
         meta=OperationMeta(
-            fsm_mode=FsmMode.final, vars={VariableName("private"): VariableConfig()}, allowed_transitions=[]
+            fsm_mode=FsmMode.final,
+            vars={VariableName("private"): machine_make.string_config()},
+            allowed_transitions=[],
         ),
     )
     return machine_make.artifact([workflow, script, finish])
@@ -105,7 +107,7 @@ def output_artifact(stdout: str, stderr: str) -> Artifact:
 
 def input_artifact(**bindings: object) -> Artifact:
     workflow = machine_make.artifact_section(
-        primary=True, meta=WorkflowMeta(vars={VariableName("x"): VariableConfig()})
+        primary=True, meta=WorkflowMeta(vars={VariableName("x"): machine_make.string_config()})
     )
     config = RunScriptConfig.model_validate(
         {
@@ -113,7 +115,7 @@ def input_artifact(**bindings: object) -> Artifact:
             "kind": "donna.lib.run_script",
             "on_success": "done()",
             "on_failure": "done()",
-            "vars": {"when": {"type": "datetime", "default": 0.5}, "empty": {"default": ""}},
+            "vars": {"when": {"type": "datetime", "default": 0.5}, "empty": {"type": "string", "default": ""}},
             **bindings,
         }
     )
@@ -149,8 +151,8 @@ def execute_transfer(
         kind=make.primitive_kind("donna.lib.workflow"),
         meta=WorkflowMeta(
             vars={
-                VariableName("result"): VariableConfig(default="no report"),
-                VariableName("pending"): VariableConfig(),
+                VariableName("result"): machine_make.string_config(default="no report"),
+                VariableName("pending"): machine_make.string_config(),
             }
         ),
     )
@@ -159,7 +161,7 @@ def execute_transfer(
         kind=make.primitive_kind("donna.lib.run_script"),
         meta=RunScriptMeta(
             script=f"#!/bin/sh\n{output}\nexit {exit_code}\n",
-            vars={VariableName("input"): VariableConfig()},
+            vars={VariableName("input"): machine_make.string_config()},
             inputs=[VariableName("input")],
             outputs_from={VariableName("result"): ScriptStream.stdout},
             allowed_transitions=[
@@ -175,8 +177,8 @@ def execute_transfer(
         meta=OperationMeta(
             fsm_mode=FsmMode.final,
             vars={
-                VariableName("message"): VariableConfig(default="fallback"),
-                VariableName("stdout"): VariableConfig(),
+                VariableName("message"): machine_make.string_config(default="fallback"),
+                VariableName("stdout"): machine_make.string_config(),
             },
             inputs=[VariableName(name) for name in ("result", "message", "stdout")],
             allowed_transitions=[],
@@ -512,7 +514,7 @@ class TestRunScript:
         workflow = machine_make.artifact_section(
             primary=True,
             kind=make.primitive_kind("donna.lib.workflow"),
-            meta=WorkflowMeta(vars={name: VariableConfig()} if scope == "workflow" else {}),
+            meta=WorkflowMeta(vars={name: machine_make.string_config()} if scope == "workflow" else {}),
         )
         script = machine_make.artifact_section(
             id=make.section_id("start"),
@@ -522,7 +524,7 @@ class TestRunScript:
                     script_transition("on_success", "done"),
                     script_transition("on_failure", "done"),
                 ],
-                vars={name: VariableConfig()} if scope == "script" else {},
+                vars={name: machine_make.string_config()} if scope == "script" else {},
                 inputs=[name] if scope == "inputs" else [],
             ),
         )
@@ -559,8 +561,8 @@ class TestRunScript:
                     kind=make.primitive_kind("donna.lib.workflow"),
                     meta=WorkflowMeta(
                         vars={
-                            VariableName("stdout_key"): VariableConfig(),
-                            VariableName("stderr_key"): VariableConfig(),
+                            VariableName("stdout_key"): machine_make.string_config(),
+                            VariableName("stderr_key"): machine_make.string_config(),
                         }
                     ),
                 ),

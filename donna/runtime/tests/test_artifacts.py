@@ -33,7 +33,7 @@ class TestDescribe:
         name = VariableName("name")
         meta = WorkflowMeta(
             vars={
-                name: VariableConfig(description="Name to check."),
+                name: VariableConfig.model_validate({"type": "string", "description": "Name to check."}),
                 when: VariableConfig.model_validate({"type": "datetime", "default": "2026-01-02T03:04Z"}),
             },
             inputs=[when, name],

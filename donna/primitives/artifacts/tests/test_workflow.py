@@ -84,7 +84,7 @@ class TestWorkflowConfig:
     @pytest.mark.parametrize(("field", "other"), [("inputs", "outputs"), ("outputs", "inputs")])
     def test_model_validate__duplicate_defers_visibility_checks_for_both_lists(self, field: str, other: str) -> None:
         result = construct_workflow(
-            f'[contract]\n{field} = ["name", "Name", "Name"]\n{other} = ["missing"]\n[vars.name]'
+            f'[contract]\n{field} = ["name", "Name", "Name"]\n{other} = ["missing"]\n[vars.name]\ntype = "string"'
         )
 
         [error] = result.unwrap_err()
@@ -93,7 +93,9 @@ class TestWorkflowConfig:
         assert error.scope == (machine_make.ARTIFACT_ID, "Review", f"contract.{field}.2")
 
     def test_validate_variable_references__checks_both_lists_when_unique(self) -> None:
-        result = construct_workflow('[contract]\ninputs = ["name", "Name"]\noutputs = ["missing"]\n[vars.name]')
+        result = construct_workflow(
+            '[contract]\ninputs = ["name", "Name"]\noutputs = ["missing"]\n[vars.name]\ntype = "string"'
+        )
 
         errors = result.unwrap_err()
         assert len(errors) == 2
@@ -142,7 +144,7 @@ class TestWorkflow:
         [
             "",
             'start = "next()"',
-            '[contract]\ninputs = ["x"]\noutputs = ["x"]\n[vars.x]',
+            '[contract]\ninputs = ["x"]\noutputs = ["x"]\n[vars.x]\ntype = "string"',
             '[contract]\ninputs = true\noutputs = ["missing"]\n[vars.x]\ntype = "unknown"',
         ],
     )
@@ -178,7 +180,7 @@ class TestWorkflow:
 
     @pytest.mark.parametrize("config", ["", "[contract]", "[contract]\ninputs = []\noutputs = []"])
     def test_markdown_construct_meta__keeps_unlisted_variables_private(self, config: str) -> None:
-        meta = construct_workflow(f"{config}\n[vars.private]").unwrap().meta
+        meta = construct_workflow(f'{config}\n[vars.private]\ntype = "string"').unwrap().meta
 
         assert isinstance(meta, WorkflowMeta)
         assert meta.inputs == []
@@ -191,7 +193,7 @@ class TestWorkflow:
     def test_markdown_construct_meta__omitted_list_is_empty(
         self, setting: str, inputs: list[VariableName], outputs: list[VariableName]
     ) -> None:
-        meta = construct_workflow(f"[vars.x]\n[contract]\n{setting}").unwrap().meta
+        meta = construct_workflow(f'[vars.x]\ntype = "string"\n[contract]\n{setting}').unwrap().meta
 
         assert isinstance(meta, WorkflowMeta)
         assert meta.inputs == inputs
@@ -200,7 +202,7 @@ class TestWorkflow:
     @pytest.mark.parametrize("contract_first", [True, False])
     def test_markdown_construct_meta__preserves_input_and_output_order(self, contract_first: bool) -> None:
         contract = '[contract]\ninputs = ["source", "Shared"]\noutputs = ["shared", "Shared"]'
-        declarations = "[vars.Shared]\n[vars.shared]\n[vars.source]"
+        declarations = '[vars.Shared]\ntype = "string"\n[vars.shared]\ntype = "string"\n[vars.source]\ntype = "string"'
         tables = [contract, declarations] if contract_first else [declarations, contract]
         result = construct_workflow("\n".join(tables))
 
@@ -214,7 +216,7 @@ class TestWorkflow:
         result = construct_workflow(
             'start = "start()"\n'
             '[vars.pr_number]\ntype = "integer"\ndescription = "Pull request number"\n'
-            '[vars.repository]\ndefault = "  team/project  "\n'
+            '[vars.repository]\ntype = "string"\ndefault = "  team/project  "\n'
             '[vars.price]\ntype = "decimal"\ndefault = "12.3400"'
         )
 
@@ -237,9 +239,9 @@ class TestWorkflow:
     @pytest.mark.parametrize(
         ("config", "field"),
         [
-            ("[vars.42]", "vars.42.[key]"),
+            ('[vars.42]\ntype = "string"', "vars.42.[key]"),
             ('[contract]\ninputs = ["42"]', "contract.inputs.0"),
-            ('[contract]\noutputs = ["good", "42"]\n[vars.good]', "contract.outputs.1"),
+            ('[contract]\noutputs = ["good", "42"]\n[vars.good]\ntype = "string"', "contract.outputs.1"),
         ],
     )
     def test_markdown_construct_section__reports_invalid_variable_name(self, config: str, field: str) -> None:
@@ -274,9 +276,11 @@ class TestWorkflow:
             ('bindings = ["x -> start:y"]', "bindings"),
             ("vars = []", "vars"),
             ('vars.count = "integer"', "vars.count"),
+            ("[vars.count]", "vars.count.type"),
+            ('[vars.count]\ndefault = "text"', "vars.count.type"),
             ("vars.count.type = []", "vars.count.type"),
-            ("vars.count.description = 42", "vars.count.description"),
-            ("vars.count.extra = 1", "vars.count.extra"),
+            ('[vars.count]\ntype = "integer"\ndescription = 42', "vars.count.description"),
+            ('[vars.count]\ntype = "integer"\nextra = 1', "vars.count.extra"),
             ("inputs = []", "inputs"),
             ("outputs = []", "outputs"),
             ("[[contract]]", "contract"),
@@ -321,11 +325,16 @@ class TestWorkflow:
 
     def test_execute_section__passes_one_source_to_multiple_start_arguments(self) -> None:
         header = construct_workflow(
-            'start = "initial(text=label, copy=label)"\n[vars.label]\n[contract]\ninputs = ["label"]'
+            'start = "initial(text=label, copy=label)"\n[vars.label]\ntype = "string"\n[contract]\ninputs = ["label"]'
         ).unwrap()
         [start] = construct_sections_from_markdown(
             machine_make.ARTIFACT_ID,
-            [operation_source('id = "initial"\n[vars.text]\n[vars.copy]\n[contract]\ninputs = ["text", "copy"]')],
+            [
+                operation_source(
+                    'id = "initial"\n[vars.text]\ntype = "string"\n[vars.copy]\ntype = "string"\n'
+                    '[contract]\ninputs = ["text", "copy"]'
+                )
+            ],
             default_section_kind=make.primitive_kind("donna.lib.finish"),
         ).unwrap()
         artifact = machine_make.artifact([header, start])
@@ -369,7 +378,9 @@ class TestWorkflow:
         assert error.variable_name == VariableName("pr")
 
     def test_validate_section__reports_every_route_that_reads_a_child_output_without_a_call(self) -> None:
-        header = construct_workflow('start = "done(text=child:report)"\n[vars.report]\ndefault = "ready"').unwrap()
+        header = construct_workflow(
+            'start = "done(text=child:report)"\n[vars.report]\ntype = "string"\ndefault = "ready"'
+        ).unwrap()
         sources = [
             operation_source('id = "show"\nkind = "donna.lib.output"\nnext = "done(text=child:report)"'),
             operation_source(
@@ -379,7 +390,7 @@ class TestWorkflow:
                 'on_exit.124 = "done(text=child:report)"',
                 "```sh donna script\ntrue\n```\n",
             ),
-            operation_source('id = "done"\n[vars.text]\n[contract]\ninputs = ["text"]'),
+            operation_source('id = "done"\n[vars.text]\ntype = "string"\n[contract]\ninputs = ["text"]'),
         ]
         operations = construct_sections_from_markdown(
             machine_make.ARTIFACT_ID, sources, default_section_kind=make.primitive_kind("donna.lib.finish")
@@ -401,7 +412,7 @@ class TestWorkflow:
         header = construct_workflow("").unwrap()
         [start] = construct_sections_from_markdown(
             machine_make.ARTIFACT_ID,
-            [operation_source('id = "start"\n[vars.label]\n[contract]\ninputs = ["label"]')],
+            [operation_source('id = "start"\n[vars.label]\ntype = "string"\n[contract]\ninputs = ["label"]')],
             default_section_kind=make.primitive_kind("donna.lib.finish"),
         ).unwrap()
 
@@ -412,16 +423,16 @@ class TestWorkflow:
         assert error.input_name == VariableName("label")
 
     def test_validate_variables__allows_workflow_inputs_and_reused_local_inputs(self) -> None:
-        header = construct_workflow("[vars.Result]").unwrap()
+        header = construct_workflow('[vars.Result]\ntype = "string"').unwrap()
         contract = '[contract]\ninputs = ["result", "Result"]'
         sources = [
             operation_source(
-                f'id = "ask"\nkind = "donna.lib.request_action"\n{contract}\n[vars.result]',
+                f'id = "ask"\nkind = "donna.lib.request_action"\n{contract}\n[vars.result]\ntype = "string"',
                 "$$donna goto show donna$$",
             ),
             operation_source(
                 'id = "show"\nkind = "donna.lib.output"\nnext = "run()"\n'
-                f'[vars.result]\ndefault = "hello"\n{contract}'
+                f'[vars.result]\ntype = "string"\ndefault = "hello"\n{contract}'
             ),
             operation_source(
                 'id = "run"\nkind = "donna.lib.run_script"\non_success = "done()"\non_failure = "done()"\n'
@@ -455,9 +466,9 @@ class TestWorkflow:
 
     @pytest.mark.parametrize("name", ["target", "source", "unknown"])
     def test_validate_variables__stops_at_first_out_of_scope_input(self, name: str) -> None:
-        header = construct_workflow("[vars.Target]").unwrap()
+        header = construct_workflow('[vars.Target]\ntype = "string"').unwrap()
         sources = [
-            operation_source('id = "start"\n[vars.source]'),
+            operation_source('id = "start"\n[vars.source]\ntype = "string"'),
             operation_source(f'id = "unused"\n[contract]\ninputs = ["Target", "{name}", "later"]'),
         ]
         operations = construct_sections_from_markdown(
@@ -475,10 +486,12 @@ class TestWorkflow:
 
     @pytest.mark.parametrize("name", ["status", "pending"])
     def test_validate_section__reports_local_conflicts_even_in_unreachable_operations(self, name: str) -> None:
-        header = construct_workflow('[vars.pending]\n[vars.status]\ndefault = "ready"').unwrap()
+        header = construct_workflow(
+            '[vars.pending]\ntype = "string"\n[vars.status]\ntype = "string"\ndefault = "ready"'
+        ).unwrap()
         sources = [
             operation_source('id = "start"'),
-            operation_source(f'id = "unused"\n[vars.{name}]'),
+            operation_source(f'id = "unused"\n[vars.{name}]\ntype = "string"'),
         ]
         operations = construct_sections_from_markdown(
             machine_make.ARTIFACT_ID, sources, default_section_kind=make.primitive_kind("donna.lib.finish")
@@ -625,7 +638,10 @@ class TestWorkflow:
         header = construct_workflow("").unwrap()
         sources = [
             operation_source('id = "ask"\nkind = "donna.lib.request_action"', "$$donna goto done donna$$"),
-            operation_source('id = "done"\nkind = "donna.lib.finish"\n[vars.answer]\n[contract]\ninputs = ["answer"]'),
+            operation_source(
+                'id = "done"\nkind = "donna.lib.finish"\n'
+                '[vars.answer]\ntype = "string"\n[contract]\ninputs = ["answer"]'
+            ),
         ]
         operations = construct_sections_from_markdown(
             machine_make.ARTIFACT_ID, sources, default_section_kind=make.primitive_kind("donna.lib.text")

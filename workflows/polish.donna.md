@@ -40,6 +40,7 @@ id = "fix_autoflake"
 kind = "donna.lib.request_action"
 
 [vars.output]
+type = "string"
 
 [contract]
 inputs = ["output"]
@@ -73,6 +74,7 @@ id = "fix_isort"
 kind = "donna.lib.request_action"
 
 [vars.output]
+type = "string"
 
 [contract]
 inputs = ["output"]
@@ -106,6 +108,7 @@ id = "fix_black"
 kind = "donna.lib.request_action"
 
 [vars.output]
+type = "string"
 
 [contract]
 inputs = ["output"]
@@ -139,6 +142,7 @@ id = "fix_format"
 kind = "donna.lib.request_action"
 
 [vars.output]
+type = "string"
 
 [contract]
 inputs = ["output"]
@@ -172,6 +176,7 @@ id = "fix_tach"
 kind = "donna.lib.request_action"
 
 [vars.output]
+type = "string"
 
 [contract]
 inputs = ["output"]
@@ -222,6 +227,7 @@ id = "fix_codespell"
 kind = "donna.lib.request_action"
 
 [vars.output]
+type = "string"
 
 [contract]
 inputs = ["output"]
@@ -257,6 +263,7 @@ id = "fix_flake8"
 kind = "donna.lib.request_action"
 
 [vars.output]
+type = "string"
 
 [contract]
 inputs = ["output"]
@@ -292,6 +299,7 @@ id = "fix_mypy"
 kind = "donna.lib.request_action"
 
 [vars.output]
+type = "string"
 
 [contract]
 inputs = ["output"]
@@ -327,6 +335,7 @@ id = "fix_tests"
 kind = "donna.lib.request_action"
 
 [vars.output]
+type = "string"
 
 [contract]
 inputs = ["output"]

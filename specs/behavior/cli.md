@@ -42,7 +42,7 @@ Donna MUST support the following command forms.
 
 - `init` — Starter configuration.
 - `list` — Discover workflows.
-- `describe WORKFLOW` — Inspect a workflow's startup inputs, declared outputs and run command.
+- `describe WORKFLOW` — Show inputs, outputs and the run command.
 - `render [OPTIONS] ARTIFACT` — Render an artifact.
 - `validate [OPTIONS] [ARTIFACT...]` — Validate selected/all artifacts.
 - `new-session` — Fresh session.
@@ -50,7 +50,7 @@ Donna MUST support the following command forms.
 - `status` — Concise session status.
 - `details` — Detailed session state.
 - `run WORKFLOW` — Start a workflow.
-- `complete-action-request ACTION_REQUEST_ID NEXT_OPERATION [--var NAME=VALUE]...` — Complete a request and queue its next operation.
+- `complete-action-request ACTION_REQUEST_ID NEXT_OPERATION [--var NAME=VALUE]...` — Complete a request and queue the next operation.
 - `skill [DOCUMENT]` — Built-in documentation.
 - `version` — Tool version.
 - `--help` — Root help.
@@ -128,31 +128,31 @@ Consumers MUST NOT treat generated ids as deterministic.
 
 ### Workflow results
 
-For each workflow started with `run` that declares outputs, the successful command that completes `finish` MUST return one `workflow_result` cell separate from the workflow's messages.
-This can be `run`, `complete-action-request` or `continue`.
-When one command finishes multiple workflows started with `run`, Donna MUST return their results in completion order.
-Donna MUST check the declared outputs of a child started by `donna.lib.run_workflow` without emitting a `workflow_result` cell for that child.
-Donna MUST omit the cell for a workflow with no declared outputs.
-If any declared output is unassigned or has the wrong type, Donna MUST report the affected outputs, return no partial result and keep `finish` queued for [retry](#donna-continue-command).
+`finish` MUST check all declared outputs, including those of child workflows.
+If any are missing or have the wrong type, Donna MUST identify them, return no partial result and keep `finish` queued for [retry](#donna-continue-command).
+
+The completing command MUST emit one `workflow_result` cell per workflow started with `run` that declares outputs, in completion order.
+It MUST omit this cell for all other workflows.
 
 Human and LLM output MUST show each output's name, type and final value in `contract.outputs` order.
-Automation records MUST include `type = "workflow_result"` and an `outputs` object keyed by output name.
-Each entry MUST include the declared `type` and the final `value` in the type's text representation.
-The `output_order` array MUST list the names in `contract.outputs` order.
+Automation records MUST set `type` to `workflow_result` and list the names in the same order in the `output_order` array.
+`outputs` MUST map each name to its declared `type` and final `value` as text.
+
+### Variable descriptions
+
+`describe` and action requests MUST list variables in contract order with each `name`, `type` and any declared `description`.
+Generated human and LLM commands MUST use one shell-quoted `--var` assignment per input, with a typed placeholder and square brackets around optional arguments.
+Automation output MUST include `default` for optional inputs only, as the text Donna uses when the input is omitted.
 
 ### Action requests
 
-Each action request cell, including one emitted by `details`, MUST show the saved instructions and describe each distinct destination in order of its first `goto`.
-In view and execution modes, `goto` MUST render the local destination id in the instructions.
-Donna MUST derive inputs in the destination's current `contract.inputs` order using the issuing workflow's values.
+Action requests MUST show the saved instructions and list each destination once, in order of its first `goto`.
+In view and execution modes, `goto` MUST show the local destination id.
+Donna MUST use each destination's current input declarations and the issuing workflow's values.
 
-Human and LLM output MUST group all completion commands in one block after the instructions.
-Each command MUST include the request id, full destination id and one shell-quoted `--var` argument per input with a typed placeholder.
-Donna MUST enclose optional arguments in square brackets and distinguish current workflow values from local defaults.
-
-Automation records MUST include a `transitions` array with the full `next_operation` and an `inputs` array per destination.
-Each input MUST include `name`, `type` and any declared `description`.
-It MUST include `default` exactly when optional, as the text of the value used on omission.
+Human and LLM output MUST group completion commands in one block after the instructions and distinguish current workflow values from local defaults.
+Each command MUST include the request id and full destination id.
+Automation output MUST include a `transitions` array with the full `next_operation` id and an `inputs` array for each destination.
 
 ### Human cell example
 
@@ -218,25 +218,18 @@ Init MUST follow the *Initialization command* contract in `specs/behavior/cli.md
 
 List MUST load the workspace configuration and emit one status cell per distinct artifact id in [discovery order](config.md#workflow-directories), keeping the first occurrence across overlapping directories.
 Artifact/session arguments MUST NOT be accepted.
-List MUST keep the workflow summary free of generated commands and variable descriptions.
+List MUST omit generated commands and variable descriptions.
 
 ## `donna describe` command
 
-Describe MUST load one visible workflow in view mode and emit one `workflow_description` cell with its `artifact_id`, `artifact_kind`, `artifact_title` and rendered summary.
-It MUST reject an artifact whose primary section is not a workflow.
+Describe MUST load one visible workflow in view mode and reject non-workflow artifacts.
 It MUST NOT start a workflow or create or change a session.
+It MUST emit one `workflow_description` cell with `artifact_id`, `artifact_kind`, `artifact_title` and the rendered summary.
 
-Describe MUST show only the workflow's declared inputs and outputs, preserving the order of each list.
-Each entry MUST include its name, type and any declared description.
-Inputs without a declared default MUST be marked as required.
-Other inputs MUST show the declared default, independent of any running workflow.
-
-Human and LLM output MUST include a `donna run` command with the selected protocol, configuration path and normalized workflow id, even when there are no inputs.
-It MUST show each input as a shell-quoted `--var` assignment with a typed placeholder and enclose optional arguments in square brackets.
-
-Automation output MUST preserve the rendered summary in `content` and include `inputs` and `outputs` arrays, including empty arrays.
-Each entry MUST include `name`, `type` and any declared `description`.
-An entry MUST include `default` exactly when it describes an optional input, using the declared type's text representation.
+Describe MUST list only declared inputs and outputs, using the [variable descriptions](#variable-descriptions) above.
+Each input MUST show its declared default or be marked as required.
+Human and LLM output MUST include a `donna run` command with the selected protocol, configuration path and normalized workflow id.
+Automation output MUST include the summary in `content` and both `inputs` and `outputs` arrays, even when empty.
 
 ## `donna render` command
 
@@ -247,7 +240,7 @@ It MUST emit one `rendered_artifact` cell with `text/markdown`, `type = rendered
 
 Validate MUST require exactly one of explicit artifact arguments or `--all`, rejecting their combination or absence.
 Explicit inputs MUST each normalize/validate; `--all` MUST validate every discovered artifact.
-Validation MUST include every workflow called through `donna.lib.run_workflow` and check each call even in a cycle.
+Validation MUST check every `donna.lib.run_workflow` call and its target, including recursive calls.
 Success MUST emit a success cell.
 
 ## `donna new-session` command
@@ -259,8 +252,8 @@ New-session MUST create fresh state and emit resulting session cells.
 Status MUST report concise session state, including idle versus pending action requests.
 `queued_work_units` MUST count work across all workflows.
 `can_continue` MUST indicate whether the active workflow has queued work.
-When the active workflow awaits a retry, the session summary MUST identify the failed operation by its full artifact section id in `failed_operation_id` and direct the caller to `donna continue`.
-Otherwise the summary MUST omit `failed_operation_id`.
+When the active workflow awaits a retry, the summary MUST give the full artifact section id in `failed_operation_id` and direct the caller to `donna continue`.
+Otherwise it MUST omit `failed_operation_id`.
 
 ## `donna details` command
 
@@ -268,29 +261,23 @@ Details MUST emit the session summary followed by one action request cell for ea
 
 ## `donna continue` command
 
-Continue MUST advance queued work for the active workflow until finish, failure, or an agent action request, and emit resulting cells.
-After an execution failure, Donna MUST keep the failed operation queued with its saved values.
-Only a new `continue` command that starts with that workflow active MAY retry the failed operation.
-Finishing a nested workflow MUST leave the failed operation waiting, even when `continue` finishes the nested workflow.
+Continue MUST run the active workflow's queued work until finish, failure or an action request and emit the resulting cells.
+Failed operations MUST stay queued with their saved values until a new `continue` command starts with their workflow active.
 
-Continue MUST accept assignments only when the active workflow awaits a retry at command start.
-The caller MAY set any variable declared by that workflow or the failed operation, including names outside `contract.inputs`.
-At workflow entry only workflow variables are in scope.
-Donna MUST reject malformed assignments or duplicate names.
-It MUST check each name and value against the declarations in scope and their types.
-If any assignment is invalid, Donna MUST leave the session unchanged and MUST NOT run any operation.
-Donna MUST save all accepted assignments together before retrying the same visit and keep them if it fails again.
-Omitted variables MUST keep their saved values or remain unassigned.
+Only on that retry MAY the caller use `--var` to set any variable declared by the workflow or failed operation, even outside `contract.inputs`.
+At workflow entry, only workflow variables are in scope.
+Assignments MUST be well formed, use distinct names in scope and match the declared types.
+Donna MUST reject invalid assignments without changing the session or running any operation.
+Before retrying the same visit, Donna MUST save all assignments together and leave omitted variables unchanged.
+The assignments MUST persist even if the retry fails.
 
 ## `donna run` command
 
 Run MUST normalize/load `WORKFLOW` before starting it in the current session and execute until finish, failure, or an agent action request.
-Before starting the workflow, Donna MUST perform the same checks as [`validate`](#donna-validate-command).
+Run MUST perform the [validation checks](#donna-validate-command) before starting the workflow.
 
-The first workflow has depth one.
-Each nested run MUST count separately, even when it uses the same artifact as a suspended workflow.
-If starting the workflow would exceed the [configured depth limit](config.md#workflow-depth), Donna MUST report the attempted depth and the limit without logging a start or changing the session.
-Lowering the limit MUST allow existing workflows to resume and finish.
+Depth MUST count every unfinished workflow in the session, including repeated runs of the same artifact.
+If a new run would exceed the [depth limit](config.md#workflow-depth), Donna MUST report the attempted depth and limit without logging a start or changing the session.
 
 ## `donna complete-action-request` command
 
@@ -300,15 +287,15 @@ The command MUST:
 - normalize `NEXT_OPERATION` as an artifact-section id.
 - verify that `NEXT_OPERATION` belongs to the same artifact as the operation that issued the request.
 - verify that the issuing operation allows the transition to the selected section.
-- check all assignments against the selected operation's declared inputs and types.
+- validate assignments against the selected operation's input names and types.
 - complete the request.
-- queue the selected operation with its accepted inputs for the workflow execution that issued the request.
-- if that execution is active, immediately continue until finish, failure, or another action request.
+- queue the operation and its inputs for the workflow that issued the request.
+- if that workflow is active, continue immediately until finish, failure or another action request.
 
-Completing a suspended workflow's request MUST return the session details without running any operation.
-Donna MUST run the queued operation when the issuing workflow becomes active again.
+For a suspended workflow, Donna MUST return session details without running any operation.
+The queued operation MUST run when that workflow resumes.
 
-If Donna rejects the transition or its inputs, the action request MUST remain pending and the session MUST remain unchanged.
+An invalid transition or input MUST leave the request pending and the session unchanged.
 If a subsequent operation fails, the action request MUST remain completed.
 The failed operation MUST remain queued with its inputs for `donna continue`.
 

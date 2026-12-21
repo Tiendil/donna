@@ -61,6 +61,7 @@ class TestContinue:
 type = "integer"
 default = 42
 [vars.y]
+type = "string"
 ```
 
 ## Run
@@ -116,6 +117,7 @@ Done.
 ```toml donna
 start = "show(copy=label)"
 [vars.label]
+type = "string"
 default = "original"
 [vars.number]
 type = "integer"
@@ -127,6 +129,7 @@ id = "show"
 kind = "donna.lib.output"
 next = "finish()"
 [vars.copy]
+type = "string"
 [vars.count]
 type = "integer"
 default = 1
@@ -235,6 +238,7 @@ Received {{ donna.lib.task_variable("number") }}.
             r"""# Retry
 ```toml donna
 [vars.x]
+type = "string"
 ```
 
 ## Capture
@@ -303,6 +307,7 @@ class TestRun:
             """# Parent
 ```toml donna
 [vars.x]
+type = "string"
 default = "parent"
 [contract]
 outputs = ["x"]
@@ -334,6 +339,7 @@ Finished {{ donna.lib.task_variable("x") }}.
             """# Child
 ```toml donna
 [vars.x]
+type = "string"
 default = "child"
 [vars.count]
 type = "integer"
@@ -463,6 +469,7 @@ Received {{ donna.lib.task_variable("z") }} and {{ donna.lib.task_variable("dire
 [vars.x]
 type = "integer"
 [vars.label]
+type = "string"
 default = "Original"
 [contract]
 inputs = ["x", "label"]
@@ -513,7 +520,7 @@ Done.
         self, tmp_path: pathlib.Path, caller: pathlib.Path
     ) -> None:
         options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
-        source = caller.read_text(encoding="utf-8").replace("[vars.x]", "[vars.y]\n[vars.x]")
+        source = caller.read_text(encoding="utf-8").replace("[vars.x]", '[vars.y]\ntype = "string"\n[vars.x]')
         source = source.replace('child.donna.md()"', 'child.donna.md(x=y)"\ncapture.y = "x"')
         caller.write_text(source, encoding="utf-8")
         validated = helpers.invoke([*options, "validate", str(caller)])
@@ -556,9 +563,12 @@ Done.
 ```toml donna
 start = "call(saved=label)"
 [vars.label]
+type = "string"
 default = "before"
 [vars.summary]
+type = "string"
 [vars.pending]
+type = "string"
 [contract]
 outputs = ["summary", "pending"]
 ```
@@ -573,6 +583,7 @@ next = "after(copy=summary, number=local, prior=saved)"
 [vars.local]
 type = "integer"
 [vars.saved]
+type = "string"
 default = "reset"
 [contract]
 inputs = ["saved"]
@@ -583,9 +594,11 @@ inputs = ["saved"]
 id = "after"
 kind = "donna.lib.finish"
 [vars.copy]
+type = "string"
 [vars.number]
 type = "integer"
 [vars.prior]
+type = "string"
 [contract]
 inputs = ["summary", "copy", "number", "prior"]
 ```
@@ -650,7 +663,9 @@ inputs = ["summary", "copy", "number", "prior"]
             """# Child
 ```toml donna
 [vars.x]
+type = "string"
 [vars.y]
+type = "string"
 default = "ready"
 [contract]
 outputs = ["y", "x"]
@@ -935,6 +950,7 @@ outputs = ["report", "amount"]
 [vars.amount]
 type = "decimal"
 [vars.report]
+type = "string"
 default = "ready"
 ```
 
@@ -980,6 +996,7 @@ start = "ask(z=y)"
 [contract]
 inputs = ["x", "y"]
 [vars.x]
+type = "string"
 [vars.y]
 type = "integer"
 default = 10
@@ -1059,7 +1076,7 @@ kind = "donna.lib.finish"
         options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
         source = input_workflow.read_text(encoding="utf-8")
         if declared:
-            source = source.replace("[vars.z]", "[vars.url]\n[vars.z]")
+            source = source.replace("[vars.z]", '[vars.url]\ntype = "string"\n[vars.z]')
         link = '[report][link]\n\n[link]: <{{ donna.lib.task_variable("url") }}>\n\n'
         input_workflow.write_text(source.replace("## Finish", link + "## Finish"), encoding="utf-8")
 
@@ -1194,6 +1211,7 @@ start = "finish(number=pr)"
 type = "integer"
 default = 42
 [vars.repository]
+type = "string"
 default = "team/project"
 ```
 
@@ -1231,6 +1249,7 @@ Attempt {{ donna.lib.task_variable("attempt") }}
 
 ```toml donna
 [vars.pending]
+type = "string"
 ```
 
 ## Check
@@ -1251,6 +1270,7 @@ id = "show"
 kind = "donna.lib.output"
 next = "finish(summary=report)"
 [vars.report]
+type = "string"
 [contract]
 inputs = ["report"]
 ```
@@ -1261,6 +1281,7 @@ Report: {{ donna.lib.task_variable("report") }}
 id = "finish"
 kind = "donna.lib.finish"
 [vars.summary]
+type = "string"
 [contract]
 inputs = ["summary"]
 ```
@@ -1315,6 +1336,7 @@ Summary: {{ donna.lib.task_variable("summary") }}
 
 ```toml donna
 [vars."output-1.0"]
+type = "string"
 ```
 
 ## Capture
@@ -1367,6 +1389,7 @@ on_success = "review(message=success)"
 on_failure = "review(message=stdout)"
 on_exit.2 = "review(message=stderr)"
 [vars.success]
+type = "string"
 default = "passed"
 ```
 ```sh donna script
@@ -1382,6 +1405,7 @@ exit 0
 id = "review"
 kind = "donna.lib.request_action"
 [vars.message]
+type = "string"
 [vars.attempt]
 type = "integer"
 default = 0
@@ -1466,7 +1490,9 @@ inputs = ["message", "attempt"]
         source = """# Routes
 ```toml donna
 [vars.log]
+type = "string"
 [vars.copy]
+type = "string"
 [contract]
 outputs = ["log", "copy"]
 ```
@@ -1492,7 +1518,9 @@ exit 0
 id = "edit"
 kind = "donna.lib.finish"
 [vars.draft]
+type = "string"
 [vars.notes]
+type = "string"
 [contract]
 inputs = ["draft", "notes"]
 ```
@@ -1503,7 +1531,9 @@ Edit {{ donna.lib.task_variable("draft") }} with {{ donna.lib.task_variable("not
 id = "repair"
 kind = "donna.lib.finish"
 [vars.partial]
+type = "string"
 [vars.problem]
+type = "string"
 [contract]
 inputs = ["partial", "problem"]
 ```
@@ -1514,7 +1544,9 @@ Repair {{ donna.lib.task_variable("problem") }} using {{ donna.lib.task_variable
 id = "retry"
 kind = "donna.lib.finish"
 [vars.saved]
+type = "string"
 [vars.reason]
+type = "string"
 [contract]
 inputs = ["saved", "reason"]
 ```
@@ -1537,7 +1569,7 @@ Retry {{ donna.lib.task_variable("saved") }} after {{ donna.lib.task_variable("r
     ) -> None:
         options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
         source = stream_workflow.read_text(encoding="utf-8")
-        source = source.replace("# Checks", "# Checks\n\n```toml donna\n[vars.log]\n```")
+        source = source.replace("# Checks", '# Checks\n\n```toml donna\n[vars.log]\ntype = "string"\n```')
         source = source.replace("on_success =", 'capture.log = "stdout"\non_success =')
         source = source.replace("exit 0", "exit 2")
         stream_workflow.write_text(source.replace("  exception  ", r"\377"), encoding="utf-8")
@@ -1580,7 +1612,7 @@ Retry {{ donna.lib.task_variable("saved") }} after {{ donna.lib.task_variable("r
     ) -> None:
         options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
         source = stream_workflow.read_text(encoding="utf-8")
-        source = source.replace("# Checks", "# Checks\n```toml donna\n[vars.x]\n```")
+        source = source.replace("# Checks", '# Checks\n```toml donna\n[vars.x]\ntype = "string"\n```')
         source = source.replace("```sh donna script", '{{ donna.lib.task_variable("x") }}\n```sh donna script')
         stream_workflow.write_text(source, encoding="utf-8")
 
@@ -1601,7 +1633,7 @@ Retry {{ donna.lib.task_variable("saved") }} after {{ donna.lib.task_variable("r
     ) -> None:
         options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
         source = stream_workflow.read_text(encoding="utf-8")
-        source = source.replace("[vars.success]", "[vars.label]\n[vars.success]")
+        source = source.replace("[vars.success]", '[vars.label]\ntype = "string"\n[vars.success]')
         source = source.replace(
             ": > script_started",
             """printf '[%s]' {{ donna.lib.task_variable("label") | quote("shell") }} >> script_started""",
@@ -1638,7 +1670,7 @@ Retry {{ donna.lib.task_variable("saved") }} after {{ donna.lib.task_variable("r
         options = ["--config", str(config), "-p", "automation"]
         source = stream_workflow.read_text(encoding="utf-8")
         source = source.replace(": > script_started", "printf x >> script_started")
-        source = source.replace("[vars.message]", "[vars.message]\n[vars.detail]")
+        source = source.replace("[vars.message]", '[vars.detail]\ntype = "string"\n[vars.message]')
         source = source.replace("```text\n", '```text\n{{ donna.lib.task_variable("detail") }}\n')
         stream_workflow.write_text(source, encoding="utf-8")
         validated = helpers.invoke([*options, "validate", str(stream_workflow)])
@@ -1741,7 +1773,7 @@ Retry {{ donna.lib.task_variable("saved") }} after {{ donna.lib.task_variable("r
         options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
         source = script_workflow.read_text(encoding="utf-8")
         source = source.replace(
-            '[vars."output-1.0"]', '[vars."output-1.0"]\n[vars.price]\ntype = "decimal"\ndefault = "12.3400"'
+            '[vars."output-1.0"]', '[vars.price]\ntype = "decimal"\ndefault = "12.3400"\n[vars."output-1.0"]'
         )
         source = source.replace('on_success = "ask()"', 'on_success = "calculate()"')
         source += """
@@ -1913,6 +1945,7 @@ class TestCompleteActionRequest:
 
 ```toml donna
 [vars.result]
+type = "string"
 default = "parent"
 description = "Text for the report."
 [contract]
@@ -1951,6 +1984,7 @@ printf 'Script retried {{ donna.lib.task_variable("result") }} {{ donna.lib.task
 id = "finish"
 kind = "donna.lib.finish"
 [vars.suffix]
+type = "string"
 default = "!"
 [contract]
 inputs = ["result", "suffix"]
@@ -2155,6 +2189,7 @@ inputs = ["result", "suffix"]
 [contract]
 outputs = ["x", "y"]
 [vars.x]
+type = "string"
 [vars.y]
 type = "integer"
 ```
@@ -2359,7 +2394,7 @@ Done.
         before = state_path.read_bytes()
         path = tmp_path / "workflows/retry.donna.md"
         source = path.read_text(encoding="utf-8")
-        path.write_text(source.replace('[vars.suffix]\ndefault = "!"\n', ""), encoding="utf-8")
+        path.write_text(source.replace('[vars.suffix]\ntype = "string"\ndefault = "!"\n', ""), encoding="utf-8")
 
         result = helpers.invoke([*options, "details"])
 
@@ -2378,6 +2413,7 @@ Done.
 ```toml donna
 start = "ask(x=y)"
 [vars.y]
+type = "string"
 default = "first"
 ```
 
@@ -2386,6 +2422,7 @@ default = "first"
 id = "ask"
 kind = "donna.lib.request_action"
 [vars.x]
+type = "string"
 [contract]
 inputs = ["x"]
 ```

@@ -43,11 +43,10 @@ Unless demonstrating other accepted input forms, artifact ids SHOULD be written 
 An artifact section id MUST combine a valid artifact id and a local section id with `:`, as in `@/workflows/polish.donna.md:finish`.
 
 Section id syntax MUST remain independent from artifact path segment syntax.
-Each section id MUST start with an ASCII letter or an underscore.
-Each subsequent character MUST be one of the following.
+A section id MUST start with an ASCII letter or `_` and contain only the following characters.
 
-- An ASCII letter.
-- An ASCII digit.
+- ASCII letters.
+- ASCII digits.
 - `.`.
 - `_`.
 - `-`.

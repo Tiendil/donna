@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from donna.context.tests import make as context_make
 from donna.domain.ids import SectionId, VariableName
-from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
+from donna.machine.artifacts import Artifact, ArtifactSection
 from donna.machine.caches import caches
 from donna.machine.calls import ChildOutput
 from donna.machine.changes import ChangeStartWorkflow
@@ -67,8 +67,8 @@ def _caller(child: str, *, required_local: bool = False, **config: object) -> Ar
         )
         .unwrap()
     )
-    workflow_vars = {VariableName("x"): VariableConfig()}
-    local_vars = {VariableName("y"): VariableConfig() if required_local else VariableConfig(default="ready")}
+    workflow_vars = {VariableName("x"): machine_make.string_config()}
+    local_vars = {VariableName("y"): machine_make.string_config(default=None if required_local else "ready")}
     next_meta = OperationMeta(
         fsm_mode=FsmMode.final, allowed_transitions=[], vars=local_vars, inputs=[VariableName("x"), VariableName("y")]
     )
@@ -153,8 +153,10 @@ class TestRunWorkflow:
 ```toml donna
 id = "entry"
 [vars.text]
+type = "string"
 default = "child"
 [vars.summary]
+type = "string"
 default = "summary"
 [contract]
 outputs = ["text", "summary"]
@@ -218,7 +220,9 @@ kind = "donna.lib.finish"
     def test_execute_section__reports_required_child_input_at_the_call(self, tmp_path: Path) -> None:
         child = tmp_path / "workflows/child.donna.md"
         source = child.read_text(encoding="utf-8")
-        child.write_text(source.replace("[contract]", '[vars.x]\n[contract]\ninputs = ["x"]'), encoding="utf-8")
+        child.write_text(
+            source.replace("[contract]", '[vars.x]\ntype = "string"\n[contract]\ninputs = ["x"]'), encoding="utf-8"
+        )
         caller = _caller("./child.donna.md()")
         task = machine_make.task().replace(variables=machine_make.variables(x="parent"))
         unit = machine_make.work_unit(operation_id=make.operation_id("call"))
@@ -255,7 +259,7 @@ kind = "donna.lib.finish"
         child.write_text(source.replace("[contract]", '[contract]\ninputs = ["text", "summary"]'), encoding="utf-8")
         caller = _caller(
             "child.donna.md(text=x, summary=label)",
-            vars={"label": {}},
+            vars={"label": {"type": "string"}},
             contract={"inputs": ["label"]},
         )
         task = machine_make.task().replace(variables=machine_make.variables(x="parent"))
@@ -327,7 +331,7 @@ kind = "donna.lib.finish"
     def test_validate_operation_transitions__rejects_a_local_without_a_value_or_output_binding(self) -> None:
         caller = _caller(
             "./child.donna.md()",
-            vars={"local": {}},
+            vars={"local": {"type": "string"}},
             next="next(y=local)",
         )
 
@@ -350,7 +354,7 @@ kind = "donna.lib.finish"
     def test_execute_section__allows_one_child_output_to_update_both_scopes(self) -> None:
         caller = _caller(
             "./child.donna.md()",
-            vars={"local": {}},
+            vars={"local": {"type": "string"}},
             capture={"x": "text", "local": "text"},
             next="next(y=local)",
             required_local=True,
@@ -366,7 +370,7 @@ kind = "donna.lib.finish"
     def test_execute_section__saves_the_output_targets_and_transition_on_the_child(self) -> None:
         caller = _caller(
             "./child.donna.md()",
-            vars={"local": {}},
+            vars={"local": {"type": "string"}},
             capture={"local": "text", "x": "summary"},
             next="next(y=local)",
             required_local=True,

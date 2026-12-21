@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from donna.domain.entities import VariableTypeName
 from donna.domain.ids import SectionId, VariableName
-from donna.domain.variable_types import BUILTIN_TYPES, StringType
+from donna.domain.variable_types import BUILTIN_TYPES
 from donna.machine import errors as machine_errors
 from donna.machine.artifacts import Artifact, ArtifactSectionMeta, InputContractConfig, VariableConfig
 from donna.machine.primitives import Primitive
@@ -26,12 +26,16 @@ class TestVariableConfig:
         declaration = VariableConfig.model_validate({"type": name})
 
         assert declaration.type is BUILTIN_TYPES[VariableTypeName(name)]
-
-    def test_resolve_type__omission_selects_string(self) -> None:
-        declaration = VariableConfig.model_validate({})
-
-        assert declaration.type is BUILTIN_TYPES[StringType.name]
         assert declaration.default is None
+
+    @pytest.mark.parametrize("config", [{}, {"default": "text"}])
+    def test_model_validate__requires_explicit_type(self, config: dict[str, object]) -> None:
+        with pytest.raises(ValidationError) as caught:
+            VariableConfig.model_validate(config)
+
+        [error] = caught.value.errors()
+        assert error["loc"] == ("type",)
+        assert error["type"] == "missing"
 
 
 class TestInputContractConfig:

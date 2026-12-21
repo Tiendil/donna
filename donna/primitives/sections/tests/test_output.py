@@ -16,7 +16,7 @@ from donna.workspaces.tests import make as workspace_make
 
 def output_artifact(inputs: dict[str, str], message: VariableConfig) -> Artifact:
     workflow = machine_make.artifact_section(
-        primary=True, meta=WorkflowMeta(vars={VariableName("pending"): VariableConfig()})
+        primary=True, meta=WorkflowMeta(vars={VariableName("pending"): machine_make.string_config()})
     )
     source = machine_make.artifact_section(
         id=make.section_id("start"),
@@ -95,7 +95,7 @@ class TestOutput:
     def test_validate_operation_transitions__rejects_missing_binding_or_script_stream(
         self, inputs: dict[str, str]
     ) -> None:
-        artifact = output_artifact(inputs, VariableConfig())
+        artifact = output_artifact(inputs, machine_make.string_config())
         section = artifact.get_section(make.section_id("start")).unwrap()
 
         [error] = validate_operation_transitions(artifact, section).unwrap_err()
@@ -108,7 +108,7 @@ class TestOutput:
 
     def test_execute_section__empty_call_emits_message_and_applies_destination_default(self) -> None:
         emitter = FakeOutputEmitter()
-        artifact = output_artifact({}, VariableConfig(default="ready"))
+        artifact = output_artifact({}, machine_make.string_config(default="ready"))
 
         with output.scope(emitter):
             result = Output().execute_section(
@@ -130,7 +130,7 @@ class TestOutput:
 
     def test_execute_section__unassigned_source_prevents_emission_even_with_a_destination_default(self) -> None:
         emitter = FakeOutputEmitter()
-        artifact = output_artifact({"message": "pending"}, VariableConfig(default="ready"))
+        artifact = output_artifact({"message": "pending"}, machine_make.string_config(default="ready"))
         unit = machine_make.work_unit(operation_id=make.operation_id("start"))
 
         with output.scope(emitter):

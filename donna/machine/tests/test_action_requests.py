@@ -36,7 +36,9 @@ class TestActionRequest:
 
     def test_to_cell__preserves_destination_order_and_the_issuing_tasks_current_value(self) -> None:
         x = VariableName("x")
-        primary = make.artifact_section(primary=True, meta=WorkflowMeta(vars={x: VariableConfig(default="initial")}))
+        primary = make.artifact_section(
+            primary=True, meta=WorkflowMeta(vars={x: make.string_config(default="initial")})
+        )
         done = make.artifact_section(id=SectionId("done"), meta=OperationMeta(allowed_transitions=[]))
         source = make.artifact_section(
             id=SectionId("ask"),
@@ -134,14 +136,14 @@ class TestValidatePendingRequests:
 class TestDescribeOperationInputs:
     def test_uses_current_workflow_values_and_fresh_local_defaults_in_input_order(self) -> None:
         x, y, z, w = map(VariableName, "xyzw")
-        workflow_vars = {x: VariableConfig(default="initial"), y: VariableConfig()}
+        workflow_vars = {x: make.string_config(default="initial"), y: make.string_config()}
         meta = OperationMeta(
             allowed_transitions=[],
             inputs=[z, y, x, w],
             vars={
                 w: VariableConfig.model_validate({"type": "integer"}),
                 z: VariableConfig.model_validate({"type": "decimal", "default": "12.3400", "description": "Price"}),
-                VariableName("other"): VariableConfig(default="private"),
+                VariableName("other"): make.string_config(default="private"),
             },
         )
 

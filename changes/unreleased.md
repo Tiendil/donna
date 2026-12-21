@@ -1,137 +1,36 @@
 
 ### Migration
 
-- Finish all workflows, including suspended ones, before upgrading. Check that `donna status` shows zero tasks. Saved work units now require a `visit`, and automatic child workflows store the calling visit in `return_to.caller`. Pending requests require `task_id`. Donna cannot load tasks or work units saved with `context`.
-- Pass `task_id=task.id` to `ActionRequest.build` or `ActionRequest` in custom operations.
-- Call `donna.runtime.sessions.load_state()` to check pending requests against the current workflows. Handle errors in its `Result[ConsistentState]` before using the state. The state cache reads the saved session without checking workflows.
-- Use `state.has_work()` to check for queued work on the active task. Use `len(state.work_units)` for the total across all tasks.
-  - Use `donna.runtime.sessions.complete_action_request(request_id, next_operation_id, inputs)` to validate the transition, save the completion and continue only if the issuing task is active. Map each supplied `VariableName` to text. Pass `{}` when supplying no inputs.
-  - If you call `MutableState.complete_action_request` directly, pass the same three arguments with the machine caches, output and execution context bound. Handle its `Result[TaskId]`, save the updated state and check `state.is_task_active(task_id)` before continuing execution.
-  - Use `state.status_cell()` to build the session summary. Check `failed_operation_id` before calling `donna.runtime.sessions.continue_()`. A failed visit also sets `can_continue` to true and requires an explicit retry.
-- When running Donna outside the CLI, bind the execution context alongside the machine caches and output. Import `ExecutionContext` and `execution_context` from `donna.machine.context` and wrap the invocation in `with execution_context.scope(ExecutionContext()):`.
-  - In a standalone process, import `settings` from `llm_tool_cli.core` and `ToolName` from `llm_tool_cli.core.entities`. Call `settings.initialize(name=ToolName("donna"), config_filename=settings.ConfigFilename("donna.toml"))` before loading the project.
-  - Import `Config` and `config` from `donna.workspaces.config`. Keep `with llm_tool_cli.config.load_project(Config, cwd=cwd) as loaded:` open for calls that can emit pending requests, including `start_workflow`, `continue_`, `complete_action_request` and `details`.
-  - Handle any load errors first. On success, use `with config.scope(loaded.unwrap()):` inside the project scope for every workflow start and when using the built-in artifact or state cache. Workflow starts read `max_workflow_depth` from this scope even with custom caches.
-  - Bind the machine caches with `donna.machine.caches.caches.scope(...)`.
-  - Donna sets the task ID during workflow execution and request completion. For direct journal calls or changes you apply yourself, use `with active_task_scope(state):` from `donna.runtime.sessions`. Pass the saved `ConsistentState` and enter a new scope after saving a task change.
-- Supply every workflow input that has no default, even if the first operation never reads it. Use `donna run WORKFLOW --var NAME=VALUE`, repeating `--var` for each input.
-- Write each automatic transition as a quoted call, including `()` when there are no arguments. Keep local IDs in `goto` directives and full section IDs in `complete-action-request`.
-  - Replace `start_operation_id = "review"` with `start = "review()"` and `next_operation_id = "finish"` with `next = "finish()"`.
-  - On `run_script`, replace `goto_on_success`, `goto_on_failure` and `goto_on_code` with `on_success`, `on_failure` and `on_exit`. For example, use `on_exit.124 = "fix_timeout()"`.
-  - Replace `save_stdout_to = "log"` or `"stdout -> log"` with `capture.log = "stdout"`. Use `capture.diagnostics = "stderr"` for `save_stderr_to`. Declare the targets as H1 strings. Rename any workflow or script variables named `stdout` or `stderr` to leave those names for the script streams.
-- If you used an earlier development version, remove `bindings` and put each argument in its call. Write the destination input first and the source after `=`.
-  - Replace `"y -> start:z"` with `start = "review(z=y)"`. Name the first operation explicitly when passing arguments.
-  - Replace `success`, `failure` and `exit.CODE` with `on_success`, `on_failure` and `on_exit.CODE`. For `"stderr -> failure:reason"`, use `on_failure = "fix(reason=stderr)"`. Declare `reason` as a string input of `fix`.
-  - For a script with nested tables, replace `goto_on_failure = { id = "fix", inputs_from = { output = "stderr" } }` with `on_failure = "fix(output=stderr)"`. Replace `outputs_to = { stdout = "log" }` with `capture.log = "stdout"`.
-  - On `run_workflow`, replace `workflow` and `inputs_from = { x = "y" }` with a call such as `child = "./child.donna.md(x=y)"`. Use `child = "./child.donna.md()"` for a call without arguments.
-  - Replace `outputs_to = { x = "y" }` or `"child:x -> y"` with `capture.y = "x"`. Use `next = "finish(z=y)"` to pass the saved value. To leave `y` unchanged, omit the capture and use `next = "finish(z=child:x)"`.
-  - Convert `arguments_from = ["text", { "--style" = "style" }]` to `arguments = ["text", "style -> --style"]`. Replace `environment_from = { LANG = "language" }` or `"language -> env:LANG"` with `env = { LANG = "language" }`.
-- Check the updated workflows with `donna validate --all`. See `donna -p llm skill workflows` for examples.
-- Use the completion block in human and LLM requests. Keep the supplied request id and replace typed placeholders. Omit unused bracketed arguments and remove the brackets around any you supply.
-  - Use the `transitions` array for automation. Read each destination's `next_operation` and `inputs`. A missing `default` means the input is required.
-  - Keep each pending request's workflow, issuing operation and destinations valid. If a session command reports a broken request, fix the workflow and check the choices with `donna details`.
-- Check every operation, including those unreachable from the start. Give each non-final operation an outgoing transition. Omit `fsm_mode = "final"` on operations that require transitions. Use `donna.lib.finish` for terminal operations and `donna.lib.text` for notes.
-- Import `prepare_workflow_start`, `prepare_transition`, `prepare_action_transition`, `prepare_retry_assignments`, `prepare_return_to_caller` and `prepare_workflow_return` from `donna.machine.state_transitions`. Keep importing operation types and validators from `donna.machine.operations`.
-- Import `Transition` from `donna.machine.operations`. Pass an ordered list of these objects to `OperationMeta.allowed_transitions`. Keep separate routes to the same destination.
-  - For action requests, import `TransitionCollector` from `donna.primitives.sections`. Use `TransitionCollector.from_tokens(*source.analysis_source.tokens).destinations()` to collect distinct destinations in order of first use. Build `Transition(destination_id=target, field="goto", inputs_from=None)` for each one. Only transitions with `inputs_from=None` appear as action choices.
-  - For an automatic transition, use `Transition.automatic("next", config.next)` after checking that `config.next` is set. Include the exit code in the field for a script override, such as `on_exit.2`.
-  - For operations with routes that depend only on the current workflow, use `validate_operation_transitions(artifact, section)`. For one route, call `validate_transition(artifact, section, transition)`. Pass the selected automatic `Transition` to `prepare_transition` in place of the old `NamedTransition` tuple.
-- In custom Markdown operations, import `TaskVariableCollector` from `donna.primitives.sections`. In `markdown_construct_meta`, use `collector = TaskVariableCollector.from_tokens(*source.analysis_source.tokens)` to collect references from the body.
-  - If your operation executes a `donna script` block, read `analysis_script = source.analysis_source.script().unwrap()`. If it is present, call `collector.push_texts(analysis_script)` after collecting the body.
-  - Pass `referenced_variables=collector.names()` to `OperationMeta`. The collector returns each name once in order of first use across calls. Donna checks declarations at startup and checks for values before executing the operation.
-  - Decorate `markdown_construct_meta` with `@unwrap_to_error` from `llm_tool_cli.core.result` to propagate script errors. Check `source.script().unwrap()` for `None` if the script is required. Only execute the script from a `RenderMode.execute` render.
-  - Use `source.tokens` and `source.as_markdown(with_title=False)` for the rendered body. Use the same attributes on `source.analysis_source` for the analysis render.
-  - Use `donna.workspaces.markdown.parse` to parse Markdown into a list of `ParsedSection` objects. Use `donna.workspaces.markdown_parser.parse_artifact_content` to pair each section in the requested render mode with its analysis. If you construct a `SectionSource` directly, pass the analysis section as `analysis_source`.
-- Call `state.details_cells()` on the current saved session and handle its `Result[list[LogicCell]]`. Use `donna.runtime.sessions.details()` to emit the cells.
-  - Bind the machine caches and project configuration when projecting pending requests. For one request, call `request.to_cell()` and handle its `Result[ActionRequestCell]`. Donna looks up the issuing task by `request.task_id`.
-  - If constructing `ActionRequestCell` directly, pass the assigned request id, request text, config path and ordered transitions. Import `ActionRequestCell`, `ActionTransition` and `ActionInput` from `donna.protocol`.
-- Import `LocalVariableShadowsWorkflowVariable`, `UndeclaredOperationInput` and `UndeclaredTaskVariable` from `donna.machine.errors` in Python code that handles these validation errors.
-  - Check `result.is_err(UndeclaredTaskVariable)` on the workflow validation result to identify a reference outside the operation's scope.
-- Assign each variable before an operation reads it with `task_variable` in its body or script block. To supply a missing value on retry, use `donna continue --var NAME=VALUE`.
-  - In Python, import `UnassignedTaskVariable` from `donna.machine.errors` and check `result.is_err(UnassignedTaskVariable)` on the execution result.
-- Call `donna.runtime.sessions.start_workflow(artifact_id, inputs)` with a mapping from `VariableName` to text. Pass `{}` when supplying no inputs.
-  - To detect a rejected start at the depth limit, import `WorkflowDepthExceeded` from `donna.machine.errors` and check `result.is_err(WorkflowDepthExceeded)`. This also works for direct calls to `MutableState.start_workflow`.
-  - If a custom operation starts a child workflow, check the saved session for a failed operation before retrying. Donna may have saved the parent before rejecting the child.
-- If you provide a custom artifact cache, implement `load_section_for_view(section_id: ArtifactSectionId) -> Result[ArtifactSection]`.
-  - Split the full ID with `split_artifact_section_id` from `donna.domain.artifact_ids`. Load the artifact with `load_for_view(parts.artifact_id)`, then pass the local ID to `artifact.get_section(parts.section_id)`. Propagate errors from both calls unchanged.
-- Import call models and configuration annotations from `donna.machine.calls`.
-  - Annotate operation calls in configuration with `QuotedOperationCall`, for example `next: QuotedOperationCall`. This includes `start`, `next`, `on_success`, `on_failure` and each `on_exit` entry. The parsed `OperationCall` has `.id` and `.inputs_from`.
-  - Use `child: QuotedWorkflowCall` for a child workflow. The parsed `WorkflowCall` has `.path` and `.inputs_from`. For scripts and child workflows, use `config.capture` for the metadata's `outputs_from`.
-  - Import `normalize_artifact_id` from `donna.workspaces.paths`. Call `normalize_artifact_id(config.child.path, root, relative_to=artifact_id)` with the project root as a `PathInput` and the caller's artifact ID. Propagate errors from the result and use the returned `ArtifactId` for `WorkflowCallMeta.workflow_id`.
-  - Set `WorkflowMeta.start` to an `OperationCall` or `None`. Move `start_inputs` into that call's `inputs_from`.
-  - Read `.destination_id`, `.field` and `.inputs_from` on each `Transition` in `allowed_transitions`.
-  - Use `Transition.automatic("next", return_to.next_operation_id)` to restore a saved caller transition. The saved call is an `OperationCall`.
-  - When constructing `ReturnToCaller`, replace `outputs_to` with `outputs_from` and reverse the mapping. Each key names a caller variable and its value names the child output.
-  - Map each destination input to its source in `inputs_from`. Use `VariableName` for a variable or `ChildOutput(name=VariableName("text"))` from `donna.machine.calls` for `child:text`. Workflow validation accepts child outputs only in the calling operation's `next`.
-- Replace `ChangeAddTask` with `ChangeStartWorkflow(primary_section_id=primary_section_id, inputs=inputs, return_to=return_to)` from `donna.machine.changes`. Build the full ID of the validated workflow's primary section with `artifact_section_id(workflow.id, primary.id)` from `donna.domain.artifact_ids`. Pass only supplied inputs, mapped from `VariableName` to matching `VariableValue` objects. The machine reads defaults from the artifact cache when it starts the task.
-  - Pass `return_to=ReturnToCli()` for CLI results. Import `ReturnToCli` from `donna.machine.tasks`. Supply `return_to` explicitly when constructing `Task` or calling `Task.build` directly.
-  - To validate the workflow and its inputs, load the artifact with `caches.get().artifacts.load_for_view(artifact_id)` so the render mode matches startup. Pass the loaded `Artifact` and text or typed inputs to `prepare_workflow_start(workflow, inputs)`. Handle the returned `Result[ChangeStartWorkflow]`. The prepared change already selects `ReturnToCli()`.
-  - For an automatic call, import `WorkflowCallMeta` and `validate_workflow_call` from `donna.machine.operations`. Pass the caller's single automatic continuation in `allowed_transitions`. In `WorkflowCallMeta`, map child inputs to caller variables in `inputs_from` and caller variables to child outputs in `outputs_from`. Pass `{}` for an unused mapping.
-  - Call `validate_workflow_call(artifact, section, child)` to check the child contract, captures and the caller's continuation together. Only the child artifact can supply the types of its declared outputs.
-  - Get the child's `WorkflowMeta` with `get_workflow_meta` from `donna.machine.operations` on its primary section. Pass it to `prepare_return_to_caller(artifact, section, task, unit.visit, child_meta)` to check the next operation's inputs and obtain `return_to`. Handle both results before starting the child.
-  - After `validate_workflow_call` succeeds, every source in `meta.inputs_from` is a `VariableName`. Resolve each against `task.variables | meta.local_values(unit.visit.variables)`, where `meta` is the call's `WorkflowCallMeta`. If a source is unassigned, return an error result with `RunWorkflowUnassignedInput` from `donna.machine.errors`, even when the child input has a default.
-  - Pass the typed values by child input name to `prepare_workflow_start`. On success, return only `start.replace(return_to=return_to)` in the list of changes. Donna queues the next operation when the child finishes.
-  - Include the change in the list your operation returns. For direct state calls, pass the same validated arguments to `MutableState.start_workflow(primary_section_id, inputs, return_to=return_to)`. Check its `Result[None]` and save the state only on success.
-  - When applying changes directly, use `@unwrap_to_error` from `llm_tool_cli.core.result` on the enclosing function returning `Result` to propagate depth, lookup and journal failures.
-- Give each section a unique ID within its artifact, including text sections. Check `defaults.primary_section_id` (default `primary`) if the H1 omits its ID. Update references to renamed sections.
-  - Handle `donna.artifacts.duplicate_section_id` when loading artifacts. In Python, import `DuplicateSectionId` from `donna.machine.errors` and check `isinstance(error, DuplicateSectionId)` for each error in a failed result. If constructing `Artifact` directly, catch `pydantic.ValidationError`.
-- Handle missing or invalid transition targets with `donna.workflows.invalid_transition_destination` or `donna.machine.errors.InvalidTransitionDestination` in Python. Read the source from `section_id`, the target from `destination_id` and the routing field from `field`, including `start` for workflow entry.
-- Read `unit.visit.task_id` and `unit.visit.operation_id` in custom operations. Pass `unit.visit` to `prepare_transition` to apply bindings and initialize the destination's local defaults.
-  - To queue a visit directly, import `OperationVisit` from `donna.machine.tasks`. Supply the full section ID in `OperationVisit(task_id=task.id, operation_id=artifact_section_id(artifact.id, next_section_id), variables=variables)`. Return `ChangeAddWorkUnit(visit=visit)` in the operation's changes. Direct queueing uses exactly the local values you supply. Pass `variables={}` for a visit without local values.
-  - To build a work unit directly, use `WorkUnit.build(id=unit_id, visit=visit)` or pass `awaiting_retry` explicitly to `WorkUnit`.
-  - If you call `prepare_workflow_return(caller, return_to, outputs)` directly, pass the caller task and the child's `ReturnToCaller`. It already holds the calling visit.
-- Replace `task.context` and `unit.context` with `task.variables` and `unit.visit.variables` in Python operations and directives. Use `VariableName` from `donna.domain.ids` as the key.
-  - In directives, look up the name on the current work unit first, then on the task, when available. Use `variables.get(name)` and handle missing assignments before reading `.value` because Donna renders the whole workflow.
-  - Wrap parsed values with their type, for example `VariableValue.from_builtin(StringType, text)`. Import `VariableValue` from `donna.domain.entities` and `StringType` from `donna.domain.variable_types`.
-  - Replace `ChangeSetTaskContext` with `ChangeSetTaskVariable`, rename `key` to `name` and pass the wrapped `value`.
-  - Declare extra names on your `OperationMeta` subclass, for example `extra_sources = {VariableName("stdout"): StringType.name}`. Keep them distinct from workflow and operation variables. Use the same keys for the typed values in `prepare_transition`'s `extra_sources` argument. Pass pending workflow assignments in `workflow_updates`.
-  - Import `SourceTypes` and `SourceValues` from `donna.machine.calls` for the results of `source_types()` and `source_values()`. The `extra_sources` class variable takes `VariableName` keys. For a child workflow, `WorkflowCallMeta.output_sources()` supplies the additional `ChildOutput` keys for both declared types and returned values.
-- Convert `json`, `yaml` and `yml` section configs in workflows and templates to TOML. Use `toml donna` or `toml donna config` fences with settings such as `id = "review"`.
-- Update custom Python directives to read `context.artifact_id` and `context.render_context.primary_mode`.
-  - Access `current_task` and `current_work_unit` on `context.render_context`. Pass template variables as positional directive arguments.
-  - For direct calls, import `DirectiveContext` from `donna.machine.templates_context` and pass `DirectiveContext(artifact_id=artifact_id, render_context=render_context)` as the first argument to `apply_directive`.
+- Finish all workflows before upgrading. Check that `donna status` shows zero tasks. Donna cannot resume tasks saved by earlier versions.
+- Convert JSON and YAML section settings in workflows and templates to `toml donna` blocks.
+- Keep section IDs unique within each file. Start each ID with an ASCII letter or `_` and update references to renamed sections.
+- Write automatic transitions as quoted calls, even without arguments.
+  - Replace `start_operation_id` and `next_operation_id` with `start` and `next`, as in `next = "finish()"`.
+  - In `run_script`, replace `goto_on_success`, `goto_on_failure` and `goto_on_code` with `on_success`, `on_failure` and `on_exit`.
+- Set `type` in every workflow and operation variable declaration. Use `type = "string"` for text.
+- Replace `save_stdout_to = "log"` with `capture.log = "stdout"` and declare `[vars.log]` as a string in the workflow's H1 section. Do the same for `save_stderr_to` with `"stderr"`. Reserve `stdout` and `stderr` for script output.
+- Check every operation with `donna validate --all`, including operations the workflow never reaches. See `donna skill workflows` for examples.
+- Choose a completion command from the block after each action request. In automation output, read the `transitions` array.
+- Pass an `inputs` mapping to `start_workflow` and `complete_action_request` in `donna.runtime.sessions`. Use `{}` for no inputs.
+- Update custom Python operations to use `task.variables` and `unit.visit.variables` in place of `task.context` and `unit.context`. Update directives to accept `DirectiveContext`.
 
 ### Changes
 
-- Fixed missing `goto` choices in Markdown reference links, images and code fence headers. Preserved the order of `goto` and `task_variable` references in the analyzed Markdown.
-- Changed session loading to check every pending action request before reporting status, saving changes or running operations. This includes all destinations of the request being completed.
-- Moved the functions that prepare workflow state changes from `donna.machine.operations` to `donna.machine.state_transitions`.
-- Fixed `describe` and `run` rejecting workflow paths containing a colon.
-- Changed automatic transitions and child workflow calls to use named arguments such as `next = "finish(summary=report)"`. Checked each call separately and allowed one source to supply several inputs.
-- Moved call parsing to `donna.machine.calls`. Moved checks for when a call can use `child:NAME` to workflow validation.
-- Unified transition checks for variables, script streams and child outputs. Used declared child outputs before launch and the returned values when resuming the saved caller.
-- Added `capture` to save child outputs and script streams before reading the next call's arguments. Applied script captures on every exit. Decoded only the streams needed by captures or the selected call, checked for valid UTF-8 and preserved line endings.
-- Rejected duplicate section IDs when loading an artifact, before resolving transitions.
-- Extended validation to every operation, including unreachable ones. Unified transition errors to identify the source operation, routing field and destination.
-- Fixed missing action request choices when a `goto` destination started or ended with an underscore in plain Markdown text.
-- Extended direct `task_variable` checks to `donna script` blocks in `run_script`. Donna rejects undeclared names at validation and stops before launch if a value is missing.
-- Added the Jinja filters `quote`, `parse`, `render`, `strftime`, `encode` and `decode`. Extended `escape` with Markdown and regular expression formats and kept HTML as its default.
-- Changed execution to stop before an operation runs if a direct `task_variable` reference in its body has no value. The error identifies the operation and variable.
-- Added validation of direct `task_variable` references in operation bodies. Both `validate` and `run` now reject names outside the operation's local and workflow declarations before execution.
-- Added `donna.lib.run_workflow` to call a workflow named in `child`. Supported typed inputs, saving returned values and passing results directly to the `next` operation. Extended validation to check every call, including recursive calls.
-- Added `max_workflow_depth` to `donna.toml` and limited sessions to 32 unfinished workflows by default, including suspended parents.
-- Added `arguments` and `env` to `donna.lib.run_script` to pass workflow and local values as script arguments and environment variables.
-- Added a separate `workflow_result` cell for declared workflow outputs. Made `finish` retryable when an output is missing or has the wrong type.
-- Added repeatable `--var NAME=VALUE` assignments to `donna continue` for retries. Donna checks all assignments together and keeps accepted values if the operation fails again.
-- Stopped Donna from retrying a failed operation when a nested workflow finished. Added `failed_operation_id` to session summaries while the active workflow waits for `donna continue`.
-- Added `donna describe WORKFLOW` to show the run command, startup inputs and declared outputs for one workflow. Kept `donna list` summaries compact.
-- Stopped creating an empty session directory when checking for an active task in `list`, `describe`, `render` and `validate`.
-- Changed `goto` to render the local destination id. Grouped complete commands and input descriptions in one block per request and exposed the same choices as structured automation data.
-- Fixed workflow validation accepting a `goto` that points to the workflow heading.
-- Added repeatable `--var NAME=VALUE` assignments to `complete-action-request`. Donna now checks the selected operation's inputs and initializes its local defaults before completing the request.
-- Made `ExecutionContext` the source of the task, work unit and operation IDs in journal entries.
-- Fixed `complete-action-request` queuing a suspended workflow's next operation on the active workflow. Donna now records completion for the issuing task and runs its next operation when that workflow resumes.
-- Added `can_continue` to session summaries to show whether the active workflow has queued work. Kept queued operations on suspended workflows in `queued_work_units` and excluded saved calls waiting for child results.
-- Added repeatable `--var NAME=VALUE` options to `donna run`. Donna now checks all startup inputs before creating a task and leaves the session unchanged on rejection.
-- Initialized workflow defaults at task creation and checked the first operation's inputs. Kept the first H2 as the entry point without arguments when the workflow omitted `start`.
-- Added named arguments to `next` on `donna.lib.output`. Checked the next operation's inputs and initialized its local defaults even for calls without arguments.
-- Fixed session reloads converting `decimal`, `date` and `datetime` variables to strings. Donna now saves each assigned value with its type.
-- Fixed shell quoting in completion commands when configuration or workflow paths contain apostrophes.
+- Fixed shell quoting in commands generated by `goto` when configuration or workflow paths contain apostrophes.
 - Fixed a bug in `complete-action-request` that allowed transitions to another workflow with a matching section ID.
 - Fixed error reporting for malformed section configuration. Donna now identifies the workflow file, section and reason.
 - Restricted artifact section configuration to TOML.
 - Changed Python string formatting of `SectionLevel.h1` and `SectionLevel.h2` to produce `h1` and `h2`.
 - Fixed `donna.lib.finish` rejecting an explicit `fsm_mode = "final"`.
 - Changed `FsmMode` members to compare equal to their string values and use those values in Python string formatting.
-- Updated `llm-tool-cli` to 0.3.12 and used its validation helper to preserve field paths and suggested fixes for invalid section IDs and task variable names.
-- Replaced the Jinja mapping passed to directives with a typed `DirectiveContext` and added guidance for macros and includes that omit the calling context.
+- Added typed variables and named arguments to workflows and operations.
+- Added `donna describe WORKFLOW` to show inputs, outputs and the run command.
+- Added `--var NAME=VALUE` to `run`, `complete-action-request` and `continue` for startup, action inputs and retries.
+- Added `donna.lib.run_workflow` to call child workflows and use their results. Limited sessions to 32 unfinished workflows by default, configurable with `max_workflow_depth`.
+- Added script arguments and environment variables to `run_script`. Added `capture` for script output and child workflow results.
+- Returned declared outputs in a `workflow_result` cell for workflows started with `run`.
+- Added `can_continue` and `failed_operation_id` to session summaries. Stopped retrying failed operations automatically when a child workflow finished.
+- Fixed missing `goto` choices and requests that queued work on the wrong workflow.
+- Extended validation to all operations, child workflow calls and variable references in text and scripts.
+- Added Jinja filters for quoting, escaping, formatting dates, converting documents and encoding text.
+- Updated `llm-tool-cli` to 0.3.12.

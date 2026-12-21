@@ -35,7 +35,7 @@ class TestChangeStartWorkflow:
         workflow = WorkflowMeta(
             vars={
                 x: VariableConfig.model_validate({"type": "integer", "default": 1}),
-                y: VariableConfig(default="child"),
+                y: make.string_config(default="child"),
             },
             inputs=[x],
         )

@@ -7,7 +7,6 @@ from donna.domain.artifact_ids import artifact_section_id
 from donna.domain.entities import VariableType, VariableValue
 from donna.domain.ids import VariableName
 from donna.domain.internal_ids import TaskId, WorkUnitId
-from donna.machine.artifacts import VariableConfig
 from donna.machine.calls import OperationCall
 from donna.machine.changes import Change, ChangeSetTaskVariable
 from donna.machine.context import ExecutionContext, execution_context
@@ -197,7 +196,7 @@ class TestWorkUnit:
     def test_run__accepts_empty_local_text_and_workflow_zero_in_the_operation_body(self) -> None:
         message, count = VariableName("message"), VariableName("count")
         meta = OperationMeta(
-            allowed_transitions=[], vars={message: VariableConfig()}, referenced_variables=[message, count]
+            allowed_transitions=[], vars={message: make.string_config()}, referenced_variables=[message, count]
         )
         artifact = make.artifact([make.artifact_section(id=make.SECONDARY_SECTION_ID, meta=meta)])
         task = make.task().replace(variables=make.variables(count=0))
@@ -211,7 +210,9 @@ class TestWorkUnit:
     def test_run__reports_the_first_unassigned_body_reference(self) -> None:
         x, y = VariableName("x"), VariableName("y")
         meta = OperationMeta(
-            allowed_transitions=[], vars={x: VariableConfig(), y: VariableConfig()}, referenced_variables=[y, x]
+            allowed_transitions=[],
+            vars={x: make.string_config(), y: make.string_config()},
+            referenced_variables=[y, x],
         )
         artifact = make.artifact([make.artifact_section(id=make.SECONDARY_SECTION_ID, meta=meta)])
         unit = make.work_unit(operation_id=make.SECONDARY_OPERATION_ID)

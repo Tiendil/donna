@@ -283,7 +283,7 @@ class TestMutableState:
     @pytest.fixture
     def completion_context(self) -> MachineServices:
         primary = make.artifact_section(
-            primary=True, meta=WorkflowMeta(vars={VariableName("result"): VariableConfig()})
+            primary=True, meta=WorkflowMeta(vars={VariableName("result"): make.string_config()})
         )
         source = make.artifact_section(
             id=SectionId("ask"),
@@ -296,7 +296,7 @@ class TestMutableState:
                 inputs=[VariableName("result"), VariableName("attempt")],
                 vars={
                     VariableName("attempt"): VariableConfig.model_validate({"type": "integer", "default": 0}),
-                    VariableName("label"): VariableConfig(default="private"),
+                    VariableName("label"): make.string_config(default="private"),
                 },
             ),
         )
@@ -487,9 +487,9 @@ class TestMutableState:
         x, y, z = VariableName("x"), VariableName("y"), VariableName("z")
         meta = WorkflowMeta(
             vars={
-                x: VariableConfig(default="original"),
+                x: make.string_config(default="original"),
                 y: VariableConfig.model_validate({"type": "integer"}),
-                z: VariableConfig(),
+                z: make.string_config(),
             },
             outputs=[y, x],
         )
@@ -590,7 +590,7 @@ class TestMutableState:
     )
     def test_finish_workflow__invalid_output_keeps_task_and_emits_nothing(self, return_to: WorkflowReturn) -> None:
         x, y = VariableName("x"), VariableName("y")
-        meta = WorkflowMeta(vars={x: VariableConfig(), y: VariableConfig()}, outputs=[x, y])
+        meta = WorkflowMeta(vars={x: make.string_config(), y: make.string_config()}, outputs=[x, y])
         workflow = make.artifact_section(primary=True, meta=meta)
         task = make.task(id=TaskId("T-3-d")).replace(variables=make.variables(x="ready", y=1), return_to=return_to)
         state = make.mutable_state(tasks=[make.task(), task])

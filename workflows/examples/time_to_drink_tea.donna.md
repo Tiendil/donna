@@ -2,6 +2,7 @@
 
 ```toml donna
 [vars.current_time]
+type = "string"
 ```
 
 This workflow checks the current time, asks the agent whether it is tea time,

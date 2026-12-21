@@ -12,7 +12,7 @@ from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.python_path import PythonPath
 from donna.machine import errors as machine_errors
 from donna.machine.action_requests import ActionRequest
-from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
+from donna.machine.artifacts import Artifact, ArtifactSection
 from donna.machine.changes import Change, ChangeAddActionRequest
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
@@ -281,7 +281,7 @@ class TestContinue:
     @pytest.fixture
     def retry_artifact(self) -> Artifact:
         primary = _operation_section(id=START_SECTION_ID, primary=True).replace(
-            meta=WorkflowMeta(vars={VariableName("x"): VariableConfig()})
+            meta=WorkflowMeta(vars={VariableName("x"): machine_make.string_config()})
         )
         return Artifact(id=ARTIFACT_ID, sections=[primary])
 
@@ -456,7 +456,7 @@ class TestStartWorkflow:
     @pytest.fixture
     def runtime_context(self) -> make.RuntimeServices:
         x = VariableName("x")
-        meta = WorkflowMeta(vars={x: VariableConfig()}, inputs=[x])
+        meta = WorkflowMeta(vars={x: machine_make.string_config()}, inputs=[x])
         primary = _operation_section(id=SectionId("primary"), primary=True).replace(meta=meta)
         ask = _operation_section(id=START_SECTION_ID, destinations=[NEXT_SECTION_ID])
         return make.RuntimeServices(

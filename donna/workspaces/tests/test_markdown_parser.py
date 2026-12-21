@@ -106,7 +106,7 @@ class TestMarkdownSectionMixin:
                 config={
                     "id": "capture",
                     "kind": "donna.lib.run_script",
-                    "vars": {"bad{name}": {}},
+                    "vars": {"bad{name}": {"type": "string"}},
                     "on_exit": {"2": "42()"},
                     "timeout": "bad",
                 },
@@ -283,7 +283,8 @@ Choose {{ donna.lib.goto("finish") }} or `{{ donna.lib.goto("_approve") }}`.
     @pytest.mark.parametrize("config", ["", "[contract]", "[contract]\ninputs = []"])
     def test_omitted_or_empty_operation_inputs_leave_local_variables_unlisted(self, config: str) -> None:
         artifact = self._construct(
-            f'# Review\n\n## Done\n\n```toml donna\nkind = "donna.lib.finish"\n{config}\n[vars.count]\n```\n'
+            f'# Review\n\n## Done\n\n```toml donna\nkind = "donna.lib.finish"\n{config}\n'
+            '[vars.count]\ntype = "integer"\n```\n'
         ).unwrap()
 
         meta = artifact.sections[1].meta
@@ -293,7 +294,7 @@ Choose {{ donna.lib.goto("finish") }} or `{{ donna.lib.goto("_approve") }}`.
     @pytest.mark.parametrize(
         ("config", "diagnostic", "field"),
         [
-            ("[vars.42]", InvalidIdentifierFormat, "vars.42.[key]"),
+            ('[vars.42]\ntype = "integer"', InvalidIdentifierFormat, "vars.42.[key]"),
             ('[vars.count]\ntype = "unknown"', UnknownVariableType, "vars.count.type"),
             ('[vars.count]\ntype = "integer"\ndefault = "1"', InvalidVariableDefault, "vars.count.default"),
             ('[contract]\ninputs = ["count", "42"]', InvalidIdentifierFormat, "contract.inputs.1"),
@@ -310,9 +311,11 @@ Choose {{ donna.lib.goto("finish") }} or `{{ donna.lib.goto("_approve") }}`.
     @pytest.mark.parametrize(
         ("kind", "config", "field"),
         [
-            ("text", "[vars.count]", "vars"),
+            ("text", '[vars.count]\ntype = "integer"', "vars"),
             ("text", "[contract]", "contract"),
-            ("finish", "[vars.count]\nextra = true", "vars.count.extra"),
+            ("finish", "[vars.count]", "vars.count.type"),
+            ("finish", '[vars.count]\ndefault = "text"', "vars.count.type"),
+            ("finish", '[vars.count]\ntype = "integer"\nextra = true', "vars.count.extra"),
             ("finish", "inputs = []", "inputs"),
             ("finish", "outputs = []", "outputs"),
             ("finish", "[[contract]]", "contract"),

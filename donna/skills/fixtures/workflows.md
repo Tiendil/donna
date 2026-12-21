@@ -185,6 +185,7 @@ kind = "donna.lib.workflow"
 start = "complete(z=y)"
 
 [vars.x]
+type = "string"
 default = "hello"
 
 [vars.y]
@@ -221,9 +222,8 @@ Each name must match a declaration in `vars` and may occur once per list.
 The same variable can be both an input and an output.
 Quote a name containing dots in the table heading, as in `[vars."a.b"]`.
 
-Each declaration can specify a `type`, a text `description` and a `default`.
+Each declaration requires a `type`. A `description` and a `default` are optional.
 The supported types are `string`, `integer`, `float`, `decimal`, `date` and `datetime`.
-`x` uses the implicit `string` type.
 Donna checks defaults when loading the workflow. Quote fractional decimal defaults, for example `default = "12.3400"`, to preserve precision.
 
 Only names in the H1 `contract.inputs` accept values at startup.
