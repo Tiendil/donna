@@ -106,6 +106,28 @@ class TestMarkdownTailSectionMixin:
 
 class TestExtractTaskVariables:
     @pytest.mark.usefixtures("project_settings", "default_workspace_config")
+    @pytest.mark.parametrize("escape", ["e", "escape"])
+    def test_html_escaping_keeps_the_reference_through_encoding(self, escape: str) -> None:
+        markdown = '# Workflow\n\n## Finish\n\n{{ donna.lib.task_variable("x") | ' + escape + ' | encode("hex") }}'
+
+        _, source = parse_artifact_content(workspace_make.ARTIFACT_ID, markdown, RENDER_CONTEXT_VIEW).unwrap()
+
+        assert extract_task_variables(source) == [VariableName("x")]
+
+    @pytest.mark.usefixtures("project_settings", "default_workspace_config")
+    def test_recognizes_references_through_filter_chains(self) -> None:
+        markdown = """# Workflow
+
+## Finish
+
+{{ donna.lib.task_variable("_x") | encode("base64") | escape("markdown") }}
+{{ donna.lib.task_variable("y") | parse("json") | render("toml") }}
+"""
+        _, source = parse_artifact_content(workspace_make.ARTIFACT_ID, markdown, RENDER_CONTEXT_VIEW).unwrap()
+
+        assert extract_task_variables(source) == [VariableName("_x"), VariableName("y")]
+
+    @pytest.mark.usefixtures("project_settings", "default_workspace_config")
     def test_records_each_body_reference_once_in_first_use_order(self) -> None:
         markdown = """# Workflow
 

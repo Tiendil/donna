@@ -58,6 +58,7 @@
 
 ### Changes
 
+- Added the Jinja filters `quote`, `parse`, `render`, `strftime`, `encode` and `decode`. Extended `escape` with Markdown and regular expression formats and kept HTML as its default.
 - Changed execution to stop before an operation runs if a direct `task_variable` reference in its body has no value. The error identifies the operation and variable.
 - Added validation of direct `task_variable` references in operation bodies. Both `validate` and `run` now reject names outside the operation's local and workflow declarations before execution.
 - Added `donna.lib.run_workflow` with `inputs_from` to supply typed child inputs and `outputs_to` to save selected results. Added `inputs_from` inside `next_operation_id` to pass values to the parent's next operation. Extended validation to check every call, including recursive calls.
@@ -81,7 +82,7 @@
 - Fixed shell quoting in completion commands when configuration or workflow paths contain apostrophes.
 - Fixed a bug in `complete-action-request` that allowed transitions to another workflow with a matching section ID.
 - Fixed error reporting for malformed section configuration. Donna now identifies the workflow file, section and reason.
-- Restricted artifact section configuration to TOML and removed the PyYAML runtime dependency.
+- Restricted artifact section configuration to TOML.
 - Changed Python string formatting of `SectionLevel.h1` and `SectionLevel.h2` to produce `h1` and `h2`.
 - Fixed `donna.lib.finish` rejecting an explicit `fsm_mode = "final"`.
 - Changed `FsmMode` members to compare equal to their string values and use those values in Python string formatting.

@@ -327,6 +327,69 @@ class TestRenderEnvironment:
 
 
 class TestRender:
+    @pytest.mark.usefixtures("default_workspace_config")
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            '"x" | quote("md_fence", "sh donna script")',
+            '"x" | quote("md_fence", "bad`label")',
+            '"x" | quote("shell", "sh")',
+            '1 | parse("json")',
+            '"{" | parse("json")',
+            '"x =" | parse("toml")',
+            '"x: [" | parse("yaml")',
+            '"!!python/tuple [1]" | parse("yaml")',
+            '"!!bool wrong" | parse("yaml")',
+            '"!!int \'\'" | parse("yaml")',
+            '"!!timestamp wrong" | parse("yaml")',
+            'none | render("toml")',
+            '"2024" | strftime("%Y")',
+            '1 | encode("hex")',
+            '1 | decode("hex")',
+            '"?" | decode("base64")',
+            '"/w==" | decode("base64")',
+            '"0" | decode("hex")',
+            '"ff" | decode("hex")',
+            '"%xz" | decode("url")',
+            '"%FF" | decode("url")',
+        ],
+    )
+    def test_bad_filter_input_reports_a_template_error(self, expression: str) -> None:
+        result = render(make.ARTIFACT_ID, "{{ " + expression + " }}", RENDER_CONTEXT_VIEW)
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, workspace_errors.TemplateRenderFailed)
+        assert error.artifact_id == make.ARTIFACT_ID
+        assert error.reason
+
+    @pytest.mark.usefixtures("default_workspace_config")
+    @pytest.mark.parametrize("mode", [RenderMode.view, RenderMode.analysis, RenderMode.execute])
+    def test_filter_chain_leaves_variable_placeholders_intact(self, mode: RenderMode) -> None:
+        context = ArtifactRenderContext(primary_mode=mode, current_task=machine_make.task())
+        variable = 'donna.lib.task_variable("x")'
+        chain = (
+            ' | parse("json") | render("yaml") | strftime("%Y") | escape("regex")'
+            ' | encode("hex") | decode("base64") | quote("md_fence")'
+        )
+        original = render(make.ARTIFACT_ID, "{{ " + variable + " }}", context).unwrap()
+
+        result = render(make.ARTIFACT_ID, "{{ " + variable + chain + " }}", context)
+
+        assert original
+        assert result.unwrap() == original
+
+    @pytest.mark.usefixtures("default_workspace_config")
+    def test_filters_apply_to_real_values_even_when_they_look_like_markers(self) -> None:
+        value = "$$donna task_variable y donna$$"
+        context = ArtifactRenderContext(
+            primary_mode=RenderMode.execute,
+            current_task=machine_make.task().replace(variables=machine_make.variables(x=value)),
+        )
+
+        result = render(make.ARTIFACT_ID, '{{ donna.lib.task_variable("x") | encode("hex") }}', context)
+
+        assert result.unwrap() == value.encode().hex()
+
     def test_render__requires_workspace_config(self) -> None:
         with pytest.raises(llm_tool_errors.ContextValueNotSet):
             render(make.ARTIFACT_ID, "Content", RENDER_CONTEXT_VIEW)

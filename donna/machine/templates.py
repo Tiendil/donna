@@ -37,6 +37,12 @@ class RenderMode(enum.StrEnum):
     analysis = "analysis"
 
 
+class VariablePlaceholder(str):
+    """Keep the text of an unresolved task variable intact through filter chains."""
+
+    __slots__ = ()
+
+
 class ArtifactRenderContext(BaseEntity):
     primary_mode: RenderMode
     current_task: Task | None = None

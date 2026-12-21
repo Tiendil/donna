@@ -791,13 +791,13 @@ The argument is a local section id, not a full artifact section id.
 
 Use it to show the agent a script's output passed through `inputs_from` or saved through `outputs_to`.
 
-Example:
+Use `quote("md_fence", "text")` to keep the output in one code block even if it contains backticks.
 
-````markdown
-```text
-{{ donna.lib.task_variable("test_stdout") }}
+```jinja
+{{ donna.lib.task_variable("test_stdout") | quote("md_fence", "text") }}
 ```
-````
+
+Run `donna -p llm skill templates` for all filter formats and examples of chaining filters.
 
 Pass a single string with the variable name.
 For direct references in an operation body, `donna validate` and `donna run` check that the workflow (H1) or that operation (H2) declares the name.

@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, cast
 
@@ -19,6 +20,7 @@ from donna.machine.templates import Directive
 from donna.machine.templates_context import DirectiveContext
 from donna.workspaces import config as workspace_config
 from donna.workspaces import errors as world_errors
+from donna.workspaces import filters
 
 if TYPE_CHECKING:
     from donna.machine import ArtifactRenderContext
@@ -175,6 +177,18 @@ def env() -> jinja2.Environment:
         auto_reload=False,
         extensions=["jinja2.ext.do", "jinja2.ext.loopcontrols", "jinja2.ext.debug"],
         undefined=DirectivePathUndefined,
+    )
+    # Both names must preserve placeholders. Keep Jinja's HTML escaping for real values.
+    escape = partial(filters.escape, _ENVIRONMENT.filters["escape"])
+    _ENVIRONMENT.filters.update(
+        quote=filters.quote,
+        escape=escape,
+        e=escape,
+        parse=filters.parse,
+        render=filters.render,
+        strftime=filters.strftime,
+        encode=filters.encode,
+        decode=filters.decode,
     )
 
     return _ENVIRONMENT

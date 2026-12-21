@@ -421,6 +421,9 @@ Workflow text can use directives such as `donna.lib.goto(...)` for transitions, 
 Before starting a workflow, Donna checks that each direct `task_variable` reference in an operation body names a variable declared by the workflow or that operation.
 When Donna reaches that operation, it checks that each referenced variable has a value. If one is missing, use `donna continue --var NAME=VALUE` to retry the operation.
 
+Jinja filters format values for the surrounding text. For example, `{{ donna.lib.task_variable("current_time") | quote("md_fence", "text") }}` puts the captured time in a Markdown code block.
+Run `donna skill templates` for quoting, escaping, date formatting, document conversion and text encoding.
+
 ## Specifications
 
 The documents in [`specs/`](./specs/) define Donna’s behavior and architecture.
