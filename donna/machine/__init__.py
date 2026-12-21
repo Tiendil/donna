@@ -6,6 +6,7 @@ from donna.machine import errors as errors
 from donna.machine import operations as operations
 from donna.machine import primitives as primitives
 from donna.machine import state as state
+from donna.machine import state_transitions as state_transitions
 from donna.machine import tasks as tasks
 from donna.machine import templates as templates
 from donna.machine.caches import Caches
@@ -24,6 +25,7 @@ __all__ = (
     "operations",
     "primitives",
     "state",
+    "state_transitions",
     "tasks",
     "templates",
 )

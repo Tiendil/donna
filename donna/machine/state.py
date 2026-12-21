@@ -24,7 +24,8 @@ from donna.machine.changes import (
     ChangeRemoveWorkUnit,
 )
 from donna.machine.context import execution_context
-from donna.machine.operations import get_workflow_meta, prepare_action_transition, variable_defaults
+from donna.machine.operations import get_workflow_meta, variable_defaults
+from donna.machine.state_transitions import prepare_action_transition
 from donna.machine.tasks import OperationVisit, Task, VariableValues, WorkflowReturn, WorkUnit
 from donna.protocol import SessionStateCell
 

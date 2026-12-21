@@ -13,9 +13,9 @@ from donna.machine.operations import (
     OperationKind,
     OperationMeta,
     Transition,
-    prepare_transition,
     validate_operation_transitions,
 )
+from donna.machine.state_transitions import prepare_transition
 from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector
 from donna.workspaces import markdown
 

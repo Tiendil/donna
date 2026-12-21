@@ -25,11 +25,11 @@ from donna.machine.operations import (
     OperationMeta,
     Transition,
     WorkflowMeta,
-    prepare_transition,
     validate_operation_transitions,
     validate_transition,
 )
 from donna.machine.primitives import Primitive
+from donna.machine.state_transitions import prepare_transition
 from donna.workspaces import markdown
 from donna.workspaces.markdown_parser import MarkdownSectionMixin
 

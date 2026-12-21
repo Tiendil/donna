@@ -13,8 +13,8 @@ from donna.domain.internal_ids import ActionRequestId
 from donna.machine import errors as machine_errors
 from donna.machine.caches import caches
 from donna.machine.context import execution_context
-from donna.machine.operations import prepare_retry_assignments, prepare_workflow_start
 from donna.machine.state import ConsistentState, MutableState, run_work_units
+from donna.machine.state_transitions import prepare_retry_assignments, prepare_workflow_start
 from donna.machine.templates import RENDER_CONTEXT_VIEW
 from donna.workspaces import sessions as workspace_sessions
 

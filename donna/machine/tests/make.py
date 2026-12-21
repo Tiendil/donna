@@ -1,4 +1,4 @@
-from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId
+from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId, ArtifactSectionParts, artifact_section_id
 from donna.domain.entities import VariableValue
 from donna.domain.id_paths import NormalizedRawIdPath
 from donna.domain.ids import SectionId, VariableName
@@ -6,14 +6,15 @@ from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.python_path import PythonPath
 from donna.domain.variable_types import IntegerType, StringType
 from donna.machine.action_requests import ActionRequest
-from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionMeta, VariableConfig
-from donna.machine.operations import OperationMeta, Transition, WorkflowCallMeta, WorkflowMeta
+from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionMeta, AutomaticTransition, VariableConfig
+from donna.machine.operations import FsmMode, OperationMeta, Transition, WorkflowCallMeta, WorkflowMeta
 from donna.machine.state import MutableState
 from donna.machine.tasks import OperationVisit, ReturnToCli, Task, VariableValues, WorkUnit
 from donna.machine.templates import ArtifactRenderContext, RenderMode
 from donna.machine.templates_context import DirectiveContext
 
 ARTIFACT_ID = ArtifactId("@/workflows/test.donna.md")
+CHILD_ID = ArtifactId("@/workflows/child.donna.md")
 PRIMARY_SECTION_ID = SectionId("workflow")
 SECONDARY_SECTION_ID = SectionId("next")
 PRIMITIVE_PATH = PythonPath(NormalizedRawIdPath("donna.machine.tests.test_primitives.sample_primitive"))
@@ -54,6 +55,77 @@ def artifact(sections: list[ArtifactSection] | None = None) -> Artifact:
 
 def goto_transitions(*destination_ids: SectionId) -> list[Transition]:
     return [Transition(destination_id=target, field="goto", inputs_from=None) for target in destination_ids]
+
+
+def section_parts(section: str, artifact_id: ArtifactId = ARTIFACT_ID) -> ArtifactSectionParts:
+    return ArtifactSectionParts(
+        full_id=artifact_section_id(artifact_id, section), artifact_id=artifact_id, section_id=SectionId(section)
+    )
+
+
+class SourceMeta(OperationMeta):
+    extra_sources = {VariableName("generated"): StringType.name}
+
+
+def transition_artifact(*inputs: str) -> Artifact:
+    workflow = artifact_section(
+        primary=True,
+        meta=WorkflowMeta(
+            inputs=[VariableName("requested")],
+            vars={
+                VariableName("requested"): VariableConfig(),
+                VariableName("report"): VariableConfig(default="default"),
+                VariableName("pending"): VariableConfig(),
+                VariableName("price"): VariableConfig.model_validate({"type": "decimal"}),
+            },
+        ),
+    )
+    source = artifact_section(
+        id=SectionId("start"),
+        meta=SourceMeta(
+            allowed_transitions=goto_transitions(SECONDARY_SECTION_ID),
+            inputs=[VariableName("incoming")],
+            vars={
+                VariableName("incoming"): VariableConfig(),
+                VariableName("label"): VariableConfig(default=""),
+                VariableName("count"): VariableConfig.model_validate({"type": "integer", "default": 0}),
+                VariableName("unassigned"): VariableConfig(),
+            },
+        ),
+    )
+    destination = artifact_section(
+        id=SECONDARY_SECTION_ID,
+        meta=OperationMeta(
+            fsm_mode=FsmMode.final,
+            allowed_transitions=[],
+            inputs=[VariableName(name) for name in inputs],
+            vars={
+                VariableName("message"): VariableConfig(),
+                VariableName("copy"): VariableConfig(),
+                VariableName("attempt"): VariableConfig.model_validate({"type": "integer", "default": 0}),
+            },
+        ),
+    )
+    return artifact([workflow, source, destination])
+
+
+def workflow_call(
+    name: str,
+    owner: ArtifactId = ARTIFACT_ID,
+    *,
+    outputs_to: dict[str, str],
+    inputs_from: dict[str, str] | None = None,
+    next_inputs_from: dict[str, str] | None = None,
+) -> ArtifactSection:
+    route = AutomaticTransition.model_validate({"id": "next", "inputs_from": next_inputs_from or {}})
+    meta = WorkflowCallMeta(
+        workflow_id=CHILD_ID,
+        inputs_from={VariableName(key): VariableName(value) for key, value in (inputs_from or {}).items()},
+        outputs_to={VariableName(key): VariableName(value) for key, value in outputs_to.items()},
+        vars={VariableName("local"): VariableConfig(), VariableName("label"): VariableConfig(default="default")},
+        allowed_transitions=[Transition.automatic("next_operation_id", route)],
+    )
+    return artifact_section(id=SectionId(name), artifact_id=owner, meta=meta)
 
 
 def recursive_workflow() -> Artifact:

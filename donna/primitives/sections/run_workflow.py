@@ -23,11 +23,10 @@ from donna.machine.operations import (
     OperationKind,
     Transition,
     WorkflowCallMeta,
-    prepare_return_to_caller,
-    prepare_workflow_start,
     validate_operation_transitions,
     validate_workflow_call,
 )
+from donna.machine.state_transitions import prepare_return_to_caller, prepare_workflow_start
 from donna.machine.tasks import Task, VariableValues, WorkUnit
 from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector
 from donna.workspaces import markdown

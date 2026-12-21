@@ -7,6 +7,7 @@ from llm_tool_cli.core.result import Ok, Result, unwrap_to_error
 from donna.domain.artifact_ids import ArtifactSectionId
 from donna.domain.internal_ids import ActionRequestId, TaskId
 from donna.machine.caches import caches
+from donna.machine.operations import resolve_action_destinations
 from donna.protocol import ActionInput, ActionRequestCell, ActionTransition
 
 if TYPE_CHECKING:
@@ -37,8 +38,6 @@ class ActionRequest(BaseEntity):
 
         Bind the machine caches and project configuration before calling this method.
         """
-        from donna.machine.operations import resolve_action_destinations
-
         assert self.id is not None
         task = caches.get().state.load().unwrap().get_task(self.task_id)
         workflow_vars, destinations = resolve_action_destinations(self.operation_id).unwrap()

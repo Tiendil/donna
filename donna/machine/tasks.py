@@ -51,7 +51,7 @@ class ReturnToCaller(BaseEntity):
 
         Bind the artifact cache and supply all validated child outputs.
         """
-        from donna.machine.operations import prepare_workflow_return
+        from donna.machine.state_transitions import prepare_workflow_return
 
         task = state.get_task(self.caller.task_id)
         return prepare_workflow_return(task, self, outputs)
