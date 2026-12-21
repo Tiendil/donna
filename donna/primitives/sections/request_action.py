@@ -10,7 +10,7 @@ from donna.domain.ids import SectionId
 from donna.machine.action_requests import ActionRequest
 from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta
 from donna.machine.operations import FsmMode, OperationConfig, OperationKind, OperationMeta, Transition
-from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector, analysis_texts
 from donna.workspaces import markdown
 
 if TYPE_CHECKING:
@@ -33,8 +33,7 @@ class TransitionCollector:
         return collector
 
     def push_tokens(self, *values: Token) -> None:
-        # Formatting the body as Markdown can escape underscores in destination ids.
-        self.push_texts(*(token.content for token in values))
+        self.push_texts(*analysis_texts(*values))
 
     def push_texts(self, *values: str) -> None:
         for text in values:

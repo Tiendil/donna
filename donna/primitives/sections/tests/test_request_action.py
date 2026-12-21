@@ -21,6 +21,15 @@ class TestTransitionCollector:
 
         assert collector.destinations() == [make.section_id("next"), make.section_id("done")]
 
+    def test_from_tokens__reads_fence_info_before_the_code(self) -> None:
+        source = workspace_make.section_source_from_markdown(
+            "# Workflow\n\n```text $$donna goto _first donna$$\n$$donna goto last_ donna$$\n```"
+        )
+
+        collector = TransitionCollector.from_tokens(*source.analysis_source.tokens)
+
+        assert collector.destinations() == [make.section_id("_first"), make.section_id("last_")]
+
     def test_push_tokens__preserves_order_across_texts_and_tokens(self) -> None:
         source = workspace_make.section_source_from_markdown("# Workflow\n\n$$donna goto x donna$$")
         collector = TransitionCollector()

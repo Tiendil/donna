@@ -75,6 +75,7 @@
 
 ### Changes
 
+- Fixed missing `goto` choices in Markdown reference links, images and code fence headers. Preserved the order of `goto` and `task_variable` references in the analyzed Markdown.
 - Changed session loading to check every pending action request before reporting status, saving changes or running operations. This includes all destinations of the request being completed.
 - Moved the functions that prepare workflow state changes from `donna.machine.operations` to `donna.machine.state_transitions`.
 - Fixed `describe` and `run` rejecting workflow paths containing a colon.

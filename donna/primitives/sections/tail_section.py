@@ -1,4 +1,5 @@
 import re
+from collections.abc import Iterator
 from typing import Self
 from urllib.parse import unquote
 
@@ -23,6 +24,46 @@ class TailSectionOutsideH2(ArtifactValidationError):
     section_title: str
 
 
+def analysis_texts(*tokens: Token) -> Iterator[str]:
+    """Yield directive text in body order without formatting Markdown, which can escape underscores."""
+    for token in tokens:
+        yield token.info
+        if token.children and any(child.attrs for child in token.children):
+            yield from _inline_analysis_texts(token.children)
+        else:
+            yield token.content
+
+
+def _inline_analysis_texts(children: list[Token]) -> Iterator[str]:
+    """Read each link or image's URL and title after its label, including reference definitions."""
+    text: list[str] = []
+    links: list[Token] = []
+    for child in children:
+        match child.type:
+            case "link_open":
+                links.append(child)
+                continue
+            case "link_close":
+                target = links.pop()
+            case "image":
+                text.extend(analysis_texts(child))
+                target = child
+            case "softbreak" | "hardbreak":
+                text.append("\n")
+                continue
+            case _:
+                # Emphasis can split a marker at underscores in its identifier.
+                text.append(child.content or child.markup)
+                continue
+
+        yield "".join(text)
+        text.clear()
+        url = target.attrs.get("href", target.attrs.get("src", ""))
+        yield unquote(str(url))
+        yield str(target.attrs.get("title", ""))
+    yield "".join(text)
+
+
 class TaskVariableCollector:
     """Collect distinct task_variable names in first-use order across analysis tokens and text."""
 
@@ -38,13 +79,7 @@ class TaskVariableCollector:
         return collector
 
     def push_tokens(self, *values: Token) -> None:
-        # Formatting analysis Markdown can escape underscores in names such as _x.
-        for token in values:
-            self.push_texts(token.info, token.content)
-            # CommonMark moves reference definitions into link and image attributes
-            # and percent-encodes spaces in their URLs.
-            for child in token.children or ():
-                self.push_texts(*(unquote(value) for value in child.attrs.values() if isinstance(value, str)))
+        self.push_texts(*analysis_texts(*values))
 
     def push_texts(self, *values: str) -> None:
         for text in values:

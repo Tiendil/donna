@@ -361,6 +361,34 @@ Finished {{ donna.lib.task_variable("x") }}.
         )
 
     @pytest.mark.usefixtures("action_child")
+    def test_reference_title_offers_a_completion_before_the_next_inline_choice(self, tmp_path: pathlib.Path) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        path = tmp_path / "workflows/child.donna.md"
+        source = path.read_text(encoding="utf-8")
+        choices = """Use [the guide][route] or {{ donna.lib.goto("ask") }}.
+
+[route]: https://example.com "Choose {{ donna.lib.goto('finish') }}"
+"""
+        path.write_text(source.replace('Choose {{ donna.lib.goto("finish") }}.', choices), encoding="utf-8")
+
+        started = helpers.invoke([*options, "run", str(path)])
+
+        assert started.exit_code == 0, started.exception
+        _, request = _session_cells(started.stdout)
+        finish = "@/workflows/child.donna.md:finish"
+        assert request["transitions"] == [
+            {"next_operation": finish, "inputs": []},
+            {"next_operation": "@/workflows/child.donna.md:ask", "inputs": []},
+        ]
+
+        completed = helpers.invoke([*options, "complete-action-request", str(request["action_request_id"]), finish])
+
+        assert completed.exit_code == 0, completed.exception
+        message, _, status = _session_cells(completed.stdout)
+        assert message["content"] == "Finished child.\n"
+        assert status["tasks"] == status["pending_action_requests"] == 0
+
+    @pytest.mark.usefixtures("action_child")
     def test_run_workflow_waits_for_child_action_and_returns_only_parent_outputs(
         self, tmp_path: pathlib.Path, caller: pathlib.Path
     ) -> None:

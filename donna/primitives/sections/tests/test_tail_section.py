@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from llm_tool_cli.config.tests.fixtures import project_settings
 
@@ -9,6 +11,8 @@ from donna.primitives.sections.tail_section import (
     MarkdownTailSectionMixin,
     TailSectionOutsideH2,
     TaskVariableCollector,
+    _inline_analysis_texts,
+    analysis_texts,
 )
 from donna.primitives.tests import make
 from donna.workspaces.markdown import SectionLevel
@@ -104,7 +108,57 @@ class TestMarkdownTailSectionMixin:
         assert operation.meta.referenced_variables == [VariableName("x")]
 
 
+class TestInlineAnalysisTexts:
+    @pytest.mark.parametrize(
+        "body",
+        [
+            '![See [If approved][yes]](badge.png)\n\n[yes]: /review "$$donna goto finish donna$$"',
+            '[<https://guide.test>](https://other.test "Choose $$donna goto finish donna$$")',
+        ],
+        ids=["link-in-image", "autolink-in-link"],
+    )
+    def test_preserves_link_title_markers_in_nested_labels(self, body: str) -> None:
+        source = workspace_make.section_source_from_markdown(f"# Workflow\n\n{body}")
+        [inline] = [token for token in source.analysis_source.tokens if token.type == "inline"]
+        assert inline.children is not None
+
+        assert any("$$donna goto finish donna$$" in text for text in _inline_analysis_texts(inline.children))
+
+
+class TestAnalysisTexts:
+    def test_no_tokens_yield_no_text(self) -> None:
+        assert list(analysis_texts()) == []
+
+    @pytest.mark.parametrize("prefix", ["", "!"], ids=["link", "image"])
+    def test_preserves_markers_in_reading_order_across_reference_labels_urls_and_titles(self, prefix: str) -> None:
+        source = workspace_make.section_source_from_markdown(
+            "# Workflow\n\n$$donna goto ___before___ donna$$,\n"
+            f"{prefix}[$$donna goto label donna$$][route] or  \n$$donna goto _after donna$$.\n\n"
+            '[route]: <https://example.com/$$donna goto from_url donna$$> "Choose $$donna goto from_title donna$$"'
+        )
+
+        text = "".join(analysis_texts(*source.analysis_source.tokens))
+
+        assert re.findall(r"\$\$donna goto (\S+) donna\$\$", text) == [
+            "___before___",
+            "label",
+            "from_url",
+            "from_title",
+            "_after",
+        ]
+
+
 class TestTaskVariableCollector:
+    def test_from_tokens__reads_a_reference_url_before_the_next_inline_variable(self) -> None:
+        source = workspace_make.section_source_from_markdown(
+            "# Workflow\n\nRead [the guide][route] then $$donna task_variable summary donna$$.\n\n"
+            "[route]: <https://example.com/$$donna task_variable _path donna$$>"
+        )
+
+        collector = TaskVariableCollector.from_tokens(*source.analysis_source.tokens)
+
+        assert collector.names() == [VariableName("_path"), VariableName("summary")]
+
     @pytest.mark.usefixtures("project_settings", "default_workspace_config")
     @pytest.mark.parametrize("escape", ["e", "escape"])
     def test_push_tokens__html_escaping_keeps_the_reference_through_encoding(self, escape: str) -> None:
