@@ -8,14 +8,9 @@ from llm_tool_cli.paths import PathInput
 
 from donna.domain.artifact_ids import ArtifactId, artifact_section_id
 from donna.domain.ids import SectionId, VariableName
-from donna.machine.artifacts import (
-    Artifact,
-    ArtifactSection,
-    ArtifactSectionConfig,
-    ArtifactSectionMeta,
-    AutomaticTransition,
-)
+from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig, ArtifactSectionMeta
 from donna.machine.caches import caches
+from donna.machine.calls import QuotedOperationCall, QuotedWorkflowCall
 from donna.machine.changes import Change
 from donna.machine.errors import RunWorkflowUnassignedInput
 from donna.machine.operations import (
@@ -23,7 +18,7 @@ from donna.machine.operations import (
     OperationKind,
     Transition,
     WorkflowCallMeta,
-    validate_operation_transitions,
+    get_workflow_meta,
     validate_workflow_call,
 )
 from donna.machine.state_transitions import prepare_return_to_caller, prepare_workflow_start
@@ -34,17 +29,9 @@ from donna.workspaces.paths import normalize_artifact_id
 
 
 class RunWorkflowConfig(OperationConfig):
-    workflow: str
-    inputs_from: dict[VariableName, VariableName] = pydantic.Field(default_factory=dict)
-    outputs_to: dict[VariableName, VariableName] = pydantic.Field(default_factory=dict)
-    next_operation_id: AutomaticTransition
-
-    @pydantic.field_validator("workflow")
-    @classmethod
-    def validate_workflow_path(cls, value: str) -> str:
-        if "\x00" in value:
-            raise ValueError("A workflow path cannot contain a NUL character.")
-        return value
+    child: QuotedWorkflowCall
+    capture: dict[VariableName, VariableName] = pydantic.Field(default_factory=dict)
+    next: QuotedOperationCall
 
 
 class RunWorkflow(MarkdownTailSectionMixin, OperationKind):
@@ -62,7 +49,7 @@ class RunWorkflow(MarkdownTailSectionMixin, OperationKind):
         config = cast(RunWorkflowConfig, section_config)
         with error_scope(artifact_section_id(artifact_id, config.id), environment=True):
             workflow_id = normalize_artifact_id(
-                config.workflow, PathInput(project_config.get().project_dir), relative_to=artifact_id
+                config.child.path, PathInput(project_config.get().project_dir), relative_to=artifact_id
             ).unwrap()
 
         return Ok(
@@ -71,10 +58,10 @@ class RunWorkflow(MarkdownTailSectionMixin, OperationKind):
                 vars=config.vars,
                 inputs=config.contract.inputs,
                 referenced_variables=TaskVariableCollector.from_tokens(*source.analysis_source.tokens).names(),
-                allowed_transitions=[Transition.automatic("next_operation_id", config.next_operation_id)],
+                allowed_transitions=[Transition.automatic("next", config.next)],
                 workflow_id=workflow_id,
-                inputs_from=config.inputs_from,
-                outputs_to=config.outputs_to,
+                inputs_from=config.child.inputs_from,
+                outputs_from=config.capture,
             )
         )
 
@@ -83,12 +70,12 @@ class RunWorkflow(MarkdownTailSectionMixin, OperationKind):
         self, task: Task, unit: WorkUnit, artifact: Artifact, section_id: SectionId
     ) -> Result[list[Change]]:
         section = artifact.get_section(section_id).unwrap()
-        validate_operation_transitions(artifact, section).unwrap()
         meta = cast(WorkflowCallMeta, section.meta)
-        return_to = prepare_return_to_caller(artifact, section, task, unit.visit).unwrap()
         with error_scope(unit.visit.operation_id, environment=True):
             child = caches.get().artifacts.load_for_view(meta.workflow_id).unwrap()
             validate_workflow_call(artifact, section, child).unwrap()
+            child_meta = get_workflow_meta(child.primary_section().unwrap()).unwrap()
+            return_to = prepare_return_to_caller(artifact, section, task, unit.visit, child_meta).unwrap()
             sources = task.variables | meta.local_values(unit.visit.variables)
             inputs = _workflow_inputs(section, sources).unwrap()
             start = prepare_workflow_start(child, inputs).unwrap()
@@ -99,6 +86,8 @@ def _workflow_inputs(section: ArtifactSection, sources: VariableValues) -> Resul
     meta = cast(WorkflowCallMeta, section.meta)
     inputs: VariableValues = {}
     for input_name, name in meta.inputs_from.items():
+        # validate_workflow_call rejects child outputs before the child starts.
+        assert isinstance(name, VariableName)
         value = sources.get(name)
         if value is None:
             missing = RunWorkflowUnassignedInput(

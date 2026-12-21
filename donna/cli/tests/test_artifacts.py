@@ -395,7 +395,7 @@ class TestValidate:
             for section_id, destination in routes:
                 workflow.write(
                     f'\n## {section_id}\n\n```toml donna\nid = "{section_id}"\nkind = "donna.lib.output"\n'
-                    f'next_operation_id = "{destination}"\n```\n'
+                    f'next = "{destination}()"\n```\n'
                 )
 
         result = helpers.invoke(["--config", str(config_path), "-p", "automation", command, str(path)])
@@ -406,7 +406,7 @@ class TestValidate:
         for error in errors:
             assert error["code"] == "donna.workflows.invalid_transition_destination"
             assert error["artifact_id"] == "@/workflows/test.donna.md"
-            assert error["field"] == "next_operation_id"
+            assert error["field"] == "next"
         assert not (tmp_path / ".session/donna/state.json").exists()
 
     def test_reports_padded_section_ids_in_workflow_config(self, tmp_path: pathlib.Path) -> None:
@@ -434,9 +434,7 @@ class TestValidate:
         for artifact_id in artifact_ids:
             workflow_path = helpers.write_workflow(tmp_path, path=artifact_id.removeprefix("@/"))
             workflow_path.write_text(
-                workflow_path.read_text(encoding="utf-8").replace(
-                    'start_operation_id = "finish"', 'start_operation_id = "missing"'
-                ),
+                workflow_path.read_text(encoding="utf-8").replace('start = "finish()"', 'start = "missing()"'),
                 encoding="utf-8",
             )
         initialized = helpers.invoke(["--config", str(config_path), "-p", "automation", "new-session"])
@@ -454,7 +452,7 @@ class TestValidate:
         for error in diagnostics:
             assert error["code"] == "donna.workflows.invalid_transition_destination"
             assert error["section_id"] == "workflow"
-            assert error["field"] == "start_operation_id"
+            assert error["field"] == "start"
             assert error["destination_id"] == "missing"
         process.assert_called_once()
         assert process.call_args.args[1].message == records[0]["message"]
@@ -471,9 +469,7 @@ class TestValidate:
         config_path = helpers.write_config(tmp_path)
         workflow_path = helpers.write_workflow(tmp_path)
         workflow_path.write_text(
-            workflow_path.read_text(encoding="utf-8").replace(
-                'start_operation_id = "finish"', 'start_operation_id = "missing"'
-            ),
+            workflow_path.read_text(encoding="utf-8").replace('start = "finish()"', 'start = "missing()"'),
             encoding="utf-8",
         )
 

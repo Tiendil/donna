@@ -10,7 +10,8 @@ from donna.domain.entities import VariableValue
 from donna.domain.errors import InvalidVariableText
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import IntegerType, StringType
-from donna.machine.artifacts import Artifact, AutomaticTransition, VariableConfig
+from donna.machine.artifacts import Artifact, VariableConfig
+from donna.machine.calls import ChildOutput, OperationCall
 from donna.machine.errors import (
     InvalidOperationInputValue,
     InvalidOperationTransition,
@@ -77,9 +78,9 @@ class TestParseInput:
         ]
 
 
-def _return_artifact(*, source: str = "local") -> Artifact:
+def _return_artifact(*, source: str | ChildOutput = "local") -> Artifact:
     call = make.workflow_call(
-        "call", outputs_to={"summary": "report", "text": "local"}, next_inputs_from={"copy": source}
+        "call", outputs_from={"report": "summary", "local": "text"}, next_inputs_from={"copy": source}
     )
     workflow = WorkflowMeta(vars={VariableName(key): VariableConfig() for key in ("report", "pending")})
     destination = OperationMeta(
@@ -97,25 +98,41 @@ def _return_artifact(*, source: str = "local") -> Artifact:
 
 
 class TestPrepareReturnToCaller:
-    def test_counts_mapped_outputs_for_implicit_and_explicit_inputs(self) -> None:
+    @pytest.fixture
+    def child(self) -> WorkflowMeta:
+        text, summary, count = map(VariableName, ("text", "summary", "count"))
+        declarations = {name: VariableConfig() for name in (text, summary, count)}
+        return WorkflowMeta(vars=declarations, outputs=[text, summary, count])
+
+    def test_counts_mapped_outputs_for_implicit_and_explicit_inputs(self, child: WorkflowMeta) -> None:
         artifact = _return_artifact()
         call = artifact.get_section(SectionId("call")).unwrap()
         task = make.task()
         unit = make.work_unit(operation_id=artifact_section_id(artifact.id, call.id))
 
-        target = prepare_return_to_caller(artifact, call, task, unit.visit).unwrap()
+        target = prepare_return_to_caller(artifact, call, task, unit.visit, child).unwrap()
 
         assert target.caller == unit.visit
-        assert target.outputs_to == {"summary": "report", "text": "local"}
+        assert target.outputs_from == {"report": "summary", "local": "text"}
         assert target.next_operation_id.inputs_from == {"copy": "local"}
         assert task.variables == unit.visit.variables == {}
 
-    def test_unassigned_explicit_source_fails_even_with_a_destination_default(self) -> None:
+    def test_includes_declared_outputs_without_capture_targets(self, child: WorkflowMeta) -> None:
+        output = ChildOutput(name=VariableName("count"))
+        artifact = _return_artifact(source=output)
+        call = artifact.get_section(SectionId("call")).unwrap()
+        unit = make.work_unit(operation_id=artifact_section_id(artifact.id, call.id))
+
+        target = prepare_return_to_caller(artifact, call, make.task(), unit.visit, child).unwrap()
+
+        assert target.next_operation_id.inputs_from == {VariableName("copy"): output}
+
+    def test_unassigned_explicit_source_fails_even_with_a_destination_default(self, child: WorkflowMeta) -> None:
         artifact = _return_artifact(source="pending")
         call = artifact.get_section(SectionId("call")).unwrap()
         unit = make.work_unit(operation_id=artifact_section_id(artifact.id, call.id))
 
-        [error] = prepare_return_to_caller(artifact, call, make.task(), unit.visit).unwrap_err()
+        [error] = prepare_return_to_caller(artifact, call, make.task(), unit.visit, child).unwrap_err()
 
         assert isinstance(error, UnassignedTransitionSource)
         assert error.section_id == call.id
@@ -133,8 +150,8 @@ class TestPrepareWorkflowReturn:
         unit = make.work_unit(operation_id=artifact_section_id(artifact.id, "call"))
         saved = ReturnToCaller(
             caller=unit.visit,
-            outputs_to={VariableName("summary"): VariableName("report")},
-            next_operation_id=AutomaticTransition.model_validate({"id": "next", "inputs_from": {"copy": "local"}}),
+            outputs_from={VariableName("report"): VariableName("summary")},
+            next_operation_id=OperationCall.model_validate({"id": "next", "inputs_from": {"copy": "local"}}),
         )
 
         with services_scope(MachineServices(artifact=artifact)):
@@ -154,8 +171,8 @@ class TestPrepareWorkflowReturn:
         task = make.task().replace(variables=make.variables(report="previous"))
         saved = ReturnToCaller(
             caller=unit.visit,
-            outputs_to={VariableName("text"): VariableName("report")},
-            next_operation_id=AutomaticTransition.model_validate(
+            outputs_from={VariableName("report"): VariableName("text")},
+            next_operation_id=OperationCall.model_validate(
                 {"id": "next", "inputs_from": {"report": "label", "copy": "report"}}
             ),
         )
@@ -172,11 +189,52 @@ class TestPrepareWorkflowReturn:
         assert queued.visit.operation_id == make.SECONDARY_OPERATION_ID
         assert native_values(queued.visit.variables) == {"copy": ""}
 
+    @pytest.fixture
+    def direct_return(self) -> ReturnToCaller:
+        unit = make.work_unit(operation_id=artifact_section_id(make.ARTIFACT_ID, "call"))
+        return ReturnToCaller(
+            caller=unit.visit,
+            outputs_from={},
+            next_operation_id=OperationCall(
+                id=make.SECONDARY_SECTION_ID,
+                inputs_from={VariableName("copy"): ChildOutput(name=VariableName("report"))},
+            ),
+        )
+
+    def test_direct_child_output_is_distinct_from_the_caller_variable_with_the_same_name(
+        self, direct_return: ReturnToCaller
+    ) -> None:
+        task = make.task().replace(variables=make.variables(report="caller"))
+
+        with services_scope(MachineServices(artifact=_return_artifact())):
+            changes = prepare_workflow_return(task, direct_return, make.variables(report="child")).unwrap()
+
+        state = make.mutable_state(tasks=[task])
+        state.apply_changes(changes)
+        assert state.tasks[0].variables == make.variables(report="caller")
+        assert state.work_units[0].visit.variables == make.variables(copy="child")
+
+    @pytest.mark.parametrize("outputs", [{}, make.variables(report=42)])
+    def test_direct_forwarding_rechecks_the_child_output_before_return(
+        self, direct_return: ReturnToCaller, outputs: dict[VariableName, VariableValue[object]]
+    ) -> None:
+        task = make.task().replace(variables=make.variables(report="caller"))
+
+        with services_scope(MachineServices(artifact=_return_artifact())):
+            [error] = prepare_workflow_return(task, direct_return, outputs).unwrap_err()
+
+        assert isinstance(error, InvalidTransitionBinding)
+        assert error.input_name == "copy"
+        assert error.field == "next"
+        assert task.variables == make.variables(report="caller")
+
     def test_failure_to_reload_the_caller_preserves_the_original_error(self) -> None:
         failure = EnvironmentError(code="unavailable", message="Cannot load caller")
         unit = make.work_unit(operation_id=artifact_section_id(make.ARTIFACT_ID, "call"))
         target = ReturnToCaller(
-            caller=unit.visit, outputs_to={}, next_operation_id=AutomaticTransition.model_validate("next")
+            caller=unit.visit,
+            outputs_from={},
+            next_operation_id=OperationCall(id=make.SECONDARY_SECTION_ID, inputs_from={}),
         )
 
         with services_scope(MachineServices(artifact_error=[failure])):
@@ -515,16 +573,38 @@ class TestParseOperationInputs:
 
 
 class TestPrepareTransition:
+    def test_reports_a_missing_typed_source_even_with_a_same_named_workflow_value(self) -> None:
+        output = ChildOutput(name=VariableName("report"))
+        artifact = _return_artifact(source=output)
+        call = artifact.get_section(SectionId("call")).unwrap()
+        assert isinstance(call.meta, WorkflowCallMeta)
+        [route] = call.meta.allowed_transitions
+        unit = make.work_unit(operation_id=artifact_section_id(artifact.id, call.id))
+        task = make.task().replace(variables=make.variables(report="caller"))
+
+        [error] = prepare_transition(
+            artifact, task, unit.visit, route, extra_sources={}, workflow_updates={}
+        ).unwrap_err()
+
+        assert isinstance(error, UnassignedTransitionSource)
+        assert error.input_name == VariableName("copy")
+        assert error.variable_name == output
+        assert error.as_record()["variable_name"] == "child:report"
+        assert error.field == "next"
+        assert "child:report" in error.retry_hint
+        assert "--var" not in error.retry_hint
+        assert task.variables == make.variables(report="caller")
+
     def test_workflow_entry_uses_current_task_values_and_initializes_locals(self) -> None:
         artifact = make.transition_artifact("message", "attempt")
         task = make.task().replace(variables=make.variables(report="current"))
-        route = AutomaticTransition.model_validate({"id": "next", "inputs_from": {"message": "report"}})
+        route = OperationCall.model_validate({"id": "next", "inputs_from": {"message": "report"}})
 
         changes = prepare_transition(
             artifact,
             task,
             make.work_unit().visit,
-            Transition.automatic("start_operation_id", route),
+            Transition.automatic("start", route),
             extra_sources={},
             workflow_updates={},
         ).unwrap()
@@ -540,7 +620,7 @@ class TestPrepareTransition:
         unit = make.work_unit(
             operation_id=artifact_section_id(artifact.id, "start"), variables=make.variables(incoming="")
         )
-        route = AutomaticTransition.model_validate(
+        route = OperationCall.model_validate(
             {"id": "next", "inputs_from": {"report": "generated", "message": "report", "copy": "incoming"}}
         )
         updates = make.variables(report="published")
@@ -570,7 +650,7 @@ class TestPrepareTransition:
         unit = make.work_unit(
             operation_id=artifact_section_id(artifact.id, "start"), variables=make.variables(incoming="private")
         )
-        route = AutomaticTransition.model_validate({"id": "next", "inputs_from": {"message": "label"}})
+        route = OperationCall.model_validate({"id": "next", "inputs_from": {"message": "label"}})
 
         changes = prepare_transition(
             artifact, task, unit.visit, Transition.automatic("goto", route), extra_sources={}, workflow_updates={}
@@ -589,7 +669,7 @@ class TestPrepareTransition:
         artifact = make.transition_artifact(name)
         task = make.task()
         unit = make.work_unit(operation_id=artifact_section_id(artifact.id, "start"))
-        route = AutomaticTransition.model_validate({"id": "next", "inputs_from": bindings})
+        route = OperationCall.model_validate({"id": "next", "inputs_from": bindings})
 
         [error] = prepare_transition(
             artifact, task, unit.visit, Transition.automatic("goto", route), extra_sources={}, workflow_updates={}
@@ -607,7 +687,7 @@ class TestPrepareTransition:
         unit = make.work_unit(
             operation_id=artifact_section_id(artifact.id, "start"), variables=make.variables(incoming="text")
         )
-        route = AutomaticTransition.model_validate({"id": "next", "inputs_from": bindings})
+        route = OperationCall.model_validate({"id": "next", "inputs_from": bindings})
 
         result = prepare_transition(
             artifact,
@@ -626,4 +706,6 @@ class TestPrepareTransition:
         assert error.field == "goto"
         assert error.input_name == VariableName(name)
         assert error.variable_name == VariableName("pending")
+        assert error.as_record()["variable_name"] == "pending"
+        assert "donna continue --var pending=VALUE" in error.retry_hint
         assert native_values(task.variables) == {"report": "old"}

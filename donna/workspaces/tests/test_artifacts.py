@@ -359,7 +359,7 @@ Proceed to `{{ donna.lib.goto("finish") }}`.
         source = b"""# Workflow
 
 ```toml donna
-start_operation_id = "decide"
+start = "decide()"
 ```
 
 {% include "decision.md" %}

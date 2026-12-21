@@ -10,20 +10,24 @@ from donna.context.tests import make as context_make
 from donna.domain.ids import SectionId, VariableName
 from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
 from donna.machine.caches import caches
+from donna.machine.calls import ChildOutput
 from donna.machine.changes import ChangeStartWorkflow
 from donna.machine.errors import (
     InvalidTransitionBinding,
     InvalidTransitionDestination,
+    RunWorkflowInvalidInput,
     RunWorkflowInvalidOutput,
     RunWorkflowMissingInput,
     RunWorkflowUnassignedInput,
     UnassignedTransitionSource,
 )
 from donna.machine.operations import (
+    FsmMode,
     OperationMeta,
     Transition,
     WorkflowCallMeta,
     WorkflowMeta,
+    validate_artifacts,
     validate_operation_transitions,
 )
 from donna.machine.tasks import ReturnToCaller
@@ -42,12 +46,12 @@ def call_config() -> dict[str, object]:
     return {
         "id": "call",
         "kind": "donna.lib.run_workflow",
-        "workflow": "child.donna.md",
-        "next_operation_id": "next",
+        "child": "child.donna.md()",
+        "next": "next()",
     }
 
 
-def _caller(workflow: str, *, required_local: bool = False, **config: object) -> Artifact:
+def _caller(child: str, *, required_local: bool = False, **config: object) -> Artifact:
     call = (
         RunWorkflow()
         .markdown_construct_section(
@@ -56,8 +60,8 @@ def _caller(workflow: str, *, required_local: bool = False, **config: object) ->
             {
                 "id": "call",
                 "kind": "donna.lib.run_workflow",
-                "workflow": workflow,
-                "next_operation_id": "next",
+                "child": child,
+                "next": "next()",
                 **config,
             },
         )
@@ -65,34 +69,45 @@ def _caller(workflow: str, *, required_local: bool = False, **config: object) ->
     )
     workflow_vars = {VariableName("x"): VariableConfig()}
     local_vars = {VariableName("y"): VariableConfig() if required_local else VariableConfig(default="ready")}
-    next_meta = OperationMeta(allowed_transitions=[], vars=local_vars, inputs=[VariableName("x"), VariableName("y")])
+    next_meta = OperationMeta(
+        fsm_mode=FsmMode.final, allowed_transitions=[], vars=local_vars, inputs=[VariableName("x"), VariableName("y")]
+    )
     return machine_make.artifact(
         [
-            machine_make.artifact_section(primary=True, meta=WorkflowMeta(vars=workflow_vars)),
+            machine_make.artifact_section(
+                primary=True, kind=make.primitive_kind("donna.lib.workflow"), meta=WorkflowMeta(vars=workflow_vars)
+            ),
             call,
-            machine_make.artifact_section(id=machine_make.SECONDARY_SECTION_ID, meta=next_meta),
+            machine_make.artifact_section(
+                id=machine_make.SECONDARY_SECTION_ID, kind=make.primitive_kind("donna.lib.finish"), meta=next_meta
+            ),
         ]
     )
 
 
 class TestRunWorkflowConfig:
-    def test_validate_workflow_path__rejects_embedded_nul(self, call_config: dict[str, object]) -> None:
-        call_config["workflow"] = "child\x00.donna.md"
-
-        with pytest.raises(ValidationError) as caught:
-            RunWorkflowConfig.model_validate(call_config)
-
-        [error] = caught.value.errors()
-        assert error["loc"] == ("workflow",)
-        assert "NUL" in error["msg"]
-
-    @pytest.mark.parametrize("field", ["inputs_from", "outputs_to"])
-    @pytest.mark.parametrize("bindings", [[], {" x": "name"}, {"x": "name "}, {"x": {"name": "variable"}}])
-    def test_model_validate__rejects_invalid_bindings(
-        self, call_config: dict[str, object], field: str, bindings: object
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("child", "child.donna.md"),
+            ("child", {"path": "child.donna.md", "inputs_from": {}}),
+            ("child", "child.donna.md(x)"),
+            ("child", "child.donna.md(x=y, x=z)"),
+            ("child", "child.donna.md(x=other())"),
+            ("child", "child.donna.md(x=y) trailing"),
+            ("next", "next"),
+            ("next", "next(x=child:)"),
+            ("next", "next(x=child:y, x=z)"),
+            ("next", "next(x=next:y)"),
+            ("capture", {"x": "child:y"}),
+            ("capture", ["child:y -> x"]),
+        ],
+    )
+    def test_model_validate__rejects_invalid_calls_and_captures(
+        self, call_config: dict[str, object], field: str, value: object
     ) -> None:
         with pytest.raises(ValidationError) as caught:
-            RunWorkflowConfig.model_validate({**call_config, field: bindings})
+            RunWorkflowConfig.model_validate({**call_config, field: value})
 
         assert caught.value.errors()[0]["loc"][0] == field
 
@@ -104,10 +119,8 @@ class TestWorkflowInputs:
         meta = WorkflowCallMeta(
             workflow_id=machine_make.ARTIFACT_ID,
             inputs_from={x: y, y: x},
-            outputs_to={},
-            allowed_transitions=[
-                Transition(destination_id=SectionId("next"), field="next_operation_id", inputs_from={})
-            ],
+            outputs_from={},
+            allowed_transitions=[Transition(destination_id=SectionId("next"), field="next", inputs_from={})],
         )
         return machine_make.artifact_section(id=SectionId("call"), meta=meta)
 
@@ -159,7 +172,7 @@ kind = "donna.lib.finish"
         with project_config.scope(project), caches.scope(context_make.caches()):
             yield
 
-    @pytest.mark.parametrize("missing", ["workflow", "next_operation_id"])
+    @pytest.mark.parametrize("missing", ["child", "next"])
     def test_markdown_construct_section__requires_workflow_and_destination(
         self, call_config: dict[str, object], missing: str
     ) -> None:
@@ -173,6 +186,21 @@ kind = "donna.lib.finish"
         assert isinstance(error, MarkdownInvalidSectionConfig)
         assert error.field == missing
 
+    def test_markdown_construct_section__identifies_the_invalid_child_argument(
+        self, call_config: dict[str, object]
+    ) -> None:
+        call_config["child"] = "child.donna.md(text=bad name)"
+
+        result = RunWorkflow().markdown_construct_section(
+            machine_make.ARTIFACT_ID, workspace_make.section_source(), call_config
+        )
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, MarkdownInvalidSectionConfig)
+        assert error.field == "child"
+        assert "`text`" in error.reason
+        assert "`bad name`" in error.reason
+
     @pytest.mark.parametrize(
         ("name", "expected"),
         [("missing.donna.md", "@/workflows/missing.donna.md"), ("../hidden.donna.md", "@/hidden.donna.md")],
@@ -182,7 +210,7 @@ kind = "donna.lib.finish"
         task = machine_make.task().replace(variables=machine_make.variables(x="parent"))
         unit = machine_make.work_unit(operation_id=make.operation_id("call"))
 
-        [error] = RunWorkflow().execute_section(task, unit, _caller(name), SectionId("call")).unwrap_err()
+        [error] = RunWorkflow().execute_section(task, unit, _caller(f"{name}()"), SectionId("call")).unwrap_err()
 
         assert isinstance(error, ArtifactNotFound)
         assert error.artifact_id == expected
@@ -191,7 +219,7 @@ kind = "donna.lib.finish"
         child = tmp_path / "workflows/child.donna.md"
         source = child.read_text(encoding="utf-8")
         child.write_text(source.replace("[contract]", '[vars.x]\n[contract]\ninputs = ["x"]'), encoding="utf-8")
-        caller = _caller("./child.donna.md")
+        caller = _caller("./child.donna.md()")
         task = machine_make.task().replace(variables=machine_make.variables(x="parent"))
         unit = machine_make.work_unit(operation_id=make.operation_id("call"))
 
@@ -204,13 +232,29 @@ kind = "donna.lib.finish"
         assert error.variable_name == "x"
         assert error.variable_type == "string"
 
+    def test_execute_section__rejects_a_child_output_as_an_input_to_the_same_call(self, tmp_path: Path) -> None:
+        child = tmp_path / "workflows/child.donna.md"
+        source = child.read_text(encoding="utf-8")
+        child.write_text(source.replace("[contract]", '[contract]\ninputs = ["text"]'), encoding="utf-8")
+        caller = _caller("./child.donna.md(text=child:summary)")
+        task = machine_make.task().replace(variables=machine_make.variables(x="parent"))
+        unit = machine_make.work_unit(operation_id=make.operation_id("call"))
+
+        [error] = RunWorkflow().execute_section(task, unit, caller, SectionId("call")).unwrap_err()
+
+        assert isinstance(error, RunWorkflowInvalidInput)
+        assert error.section_id == SectionId("call")
+        assert error.input_name == VariableName("text")
+        assert error.variable_name == ChildOutput(name=VariableName("summary"))
+        assert error.as_record()["variable_name"] == "child:summary"
+        assert "child:summary" in error.reason
+
     def test_execute_section__passes_current_workflow_and_local_values_to_the_child(self, tmp_path: Path) -> None:
         child = tmp_path / "workflows/child.donna.md"
         source = child.read_text(encoding="utf-8")
         child.write_text(source.replace("[contract]", '[contract]\ninputs = ["text", "summary"]'), encoding="utf-8")
         caller = _caller(
-            "child.donna.md",
-            inputs_from={"text": "x", "summary": "label"},
+            "child.donna.md(text=x, summary=label)",
             vars={"label": {}},
             contract={"inputs": ["label"]},
         )
@@ -226,28 +270,51 @@ kind = "donna.lib.finish"
         assert task.variables == machine_make.variables(x="parent")
         assert unit.visit.variables == machine_make.variables(label="")
 
+    @pytest.mark.parametrize(
+        ("continuation", "argument"),
+        [("next(y=child:missing)", "y"), ("next(y=missing)", "y"), ("next(unknown=child:text)", "unknown")],
+    )
+    def test_validate_artifacts__reports_each_bad_continuation_argument_once(
+        self, continuation: str, argument: str
+    ) -> None:
+        caller = _caller("./child.donna.md()", next=continuation)
+
+        [error] = validate_artifacts([caller]).unwrap_err()
+
+        assert isinstance(error, InvalidTransitionBinding)
+        assert error.artifact_id == caller.id
+        assert error.section_id == SectionId("call")
+        assert error.destination_id == machine_make.SECONDARY_SECTION_ID
+        assert error.field == "next"
+        assert error.input_name == VariableName(argument)
+
+    def test_validate_artifacts__allows_an_uncaptured_output_in_the_continuation(self) -> None:
+        caller = _caller("./child.donna.md()", next="next(x=child:text, y=child:text)", required_local=True)
+
+        assert validate_artifacts([caller]).is_ok()
+
     def test_validate_operation_transitions__requires_destination_in_caller(self) -> None:
-        caller = _caller("./child.donna.md", next_operation_id="finish")
+        caller = _caller("./child.donna.md()", next="finish()")
 
         [error] = validate_operation_transitions(caller, caller.get_section(SectionId("call")).unwrap()).unwrap_err()
 
         assert isinstance(error, InvalidTransitionDestination)
         assert error.section_id == SectionId("call")
         assert error.destination_id == "finish"
-        assert error.field == "next_operation_id"
+        assert error.field == "next"
 
     def test_validate_operation_transitions__rejects_required_local_destination_input(self) -> None:
-        caller = _caller("./child.donna.md", required_local=True)
+        caller = _caller("./child.donna.md()", required_local=True)
 
         [error] = validate_operation_transitions(caller, caller.get_section(SectionId("call")).unwrap()).unwrap_err()
 
         assert isinstance(error, InvalidTransitionBinding)
         assert error.input_name == "y"
-        assert error.field == "next_operation_id"
+        assert error.field == "next"
 
     def test_execute_section__checks_unassigned_workflow_input_before_start(self) -> None:
         unit = machine_make.work_unit(operation_id=make.operation_id("call"))
-        caller = _caller("./child.donna.md")
+        caller = _caller("./child.donna.md()")
         assert validate_operation_transitions(caller, caller.get_section(SectionId("call")).unwrap()).is_ok()
 
         result = RunWorkflow().execute_section(machine_make.task(), unit, caller, SectionId("call"))
@@ -255,23 +322,23 @@ kind = "donna.lib.finish"
         [error] = result.unwrap_err()
         assert isinstance(error, UnassignedTransitionSource)
         assert error.variable_name == "x"
-        assert error.field == "next_operation_id"
+        assert error.field == "next"
 
     def test_validate_operation_transitions__rejects_a_local_without_a_value_or_output_binding(self) -> None:
         caller = _caller(
-            "./child.donna.md",
+            "./child.donna.md()",
             vars={"local": {}},
-            next_operation_id={"id": "next", "inputs_from": {"y": "local"}},
+            next="next(y=local)",
         )
 
         [error] = validate_operation_transitions(caller, caller.get_section(SectionId("call")).unwrap()).unwrap_err()
 
         assert isinstance(error, InvalidTransitionBinding)
         assert error.input_name == "y"
-        assert error.field == "next_operation_id"
+        assert error.field == "next"
 
     def test_execute_section__checks_the_child_output_contract_before_start(self) -> None:
-        caller = _caller("./child.donna.md", outputs_to={"missing": "x"})
+        caller = _caller("./child.donna.md()", capture={"x": "missing"})
         unit = machine_make.work_unit(operation_id=make.operation_id("call"))
 
         [error] = RunWorkflow().execute_section(machine_make.task(), unit, caller, SectionId("call")).unwrap_err()
@@ -280,12 +347,28 @@ kind = "donna.lib.finish"
         assert error.output_name == "missing"
         assert error.variable_name == "x"
 
+    def test_execute_section__allows_one_child_output_to_update_both_scopes(self) -> None:
+        caller = _caller(
+            "./child.donna.md()",
+            vars={"local": {}},
+            capture={"x": "text", "local": "text"},
+            next="next(y=local)",
+            required_local=True,
+        )
+        unit = machine_make.work_unit(operation_id=make.operation_id("call"))
+
+        [start] = RunWorkflow().execute_section(machine_make.task(), unit, caller, SectionId("call")).unwrap()
+
+        assert isinstance(start, ChangeStartWorkflow)
+        assert isinstance(start.return_to, ReturnToCaller)
+        assert start.return_to.outputs_from == {"x": "text", "local": "text"}
+
     def test_execute_section__saves_the_output_targets_and_transition_on_the_child(self) -> None:
         caller = _caller(
-            "./child.donna.md",
+            "./child.donna.md()",
             vars={"local": {}},
-            outputs_to={"text": "local", "summary": "x"},
-            next_operation_id={"id": "next", "inputs_from": {"y": "local"}},
+            capture={"local": "text", "x": "summary"},
+            next="next(y=local)",
             required_local=True,
         )
         unit = machine_make.work_unit(operation_id=make.operation_id("call"))
@@ -295,7 +378,7 @@ kind = "donna.lib.finish"
         assert isinstance(start, ChangeStartWorkflow)
         assert isinstance(start.return_to, ReturnToCaller)
         assert start.return_to.caller == unit.visit
-        assert start.return_to.outputs_to == {"text": "local", "summary": "x"}
+        assert start.return_to.outputs_from == {"local": "text", "x": "summary"}
         assert start.return_to.next_operation_id.id == "next"
         assert start.return_to.next_operation_id.inputs_from == {"y": "local"}
 
@@ -306,7 +389,8 @@ kind = "donna.lib.finish"
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
     ) -> None:
         monkeypatch.setenv("HOME", str(tmp_path))
-        caller = _caller(str(tmp_path / "workflows/child.donna.md") if path == "absolute" else path)
+        child = str(tmp_path / "workflows/child.donna.md") if path == "absolute" else path
+        caller = _caller(f"{child}()")
         task = machine_make.task().replace(variables=machine_make.variables(x="parent"))
         unit = machine_make.work_unit(operation_id=make.operation_id("call"))
 
@@ -317,6 +401,6 @@ kind = "donna.lib.finish"
         assert start.inputs == {}
         assert isinstance(start.return_to, ReturnToCaller)
         assert start.return_to.caller == unit.visit
-        assert start.return_to.outputs_to == {}
+        assert start.return_to.outputs_from == {}
         assert start.return_to.next_operation_id.id == "next"
         assert start.return_to.next_operation_id.inputs_from == {}

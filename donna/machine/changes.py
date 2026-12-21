@@ -50,7 +50,7 @@ class ChangeStartWorkflow(Change):
     Supply the full ID of the primary section and only the caller's assignments.
     The machine resolves the section through the artifact cache and applies its defaults at startup.
     Pass ReturnToCli() for CLI results. For a WorkflowCallMeta section,
-    validate the transition and child contract, then pass the ReturnToCaller produced by
+    use validate_workflow_call to check the child contract and continuation, then pass the ReturnToCaller produced by
     donna.machine.state_transitions.prepare_return_to_caller. Return only this start change.
     Donna saves the calling visit on the child and queues the caller's next operation when the child finishes.
     Return the change from an operation or apply it with the workspace configuration, caches,

@@ -67,10 +67,10 @@ default = 42
 ```toml donna
 id = "start"
 kind = "donna.lib.run_script"
-arguments_from = ["x", { "--label" = "y" }]
-environment_from = { LABEL = "y" }
-goto_on_success = "finish"
-goto_on_failure = "finish"
+arguments = ["x", "y -> --label"]
+env = { LABEL = "y" }
+on_success = "finish()"
+on_failure = "finish()"
 ```
 ```sh donna script
 #!/bin/sh
@@ -114,7 +114,7 @@ Done.
         path.write_text(
             """# Retry
 ```toml donna
-start_operation_id = { id = "show", inputs_from = { copy = "label" } }
+start = "show(copy=label)"
 [vars.label]
 default = "original"
 [vars.number]
@@ -125,7 +125,7 @@ type = "integer"
 ```toml donna
 id = "show"
 kind = "donna.lib.output"
-next_operation_id = "finish"
+next = "finish()"
 [vars.copy]
 [vars.count]
 type = "integer"
@@ -241,9 +241,9 @@ Received {{ donna.lib.task_variable("number") }}.
 ```toml donna
 id = "capture"
 kind = "donna.lib.run_script"
-outputs_to = { stdout = "x" }
-goto_on_success = "finish"
-goto_on_failure = "finish"
+capture.x = "stdout"
+on_success = "finish()"
+on_failure = "finish()"
 ```
 ```sh donna script
 #!/bin/sh
@@ -312,8 +312,8 @@ outputs = ["x"]
 ```toml donna
 id = "call"
 kind = "donna.lib.run_workflow"
-workflow = "../child.donna.md"
-next_operation_id = "after"
+child = "../child.donna.md()"
+next = "after()"
 ```
 
 ## After
@@ -434,10 +434,12 @@ outputs = ["y"]
 ```toml donna
 id = "call"
 kind = "donna.lib.run_workflow"
-workflow = "child.donna.md"
-inputs_from = { x = "y" }
-outputs_to = { x = "y" }
-next_operation_id = { id = "after", inputs_from = { z = "y" } }
+child = "./child.donna.md(x=y)"
+capture.y = "x"
+next = '''after(
+    z = y,
+    direct = child:x,
+)'''
 ```
 
 ## After
@@ -446,10 +448,12 @@ id = "after"
 kind = "donna.lib.finish"
 [vars.z]
 type = "integer"
+[vars.direct]
+type = "integer"
 [contract]
-inputs = ["z"]
+inputs = ["z", "direct"]
 ```
-Received {{ donna.lib.task_variable("z") }}.
+Received {{ donna.lib.task_variable("z") }} and {{ donna.lib.task_variable("direct") }}.
 """,
             encoding="utf-8",
         )
@@ -500,7 +504,7 @@ Done.
 
         assert resumed.exit_code == 0, resumed.exception
         _, parent, result, idle = _session_cells(resumed.stdout)
-        assert parent["content"] == "Received 7.\n"
+        assert parent["content"] == "Received 7 and 7.\n"
         assert result["outputs"] == {"y": {"type": "integer", "value": "7"}}
         assert idle["tasks"] == idle["queued_work_units"] == 0
 
@@ -510,9 +514,7 @@ Done.
     ) -> None:
         options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
         source = caller.read_text(encoding="utf-8").replace("[vars.x]", "[vars.y]\n[vars.x]")
-        source = source.replace(
-            "next_operation_id", 'inputs_from = { x = "y" }\noutputs_to = { x = "y" }\nnext_operation_id'
-        )
+        source = source.replace('child.donna.md()"', 'child.donna.md(x=y)"\ncapture.y = "x"')
         caller.write_text(source, encoding="utf-8")
         validated = helpers.invoke([*options, "validate", str(caller)])
         assert validated.exit_code == 0, validated.exception
@@ -552,7 +554,7 @@ Done.
         caller.write_text(
             """# Parent
 ```toml donna
-start_operation_id = { id = "call", inputs_from = { saved = "label" } }
+start = "call(saved=label)"
 [vars.label]
 default = "before"
 [vars.summary]
@@ -565,9 +567,9 @@ outputs = ["summary", "pending"]
 ```toml donna
 id = "call"
 kind = "donna.lib.run_workflow"
-workflow = "child.donna.md"
-outputs_to = { x = "summary", count = "local" }
-next_operation_id = { id = "after", inputs_from = { copy = "summary", number = "local", prior = "saved" } }
+child = "child.donna.md()"
+capture = { summary = "x", local = "count" }
+next = "after(copy=summary, number=local, prior=saved)"
 [vars.local]
 type = "integer"
 [vars.saved]
@@ -604,14 +606,8 @@ inputs = ["summary", "copy", "number", "prior"]
         assert call["operation_id"] == "@/workflows/parent.donna.md:call"
         assert call["variables"] == {"saved": {"type": "string", "value": "before"}}
 
-        failed = helpers.invoke(
-            [
-                *options,
-                "complete-action-request",
-                str(request["action_request_id"]),
-                "@/workflows/child.donna.md:finish",
-            ]
-        )
+        finish = "@/workflows/child.donna.md:finish"
+        failed = helpers.invoke([*options, "complete-action-request", str(request["action_request_id"]), finish])
 
         assert failed.exit_code == 3, failed.exception
         [error] = _session_cells(failed.stdout)
@@ -649,9 +645,7 @@ inputs = ["summary", "copy", "number", "prior"]
     ) -> None:
         options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
         source = caller.read_text(encoding="utf-8")
-        caller.write_text(
-            source.replace("next_operation_id", 'outputs_to = { y = "x" }\nnext_operation_id'), encoding="utf-8"
-        )
+        caller.write_text(source.replace("next =", 'capture.x = "y"\nnext ='), encoding="utf-8")
         (tmp_path / "workflows/child.donna.md").write_text(
             """# Child
 ```toml donna
@@ -706,7 +700,7 @@ Child finished.
         source = caller.read_text(encoding="utf-8")
         source = source.replace("[contract]", '[vars.number]\ntype = "integer"\n[contract]')
         source = source.replace('outputs = ["x"]', 'outputs = ["x", "number"]')
-        source = source.replace("next_operation_id", 'outputs_to = { x = "x", count = "number" }\nnext_operation_id')
+        source = source.replace("next =", 'capture = { x = "x", number = "count" }\nnext =')
         caller.write_text(source, encoding="utf-8")
         started = helpers.invoke([*options, "run", str(caller)])
         assert started.exit_code == 0, started.exception
@@ -761,15 +755,19 @@ Child finished.
 
     @pytest.mark.usefixtures("action_child")
     @pytest.mark.parametrize("command", ["validate", "run"])
-    @pytest.mark.parametrize(("field", "direction"), [("inputs_from", "input"), ("outputs_to", "output")])
+    @pytest.mark.parametrize(
+        ("call", "direction"),
+        [
+            ('child = "../child.donna.md(count=x)"', "input"),
+            ('child = "../child.donna.md()"\ncapture.x = "count"', "output"),
+        ],
+    )
     def test_run_workflow_rejects_invalid_bindings_before_starting_the_caller(
-        self, tmp_path: pathlib.Path, caller: pathlib.Path, command: str, field: str, direction: str
+        self, tmp_path: pathlib.Path, caller: pathlib.Path, command: str, call: str, direction: str
     ) -> None:
         options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
         source = caller.read_text(encoding="utf-8")
-        caller.write_text(
-            source.replace("next_operation_id", f'{field} = {{ count = "x" }}\nnext_operation_id'), encoding="utf-8"
-        )
+        caller.write_text(source.replace('child = "../child.donna.md()"', call), encoding="utf-8")
 
         rejected = helpers.invoke([*options, command, str(caller)])
 
@@ -781,6 +779,28 @@ Child finished.
         assert error["workflow_id"] == "@/workflows/child.donna.md"
         assert error[f"{direction}_name"] == "count"
         assert error["variable_name"] == "x"
+        assert not (tmp_path / ".session/donna/state.json").exists()
+
+    @pytest.mark.usefixtures("action_child")
+    @pytest.mark.parametrize("output", ["count", "missing"])
+    def test_run_workflow_checks_direct_child_output_against_the_next_input_before_start(
+        self, tmp_path: pathlib.Path, caller: pathlib.Path, output: str
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        source = caller.read_text(encoding="utf-8")
+        source = source.replace("after()", f"after(x=child:{output})")
+        source = source.replace('kind = "donna.lib.finish"', 'kind = "donna.lib.finish"\n[contract]\ninputs = ["x"]')
+        caller.write_text(source, encoding="utf-8")
+
+        rejected = helpers.invoke([*options, "run", str(caller)])
+
+        assert rejected.exit_code == 3, rejected.exception
+        [error] = _session_cells(rejected.stdout)
+        assert error["code"] == "donna.workflows.invalid_transition_binding"
+        assert error["field"] == "next"
+        assert error["section_id"] == "call"
+        assert error["destination_id"] == "after"
+        assert error["input_name"] == "x"
         assert not (tmp_path / ".session/donna/state.json").exists()
 
     def test_run_workflow_depth_failure_leaves_only_the_call_queued_for_retry(
@@ -827,9 +847,9 @@ Child finished.
 ```toml donna
 id = "call"
 kind = "donna.lib.run_workflow"
-workflow = "child.donna.md"
-outputs_to = { count = "count" }
-next_operation_id = "finish"
+child = "child.donna.md()"
+capture.count = "count"
+next = "finish()"
 ```
 """
         path.write_text(source, encoding="utf-8")
@@ -956,7 +976,7 @@ Done.
         path.write_text(
             """# Inputs
 ```toml donna
-start_operation_id = { id = "ask", inputs_from = { z = "y" } }
+start = "ask(z=y)"
 [contract]
 inputs = ["x", "y"]
 [vars.x]
@@ -1169,7 +1189,7 @@ kind = "donna.lib.finish"
         path.write_text(
             """# Review
 ```toml donna
-start_operation_id = { id = "finish", inputs_from = { number = "pr" } }
+start = "finish(number=pr)"
 [vars.pr]
 type = "integer"
 default = 42
@@ -1217,8 +1237,8 @@ Attempt {{ donna.lib.task_variable("attempt") }}
 ```toml donna
 id = "check"
 kind = "donna.lib.run_script"
-goto_on_success = { id = "show", inputs_from = { report = "stdout" } }
-goto_on_failure = { id = "show", inputs_from = { report = "stderr" } }
+on_success = "show(report=stdout)"
+on_failure = "show(report=stderr)"
 ```
 ```sh donna script
 #!/bin/sh
@@ -1229,7 +1249,7 @@ printf 'Tests passed'
 ```toml donna
 id = "show"
 kind = "donna.lib.output"
-next_operation_id = { id = "finish", inputs_from = { summary = "report" } }
+next = "finish(summary=report)"
 [vars.report]
 [contract]
 inputs = ["report"]
@@ -1269,7 +1289,7 @@ Summary: {{ donna.lib.task_variable("summary") }}
     ) -> None:
         options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
         source = report_workflow.read_text(encoding="utf-8")
-        report_workflow.write_text(source.replace('summary = "report"', 'summary = "pending"'), encoding="utf-8")
+        report_workflow.write_text(source.replace("summary=report", "summary=pending"), encoding="utf-8")
 
         result = helpers.invoke([*options, "run", str(report_workflow)])
 
@@ -1278,7 +1298,7 @@ Summary: {{ donna.lib.task_variable("summary") }}
         [error] = [record for record in records if "content" in record]
         assert error["type"] == "error"
         assert error["code"] == "donna.workflows.unassigned_transition_source"
-        assert error["field"] == "next_operation_id"
+        assert error["field"] == "next"
         assert error["variable_name"] == "pending"
         state = json.loads((tmp_path / ".session/donna/state.json").read_bytes())
         [unit] = state["work_units"]
@@ -1301,10 +1321,10 @@ Summary: {{ donna.lib.task_variable("summary") }}
 ```toml donna
 id = "capture"
 kind = "donna.lib.run_script"
-outputs_to = { stdout = "output-1.0" }
-goto_on_success = "ask"
-goto_on_failure = "finish"
-goto_on_code = {"2" = "finish"}
+capture."output-1.0" = "stdout"
+on_success = "ask()"
+on_failure = "finish()"
+on_exit.2 = "finish()"
 ```
 ```sh donna script
 
@@ -1343,10 +1363,9 @@ kind = "donna.lib.finish"
 ```toml donna
 id = "check"
 kind = "donna.lib.run_script"
-goto_on_success = { id = "review", inputs_from = { message = "success" } }
-goto_on_failure = { id = "review", inputs_from = { message = "stdout" } }
-[goto_on_code]
-"2" = { id = "review", inputs_from = { message = "stderr" } }
+on_success = "review(message=success)"
+on_failure = "review(message=stdout)"
+on_exit.2 = "review(message=stderr)"
 [vars.success]
 default = "passed"
 ```
@@ -1434,13 +1453,92 @@ inputs = ["message", "attempt"]
         state = json.loads((tmp_path / ".session/donna/state.json").read_bytes())
         assert state["tasks"][0]["variables"] == {}
 
+    @pytest.mark.parametrize(
+        ("code", "expected"),
+        [(0, "Edit draft with notes."), (1, "Repair notes using draft."), (124, "Retry draft after notes.")],
+    )
+    def test_passes_both_streams_to_distinct_inputs_on_each_route(
+        self, tmp_path: pathlib.Path, code: int, expected: str
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        path = tmp_path / "workflows/routes.donna.md"
+        path.parent.mkdir()
+        source = """# Routes
+```toml donna
+[vars.log]
+[vars.copy]
+[contract]
+outputs = ["log", "copy"]
+```
+
+## Generate
+```toml donna
+id = "generate"
+kind = "donna.lib.run_script"
+capture = { log = "stdout", copy = "stdout" }
+on_success = "edit(draft=stdout, notes=stderr)"
+on_failure = "repair(partial=stdout, problem=stderr)"
+on_exit.124 = "retry(saved=stdout, reason=stderr)"
+```
+```sh donna script
+#!/bin/sh
+printf draft
+printf notes >&2
+exit 0
+```
+
+## Edit
+```toml donna
+id = "edit"
+kind = "donna.lib.finish"
+[vars.draft]
+[vars.notes]
+[contract]
+inputs = ["draft", "notes"]
+```
+Edit {{ donna.lib.task_variable("draft") }} with {{ donna.lib.task_variable("notes") }}.
+
+## Repair
+```toml donna
+id = "repair"
+kind = "donna.lib.finish"
+[vars.partial]
+[vars.problem]
+[contract]
+inputs = ["partial", "problem"]
+```
+Repair {{ donna.lib.task_variable("problem") }} using {{ donna.lib.task_variable("partial") }}.
+
+## Retry
+```toml donna
+id = "retry"
+kind = "donna.lib.finish"
+[vars.saved]
+[vars.reason]
+[contract]
+inputs = ["saved", "reason"]
+```
+Retry {{ donna.lib.task_variable("saved") }} after {{ donna.lib.task_variable("reason") }}.
+"""
+        path.write_text(source.replace("exit 0", f"exit {code}"), encoding="utf-8")
+
+        result = helpers.invoke([*options, "run", str(path)])
+
+        assert result.exit_code == 0, result.exception
+        message, returned, _ = _session_cells(result.stdout)
+        assert message["content"] == expected + "\n"
+        assert returned["outputs"] == {
+            "log": {"type": "string", "value": "draft"},
+            "copy": {"type": "string", "value": "draft"},
+        }
+
     def test_failed_stream_decoding_keeps_script_queued_without_publishing_outputs(
         self, tmp_path: pathlib.Path, stream_workflow: pathlib.Path
     ) -> None:
         options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
         source = stream_workflow.read_text(encoding="utf-8")
         source = source.replace("# Checks", "# Checks\n\n```toml donna\n[vars.log]\n```")
-        source = source.replace("goto_on_success", 'outputs_to = { stdout = "log" }\ngoto_on_success')
+        source = source.replace("on_success =", 'capture.log = "stdout"\non_success =')
         source = source.replace("exit 0", "exit 2")
         stream_workflow.write_text(source.replace("  exception  ", r"\377"), encoding="utf-8")
 
@@ -1610,23 +1708,20 @@ inputs = ["message", "attempt"]
 
     @pytest.mark.parametrize("command", ["validate", "run"])
     @pytest.mark.parametrize(
-        ("transition", "input_name"),
-        [
-            ('"review"', "message"),
-            ('{ id = "review", inputs_from = { message = "stdout", attempt = "stderr" } }', "attempt"),
-        ],
+        ("call", "input_name"),
+        [("review()", "message"), ("review(message=stdout, attempt=stderr)", "attempt")],
     )
     def test_rejects_invalid_bindings_on_an_unselected_script_route_before_execution(
         self,
         tmp_path: pathlib.Path,
         stream_workflow: pathlib.Path,
         command: str,
-        transition: str,
+        call: str,
         input_name: str,
     ) -> None:
         config_path = helpers.write_config(tmp_path)
         source = stream_workflow.read_text(encoding="utf-8")
-        source = source.replace('{ id = "review", inputs_from = { message = "stderr" } }', transition)
+        source = source.replace("review(message=stderr)", call)
         stream_workflow.write_text(source, encoding="utf-8")
 
         result = helpers.invoke(["--config", str(config_path), "-p", "automation", command, str(stream_workflow)])
@@ -1636,7 +1731,7 @@ inputs = ["message", "attempt"]
         assert error["code"] == "donna.workflows.invalid_transition_binding"
         assert error["section_id"] == "check"
         assert error["destination_id"] == "review"
-        assert error["field"] == "goto_on_code.2"
+        assert error["field"] == "on_exit.2"
         assert error["input_name"] == input_name
         assert not (tmp_path / "script_started").exists()
 
@@ -1648,15 +1743,15 @@ inputs = ["message", "attempt"]
         source = source.replace(
             '[vars."output-1.0"]', '[vars."output-1.0"]\n[vars.price]\ntype = "decimal"\ndefault = "12.3400"'
         )
-        source = source.replace('goto_on_success = "ask"', 'goto_on_success = "calculate"')
+        source = source.replace('on_success = "ask()"', 'on_success = "calculate()"')
         source += """
 ## Calculate
 ```toml donna
 id = "calculate"
 kind = "donna.lib.run_script"
-goto_on_success = "ask"
-goto_on_failure = "finish"
-outputs_to = { stdout = "output-1.0" }
+on_success = "ask()"
+on_failure = "finish()"
+capture."output-1.0" = "stdout"
 [contract]
 inputs = ["price"]
 [vars.due]
@@ -1704,13 +1799,13 @@ printf ' day {{ donna.lib.task_variable("due").day }} hour {{ donna.lib.task_var
 
     @pytest.mark.parametrize("command", ["validate", "run"])
     @pytest.mark.parametrize("stream", ["stdout", "stderr"])
-    def test_rejects_padded_output_name_before_execution(
+    def test_rejects_invalid_output_name_before_execution(
         self, tmp_path: pathlib.Path, script_workflow: pathlib.Path, command: str, stream: str
     ) -> None:
         config_path = helpers.write_config(tmp_path)
         source = script_workflow.read_text(encoding="utf-8")
         script_workflow.write_text(
-            source.replace('stdout = "output-1.0"', f'{stream} = " output-1.0 "'), encoding="utf-8"
+            source.replace('capture."output-1.0" = "stdout"', f'capture."output 1.0" = "{stream}"'), encoding="utf-8"
         )
 
         result = helpers.invoke(["--config", str(config_path), "-p", "automation", command, str(script_workflow)])
@@ -1719,8 +1814,8 @@ printf ' day {{ donna.lib.task_variable("due").day }} hour {{ donna.lib.task_var
         [error] = [record for record in helpers.json_lines(result.stdout) if record.get("type") == "error"]
         assert error["code"] == "donna.domain.invalid_identifier_format"
         assert error["id_type"] == "VariableName"
-        assert error["value"] == " output-1.0 "
-        assert f"@/workflows/script.donna.md > Capture > outputs_to.{stream}" in str(error["content"])
+        assert error["value"] == "output 1.0"
+        assert "capture.output 1.0.[key]" in str(error["content"])
         assert "Run script `Capture`" not in result.stdout
 
     @pytest.mark.parametrize("command", ["validate", "run"])
@@ -1729,7 +1824,7 @@ printf ' day {{ donna.lib.task_variable("due").day }} hour {{ donna.lib.task_var
     ) -> None:
         config_path = helpers.write_config(tmp_path)
         source = script_workflow.read_text(encoding="utf-8")
-        source = source.replace('stdout = "output-1.0"', 'stdout = "output-1.0", stderr = "missing"')
+        source = source.replace("on_success =", 'capture.missing = "stderr"\non_success =')
         source = source.replace("#!/bin/sh", "#!/bin/sh\n: > script_started")
         script_workflow.write_text(source, encoding="utf-8")
 
@@ -1750,7 +1845,8 @@ printf ' day {{ donna.lib.task_variable("due").day }} hour {{ donna.lib.task_var
         config_path = helpers.write_config(tmp_path)
         source = script_workflow.read_text(encoding="utf-8")
         script_workflow.write_text(
-            source.replace('{"2" = "finish"}', '{"2" = "finish", " 2 " = "ask"}'), encoding="utf-8"
+            source.replace('on_exit.2 = "finish()"', 'on_exit.2 = "finish()"\non_exit." 2 " = "ask()"'),
+            encoding="utf-8",
         )
 
         result = helpers.invoke(["--config", str(config_path), "-p", "automation", command, str(script_workflow)])
@@ -1836,11 +1932,12 @@ Try {{ donna.lib.goto("script") }} again if necessary.
 ```toml donna
 id = "script"
 kind = "donna.lib.run_script"
-goto_on_success = "finish"
-goto_on_failure = "ask"
-outputs_to = { stdout = "result" }
+on_success = "finish()"
+on_failure = "ask()"
+capture.result = "stdout"
 [vars.attempt]
 type = "integer"
+description = "Number of previous failed attempts."
 [contract]
 inputs = ["result", "attempt"]
 ```
@@ -1878,7 +1975,10 @@ inputs = ["result", "suffix"]
         assert request["transitions"] == [
             {
                 "next_operation": "@/workflows/retry.donna.md:script",
-                "inputs": [result, {"name": "attempt", "type": "integer"}],
+                "inputs": [
+                    result,
+                    {"name": "attempt", "type": "integer", "description": "Number of previous failed attempts."},
+                ],
             },
             {
                 "next_operation": "@/workflows/retry.donna.md:finish",
@@ -1911,6 +2011,10 @@ inputs = ["result", "suffix"]
         assert block.count("[--var 'result=<string>']") == 2
         assert "--var 'attempt=<integer>'" in block
         assert "[--var 'suffix=<string>']" in block
+        assert block.count("Text for the report.") == 2
+        script, finish = block.split("### finish")
+        assert "Number of previous failed attempts." in script
+        assert "Number of previous failed attempts." not in finish
 
     def test_details_still_shows_pending_request_after_an_invalid_destination_body_edit(
         self, tmp_path: pathlib.Path, options: list[str], pending_request: dict[str, object]
@@ -2188,7 +2292,7 @@ Done.
         before = state_path.read_bytes()
         path = tmp_path / "workflows/retry.donna.md"
         source = path.read_text(encoding="utf-8")
-        path.write_text(source.replace('[vars.attempt]\ntype = "integer"\n', ""), encoding="utf-8")
+        path.write_text(source.replace("[vars.attempt]", "[vars.renamed]"), encoding="utf-8")
 
         result = helpers.invoke([*command, "@/workflows/retry.donna.md:script", *args])
 
@@ -2272,7 +2376,7 @@ Done.
         path.write_text(
             """# Loop
 ```toml donna
-start_operation_id = { id = "ask", inputs_from = { x = "y" } }
+start = "ask(x=y)"
 [vars.y]
 default = "first"
 ```

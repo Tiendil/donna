@@ -2,7 +2,7 @@
 
 ```toml donna
 kind = "donna.lib.workflow"
-start_operation_id = "intro"
+start = "intro()"
 ```
 
 Format Donna’s Python code, check formatting, module boundaries, spelling, code conventions and types, then run the tests.
@@ -13,7 +13,7 @@ Format Donna’s Python code, check formatting, module boundaries, spelling, cod
 id = "intro"
 kind = "donna.lib.output"
 fsm_mode = "start"
-next_operation_id = "run_autoflake_script"
+next = "run_autoflake_script()"
 ```
 
 {{ donna.lib.include("@/.harness/workflows/polish/conventions.md") }}
@@ -23,8 +23,8 @@ next_operation_id = "run_autoflake_script"
 ```toml donna
 id = "run_autoflake_script"
 kind = "donna.lib.run_script"
-goto_on_success = "run_isort_script"
-goto_on_failure = { id = "fix_autoflake", inputs_from = { output = "stdout" } }
+on_success = "run_isort_script()"
+on_failure = "fix_autoflake(output=stdout)"
 ```
 
 ```bash donna script
@@ -56,8 +56,8 @@ inputs = ["output"]
 ```toml donna
 id = "run_isort_script"
 kind = "donna.lib.run_script"
-goto_on_success = "run_black_script"
-goto_on_failure = { id = "fix_isort", inputs_from = { output = "stdout" } }
+on_success = "run_black_script()"
+on_failure = "fix_isort(output=stdout)"
 ```
 
 ```bash donna script
@@ -89,8 +89,8 @@ inputs = ["output"]
 ```toml donna
 id = "run_black_script"
 kind = "donna.lib.run_script"
-goto_on_success = "check_format_script"
-goto_on_failure = { id = "fix_black", inputs_from = { output = "stdout" } }
+on_success = "check_format_script()"
+on_failure = "fix_black(output=stdout)"
 ```
 
 ```bash donna script
@@ -122,8 +122,8 @@ inputs = ["output"]
 ```toml donna
 id = "check_format_script"
 kind = "donna.lib.run_script"
-goto_on_success = "run_tach_script"
-goto_on_failure = { id = "fix_format", inputs_from = { output = "stdout" } }
+on_success = "run_tach_script()"
+on_failure = "fix_format(output=stdout)"
 ```
 
 ```bash donna script
@@ -155,8 +155,8 @@ inputs = ["output"]
 ```toml donna
 id = "run_tach_script"
 kind = "donna.lib.run_script"
-goto_on_success = "check_autoflake_script"
-goto_on_failure = { id = "fix_tach", inputs_from = { output = "stdout" } }
+on_success = "check_autoflake_script()"
+on_failure = "fix_tach(output=stdout)"
 ```
 
 ```bash donna script
@@ -190,8 +190,8 @@ inputs = ["output"]
 ```toml donna
 id = "check_autoflake_script"
 kind = "donna.lib.run_script"
-goto_on_success = "run_codespell_script"
-goto_on_failure = { id = "fix_autoflake", inputs_from = { output = "stdout" } }
+on_success = "run_codespell_script()"
+on_failure = "fix_autoflake(output=stdout)"
 ```
 
 ```bash donna script
@@ -205,8 +205,8 @@ mise run check:donna:autoflake 2>&1
 ```toml donna
 id = "run_codespell_script"
 kind = "donna.lib.run_script"
-goto_on_success = "run_flake8_script"
-goto_on_failure = { id = "fix_codespell", inputs_from = { output = "stdout" } }
+on_success = "run_flake8_script()"
+on_failure = "fix_codespell(output=stdout)"
 ```
 
 ```bash donna script
@@ -240,8 +240,8 @@ inputs = ["output"]
 ```toml donna
 id = "run_flake8_script"
 kind = "donna.lib.run_script"
-goto_on_success = "run_mypy_script"
-goto_on_failure = { id = "fix_flake8", inputs_from = { output = "stdout" } }
+on_success = "run_mypy_script()"
+on_failure = "fix_flake8(output=stdout)"
 ```
 
 ```bash donna script
@@ -275,8 +275,8 @@ inputs = ["output"]
 ```toml donna
 id = "run_mypy_script"
 kind = "donna.lib.run_script"
-goto_on_success = "run_tests_script"
-goto_on_failure = { id = "fix_mypy", inputs_from = { output = "stdout" } }
+on_success = "run_tests_script()"
+on_failure = "fix_mypy(output=stdout)"
 ```
 
 ```bash donna script
@@ -310,8 +310,8 @@ inputs = ["output"]
 ```toml donna
 id = "run_tests_script"
 kind = "donna.lib.run_script"
-goto_on_success = "finish"
-goto_on_failure = { id = "fix_tests", inputs_from = { output = "stdout" } }
+on_success = "finish()"
+on_failure = "fix_tests(output=stdout)"
 ```
 
 ```bash donna script

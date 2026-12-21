@@ -13,7 +13,7 @@ from pytest_mock import MockerFixture
 
 from donna.domain.ids import VariableName
 from donna.domain.variable_types import StringType
-from donna.machine.artifacts import Artifact, ArtifactSection, AutomaticTransition, VariableConfig
+from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
 from donna.machine.changes import Change, ChangeAddWorkUnit, ChangeSetTaskVariable
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.errors import InvalidTransitionBinding, UnassignedTransitionSource
@@ -32,7 +32,6 @@ from donna.primitives.sections import run_script
 from donna.primitives.sections.run_script import (
     RunScript,
     RunScriptConfig,
-    RunScriptDuplicateOutputTarget,
     RunScriptGotoOnCodeIncludesZero,
     RunScriptInputContainsNul,
     RunScriptInvalidExitCode,
@@ -87,10 +86,10 @@ def output_artifact(stdout: str, stderr: str) -> Artifact:
         kind=make.primitive_kind("donna.lib.run_script"),
         meta=RunScriptMeta(
             vars={VariableName("local"): VariableConfig()},
-            outputs_to={ScriptStream.stdout: VariableName(stdout), ScriptStream.stderr: VariableName(stderr)},
+            outputs_from={VariableName(stdout): ScriptStream.stdout, VariableName(stderr): ScriptStream.stderr},
             allowed_transitions=[
-                script_transition("goto_on_success", "done"),
-                script_transition("goto_on_failure", "done"),
+                script_transition("on_success", "done"),
+                script_transition("on_failure", "done"),
             ],
         ),
     )
@@ -112,8 +111,8 @@ def input_artifact(**bindings: object) -> Artifact:
         {
             "id": "start",
             "kind": "donna.lib.run_script",
-            "goto_on_success": "done",
-            "goto_on_failure": "done",
+            "on_success": "done()",
+            "on_failure": "done()",
             "vars": {"when": {"type": "datetime", "default": 0.5}, "empty": {"default": ""}},
             **bindings,
         }
@@ -121,7 +120,7 @@ def input_artifact(**bindings: object) -> Artifact:
     script = f"""#!{sys.executable}
 import json, os, sys
 with open("received", "w") as data:
-    json.dump([sys.argv[1:], os.getenv("INHERIT"), os.getenv("LABEL"), os.getenv(" EMPTY ")], data)
+    json.dump([sys.argv[1:], os.getenv("INHERIT"), os.getenv("LABEL"), os.getenv("EMPTY")], data)
 """
     source = workspace_make.section_source(
         configs=[workspace_make.code_source("python", script, donna=True, script=True)]
@@ -162,11 +161,11 @@ def execute_transfer(
             script=f"#!/bin/sh\n{output}\nexit {exit_code}\n",
             vars={VariableName("input"): VariableConfig()},
             inputs=[VariableName("input")],
-            outputs_to={ScriptStream.stdout: VariableName("result")},
+            outputs_from={VariableName("result"): ScriptStream.stdout},
             allowed_transitions=[
-                script_transition("goto_on_success", "done", result="stderr", message="result", stdout="input"),
-                script_transition("goto_on_failure", "done", result="stderr", message="pending", stdout="input"),
-                script_transition("goto_on_code.2", "stop"),
+                script_transition("on_success", "done", result="stderr", message="result", stdout="input"),
+                script_transition("on_failure", "done", result="stderr", message="pending", stdout="input"),
+                script_transition("on_exit.2", "stop"),
             ],
         ),
     )
@@ -203,25 +202,21 @@ class TestScriptArgument:
 
 
 class TestExpandArgument:
-    @pytest.mark.parametrize("argument", [42, {}, {"-a": "x", "-b": "y"}])
+    @pytest.mark.parametrize("argument", [42, {}, {"-a": "x"}, "x -> label", "x -> --a -> --b", "-> --a", "x ->"])
     def test_rejects_malformed_argument_at_its_index(self, argument: object) -> None:
         with pytest.raises(pydantic.ValidationError) as raised:
-            RunScriptConfig.model_validate(
-                {"id": "start", "kind": "donna.lib.run_script", "arguments_from": [argument]}
-            )
+            RunScriptConfig.model_validate({"id": "start", "kind": "donna.lib.run_script", "arguments": [argument]})
 
-        assert raised.value.errors()[0]["loc"][:2] == ("arguments_from", 0)
+        assert raised.value.errors()[0]["loc"][:2] == ("arguments", 0)
 
 
 class TestValidateEnvironmentName:
     @pytest.mark.parametrize("name", ["", "A=B", "A\0B"])
     def test_rejects_invalid_environment_name(self, name: str) -> None:
         with pytest.raises(pydantic.ValidationError) as raised:
-            RunScriptConfig.model_validate(
-                {"id": "start", "kind": "donna.lib.run_script", "environment_from": {name: "x"}}
-            )
+            RunScriptConfig.model_validate({"id": "start", "kind": "donna.lib.run_script", "env": {name: "x"}})
 
-        assert raised.value.errors()[0]["loc"][0] == "environment_from"
+        assert raised.value.errors()[0]["loc"][0] == "env"
 
 
 class TestRunScriptConfig:
@@ -230,24 +225,24 @@ class TestRunScriptConfig:
             {
                 "id": "run",
                 "kind": "donna.lib.run_script",
-                "goto_on_success": "done",
-                "goto_on_failure": "retry",
-                "goto_on_code": {"12": "stop", "-2": "interrupted"},
+                "on_success": "done()",
+                "on_failure": "retry()",
+                "on_exit": {"12": "stop()", "-2": "interrupted()"},
             }
         )
 
         assert config.build_transitions(machine_make.ARTIFACT_ID).unwrap() == [
-            script_transition("goto_on_success", "done"),
-            script_transition("goto_on_failure", "retry"),
-            script_transition("goto_on_code.12", "stop"),
-            script_transition("goto_on_code.-2", "interrupted"),
+            script_transition("on_success", "done"),
+            script_transition("on_failure", "retry"),
+            script_transition("on_exit.12", "stop"),
+            script_transition("on_exit.-2", "interrupted"),
         ]
 
     @pytest.mark.parametrize(
         ("field", "bindings"),
-        [("arguments_from", [" x"]), ("arguments_from", [{"-a": "x "}]), ("environment_from", {"A": " x"})],
+        [("arguments", ["bad name"]), ("arguments", ["a b -> -a"]), ("env", {"A": "bad name"})],
     )
-    def test_model_validate__rejects_padded_source_names(self, field: str, bindings: object) -> None:
+    def test_model_validate__rejects_invalid_source_names(self, field: str, bindings: object) -> None:
         with pytest.raises(pydantic.ValidationError) as raised:
             RunScriptConfig.model_validate({"id": "start", "kind": "donna.lib.run_script", field: bindings})
 
@@ -256,55 +251,51 @@ class TestRunScriptConfig:
 
 class TestRunScriptMeta:
     def test_bind_inputs__preserves_order_and_reuses_sources_across_options_and_environment(self) -> None:
-        artifact = input_artifact(
-            arguments_from=["x", {"--label": "empty"}, {"--label": "x"}], environment_from={"LABEL": "x"}
-        )
+        artifact = input_artifact(arguments=["x", "empty -> --label", "x -> --label"], env={"LABEL": "x", "COPY": "x"})
         meta = artifact.get_section(make.section_id("start")).unwrap().meta
         assert isinstance(meta, RunScriptMeta)
 
         arguments, environment = meta.bind_inputs({VariableName("x"): "two words", VariableName("empty"): ""})
 
         assert arguments == ["two words", "--label", "", "--label", "two words"]
-        assert environment == {"LABEL": "two words"}
+        assert environment == {"LABEL": "two words", "COPY": "two words"}
 
-    def test_input_sources__keeps_locations_for_repeated_sources_and_prepared_arguments(self) -> None:
+    def test_input_sources__keeps_locations_for_repeated_sources(self) -> None:
         name = VariableName("x")
-        artifact = input_artifact(
-            arguments_from=[ScriptArgument(variable_name=name, option="-x"), "x"], environment_from={"X": "x"}
-        )
+        artifact = input_artifact(arguments=["x -> -x", "x"], env={"X": "x"})
         meta = artifact.get_section(make.section_id("start")).unwrap().meta
         assert isinstance(meta, RunScriptMeta)
 
         assert list(meta.input_sources()) == [
-            ("arguments_from[0]", name),
-            ("arguments_from[1]", name),
-            ("environment_from.X", name),
+            ("arguments[0]", name),
+            ("arguments[1]", name),
+            ("env.X", name),
         ]
 
     def test_select_transition__keeps_bindings_for_every_route_to_a_shared_destination(self) -> None:
         artifact = input_artifact(
-            goto_on_failure={"id": "done", "inputs_from": {"text": "stdout"}},
-            goto_on_code={"2": {"id": "done", "inputs_from": {"text": "stderr"}}},
+            on_failure="done(text=stdout)",
+            on_exit={"2": "done(text=stderr)"},
         )
         meta = artifact.get_section(make.section_id("start")).unwrap().meta
         assert isinstance(meta, RunScriptMeta)
 
-        assert meta.select_transition(0) == script_transition("goto_on_success", "done")
-        assert meta.select_transition(1) == script_transition("goto_on_failure", "done", text="stdout")
-        assert meta.select_transition(2) == script_transition("goto_on_code.2", "done", text="stderr")
+        assert meta.select_transition(0) == script_transition("on_success", "done")
+        assert meta.select_transition(1) == script_transition("on_failure", "done", text="stdout")
+        assert meta.select_transition(2) == script_transition("on_exit.2", "done", text="stderr")
 
     @pytest.mark.parametrize(
         ("exit_code", "field", "target"),
-        [(0, "goto_on_success", "next"), (1, "goto_on_failure", "done"), (2, "goto_on_code.2", "other")],
+        [(0, "on_success", "next"), (1, "on_failure", "done"), (2, "on_exit.2", "other")],
     )
     def test_select_transition__uses_the_route_for_the_exit_code(
         self, exit_code: int, field: str, target: str
     ) -> None:
         meta = RunScriptMeta(
             allowed_transitions=[
-                script_transition("goto_on_success", "next"),
-                script_transition("goto_on_failure", "done"),
-                script_transition("goto_on_code.2", "other"),
+                script_transition("on_success", "next"),
+                script_transition("on_failure", "done"),
+                script_transition("on_exit.2", "other"),
             ],
         )
 
@@ -316,7 +307,7 @@ class TestRunScriptMeta:
 
 class TestScriptInputs:
     def test_uses_current_values_only_for_bound_variables(self) -> None:
-        artifact = input_artifact(arguments_from=["empty"], environment_from={"LABEL": "empty"})
+        artifact = input_artifact(arguments=["empty"], env={"LABEL": "empty"})
         section = artifact.get_section(make.section_id("start")).unwrap()
 
         result = run_script._script_inputs(section, machine_make.variables(empty="replacement", x="unused\0"))
@@ -328,9 +319,9 @@ class TestRunScript:
     @pytest.mark.parametrize(
         ("bindings", "field", "name"),
         [
-            ({"arguments_from": ["x", "missing"]}, "arguments_from[1]", "missing"),
-            ({"arguments_from": [{"--text": "stdout"}]}, "arguments_from[0]", "stdout"),
-            ({"environment_from": {"LABEL": "stderr"}}, "environment_from.LABEL", "stderr"),
+            ({"arguments": ["x", "missing"]}, "arguments[1]", "missing"),
+            ({"arguments": ["stdout -> --text"]}, "arguments[0]", "stdout"),
+            ({"env": {"LABEL": "stderr"}}, "env.LABEL", "stderr"),
         ],
     )
     def test_validate_section__rejects_sources_unavailable_before_launch(
@@ -349,12 +340,12 @@ class TestRunScript:
     def test_execute_section__passes_literal_arguments_and_an_isolated_environment(
         self, tmp_path: Path, mocker: MockerFixture
     ) -> None:
-        mocker.patch.dict(os.environ, {"INHERIT": "unchanged", "LABEL": "parent", " EMPTY ": "parent"})
+        mocker.patch.dict(os.environ, {"INHERIT": "unchanged", "LABEL": "parent", "EMPTY": "parent"})
         text = " a b '\" $HOME $(echo value) * \n"
         task = machine_make.task().replace(variables=machine_make.variables(x=text))
         artifact = input_artifact(
-            arguments_from=["x", {"--label": "when"}, "empty", {"--label": "x"}, {"-t": "when"}],
-            environment_from={"LABEL": "x", " EMPTY ": "empty"},
+            arguments=["x", "when -> --label", "empty", "x -> --label", "when -> -t"],
+            env={"LABEL": "x", "EMPTY": "empty"},
         )
 
         execute_inputs(tmp_path, artifact, task).unwrap()
@@ -366,13 +357,13 @@ class TestRunScript:
             text,
             "",
         ]
-        assert os.environ["LABEL"] == os.environ[" EMPTY "] == "parent"
+        assert os.environ["LABEL"] == os.environ["EMPTY"] == "parent"
 
     @pytest.mark.parametrize(
         ("bindings", "field"),
         [
-            ({"arguments_from": ["when", {"-x": "x"}]}, "arguments_from[1]"),
-            ({"environment_from": {"LABEL": "x"}}, "environment_from.LABEL"),
+            ({"arguments": ["when", "x -> -x"]}, "arguments[1]"),
+            ({"env": {"LABEL": "x"}}, "env.LABEL"),
         ],
     )
     @pytest.mark.parametrize("value", [None, "bad\0value"])
@@ -430,17 +421,16 @@ class TestRunScript:
         result = RunScript().markdown_construct_meta(
             artifact_id=machine_make.ARTIFACT_ID,
             source=source,
-            section_config=RunScriptConfig(
-                id=make.section_id("start"),
-                kind=make.primitive_kind("donna.primitives.sections.run_script.RunScript"),
-                goto_on_success=AutomaticTransition.model_validate("next"),
-                goto_on_failure=AutomaticTransition.model_validate("done"),
-                goto_on_code={
-                    "2": AutomaticTransition.model_validate({"id": "other", "inputs_from": {"message": "stderr"}}),
-                    "3": AutomaticTransition.model_validate("next"),
-                },
-                outputs_to={ScriptStream.stdout: VariableName("report"), ScriptStream.stderr: VariableName("log")},
-                timeout=5,
+            section_config=RunScriptConfig.model_validate(
+                {
+                    "id": "start",
+                    "kind": "donna.primitives.sections.run_script.RunScript",
+                    "on_success": "next()",
+                    "on_failure": "done()",
+                    "on_exit": {"2": "other(message=stderr)", "3": "next()"},
+                    "capture": {"report": "stdout", "log": "stderr"},
+                    "timeout": 5,
+                }
             ),
             description="run",
         )
@@ -449,27 +439,29 @@ class TestRunScript:
         meta = result.unwrap()
         assert isinstance(meta, RunScriptMeta)
         assert meta.script == "echo ok"
-        assert meta.outputs_to == {
-            ScriptStream.stdout: VariableName("report"),
-            ScriptStream.stderr: VariableName("log"),
+        assert meta.outputs_from == {
+            VariableName("report"): ScriptStream.stdout,
+            VariableName("log"): ScriptStream.stderr,
         }
         assert meta.timeout == 5
         assert meta.allowed_transitions == [
-            script_transition("goto_on_success", "next"),
-            script_transition("goto_on_failure", "done"),
-            script_transition("goto_on_code.2", "other", message="stderr"),
-            script_transition("goto_on_code.3", "next"),
+            script_transition("on_success", "next"),
+            script_transition("on_failure", "done"),
+            script_transition("on_exit.2", "other", message="stderr"),
+            script_transition("on_exit.3", "next"),
         ]
 
     def test_markdown_construct_meta__requires_script_block(self) -> None:
         result = RunScript().markdown_construct_meta(
             artifact_id=machine_make.ARTIFACT_ID,
             source=workspace_make.section_source(),
-            section_config=RunScriptConfig(
-                id=make.section_id("start"),
-                kind=make.primitive_kind("donna.primitives.sections.run_script.RunScript"),
-                goto_on_success=AutomaticTransition.model_validate("done"),
-                goto_on_failure=AutomaticTransition.model_validate("done"),
+            section_config=RunScriptConfig.model_validate(
+                {
+                    "id": "start",
+                    "kind": "donna.primitives.sections.run_script.RunScript",
+                    "on_success": "done()",
+                    "on_failure": "done()",
+                }
             ),
             description="run",
         )
@@ -479,14 +471,15 @@ class TestRunScript:
 
     @pytest.mark.parametrize("invalid", [" 2 ", "2\t", "02", "+2", "2_0", "-0", "not-an-int"])
     def test_markdown_construct_meta__collects_transition_config_errors(self, invalid: str) -> None:
-        target = AutomaticTransition.model_validate("next")
         source = workspace_make.section_source(
             configs=[workspace_make.code_source("sh", "true", donna=True, script=True)]
         )
-        config = RunScriptConfig(
-            id=make.section_id("start"),
-            kind=make.primitive_kind("donna.lib.run_script"),
-            goto_on_code={"2": target, invalid: target, "-2": target, "0": target},
+        config = RunScriptConfig.model_validate(
+            {
+                "id": "start",
+                "kind": "donna.lib.run_script",
+                "on_exit": {"2": "next()", invalid: "next()", "-2": "next()", "0": "next()"},
+            }
         )
 
         result = RunScript().markdown_construct_meta(machine_make.ARTIFACT_ID, source, config, "")
@@ -501,7 +494,7 @@ class TestRunScript:
         assert [e.exit_code for e in result.unwrap_err() if isinstance(e, RunScriptInvalidExitCode)] == [invalid]
 
     def test_validate_operation_transitions__checks_later_bindings_to_a_shared_destination(self) -> None:
-        artifact = input_artifact(goto_on_code={"2": {"id": "done", "inputs_from": {"missing": "stderr"}}})
+        artifact = input_artifact(on_exit={"2": "done(missing=stderr)"})
         script = artifact.get_section(make.section_id("start")).unwrap()
 
         [error] = validate_operation_transitions(artifact, script).unwrap_err()
@@ -509,7 +502,7 @@ class TestRunScript:
         assert isinstance(error, InvalidTransitionBinding)
         assert error.section_id == script.id
         assert error.destination_id == make.section_id("done")
-        assert error.field == "goto_on_code.2"
+        assert error.field == "on_exit.2"
         assert error.input_name == VariableName("missing")
 
     @pytest.mark.parametrize("stream", ["stdout", "stderr"])
@@ -526,8 +519,8 @@ class TestRunScript:
             kind=make.primitive_kind("donna.lib.run_script"),
             meta=RunScriptMeta(
                 allowed_transitions=[
-                    script_transition("goto_on_success", "done"),
-                    script_transition("goto_on_failure", "done"),
+                    script_transition("on_success", "done"),
+                    script_transition("on_failure", "done"),
                 ],
                 vars={name: VariableConfig()} if scope == "script" else {},
                 inputs=[name] if scope == "inputs" else [],
@@ -554,16 +547,6 @@ class TestRunScript:
         assert error.variable_name == VariableName(target)
         assert error.reason
 
-    def test_validate_section__rejects_duplicate_output_target(self) -> None:
-        artifact = output_artifact("report", "report")
-
-        [error] = RunScript().validate_section(artifact, make.section_id("start")).unwrap_err()
-
-        assert isinstance(error, RunScriptDuplicateOutputTarget)
-        assert error.artifact_id == artifact.id
-        assert error.section_id == make.section_id("start")
-        assert error.variable_name == VariableName("report")
-
     def test_execute_section__stores_outputs_and_adds_selected_next_work_unit(self, mocker: MockerFixture) -> None:
         machine_context = MachineServices()
         unit = machine_make.work_unit(operation_id=make.operation_id("start"))
@@ -587,14 +570,14 @@ class TestRunScript:
                     title="Run checks",
                     meta=RunScriptMeta(
                         allowed_transitions=[
-                            script_transition("goto_on_success", "next"),
-                            script_transition("goto_on_failure", "done"),
-                            script_transition("goto_on_code.2", "other"),
+                            script_transition("on_success", "next"),
+                            script_transition("on_failure", "done"),
+                            script_transition("on_exit.2", "other"),
                         ],
                         script="#!/bin/sh\n  echo ok\n",
-                        outputs_to={
-                            ScriptStream.stdout: VariableName("stdout_key"),
-                            ScriptStream.stderr: VariableName("stderr_key"),
+                        outputs_from={
+                            VariableName("stdout_key"): ScriptStream.stdout,
+                            VariableName("stderr_key"): ScriptStream.stderr,
                         },
                     ),
                 ),
@@ -709,7 +692,7 @@ class TestRunScript:
         [error] = execute_transfer(tmp_path, task, exit_code=1).unwrap_err()
 
         assert isinstance(error, UnassignedTransitionSource)
-        assert error.field == "goto_on_failure"
+        assert error.field == "on_failure"
         assert native_values(task.variables) == {"result": "previous"}
 
 

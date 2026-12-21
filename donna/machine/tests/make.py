@@ -6,7 +6,8 @@ from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.python_path import PythonPath
 from donna.domain.variable_types import IntegerType, StringType
 from donna.machine.action_requests import ActionRequest
-from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionMeta, AutomaticTransition, VariableConfig
+from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionMeta, VariableConfig
+from donna.machine.calls import ChildOutput, OperationCall
 from donna.machine.operations import FsmMode, OperationMeta, Transition, WorkflowCallMeta, WorkflowMeta
 from donna.machine.state import MutableState
 from donna.machine.tasks import OperationVisit, ReturnToCli, Task, VariableValues, WorkUnit
@@ -113,17 +114,17 @@ def workflow_call(
     name: str,
     owner: ArtifactId = ARTIFACT_ID,
     *,
-    outputs_to: dict[str, str],
+    outputs_from: dict[str, str],
     inputs_from: dict[str, str] | None = None,
-    next_inputs_from: dict[str, str] | None = None,
+    next_inputs_from: dict[str, str | ChildOutput] | None = None,
 ) -> ArtifactSection:
-    route = AutomaticTransition.model_validate({"id": "next", "inputs_from": next_inputs_from or {}})
+    route = OperationCall.model_validate({"id": "next", "inputs_from": next_inputs_from or {}})
     meta = WorkflowCallMeta(
         workflow_id=CHILD_ID,
         inputs_from={VariableName(key): VariableName(value) for key, value in (inputs_from or {}).items()},
-        outputs_to={VariableName(key): VariableName(value) for key, value in outputs_to.items()},
+        outputs_from={VariableName(key): VariableName(value) for key, value in outputs_from.items()},
         vars={VariableName("local"): VariableConfig(), VariableName("label"): VariableConfig(default="default")},
-        allowed_transitions=[Transition.automatic("next_operation_id", route)],
+        allowed_transitions=[Transition.automatic("next", route)],
     )
     return artifact_section(id=SectionId(name), artifact_id=owner, meta=meta)
 
@@ -134,11 +135,9 @@ def recursive_workflow() -> Artifact:
     call = WorkflowCallMeta(
         workflow_id=ARTIFACT_ID,
         inputs_from={},
-        allowed_transitions=[
-            Transition(destination_id=SECONDARY_SECTION_ID, field="next_operation_id", inputs_from={copy: x})
-        ],
+        allowed_transitions=[Transition(destination_id=SECONDARY_SECTION_ID, field="next", inputs_from={copy: x})],
         vars={VariableName("label"): VariableConfig(default="default")},
-        outputs_to={x: x},
+        outputs_from={x: x},
     )
     destination = OperationMeta(allowed_transitions=[], vars={copy: VariableConfig()}, inputs=[copy])
     return artifact(

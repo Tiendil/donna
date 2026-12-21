@@ -54,7 +54,7 @@ def write_workflow(
 ```toml donna
 id = "workflow"
 kind = "donna.lib.workflow"
-start_operation_id = "finish"
+start = "finish()"
 ```
 
 {description}

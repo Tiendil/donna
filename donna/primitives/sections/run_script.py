@@ -19,13 +19,8 @@ from donna.domain.artifact_ids import ArtifactId
 from donna.domain.entities import VariableTypeName, VariableValue
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import StringType
-from donna.machine.artifacts import (
-    Artifact,
-    ArtifactSection,
-    ArtifactSectionConfig,
-    ArtifactSectionMeta,
-    AutomaticTransition,
-)
+from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig, ArtifactSectionMeta
+from donna.machine.calls import QuotedOperationCall
 from donna.machine.errors import ArtifactValidationError
 from donna.machine.operations import (
     OperationConfig,
@@ -57,17 +52,17 @@ class InternalError(core_errors.InternalError):
 
 class RunScriptMissingGotoOnSuccess(ArtifactValidationError):
     code: str = "donna.workflows.run_script_missing_goto_on_success"
-    message: str = "Run script operation `{error.section_id}` must define `goto_on_success`."
+    message: str = "Run script operation `{error.section_id}` must define `on_success`."
     ways_to_fix: list[str] = [
-        'Add `goto_on_success = "<next_operation_id>"` to the operation config block.',
+        'Add a call such as `on_success = "finish()"` to the operation config block.',
     ]
 
 
 class RunScriptMissingGotoOnFailure(ArtifactValidationError):
     code: str = "donna.workflows.run_script_missing_goto_on_failure"
-    message: str = "Run script operation `{error.section_id}` must define `goto_on_failure`."
+    message: str = "Run script operation `{error.section_id}` must define `on_failure`."
     ways_to_fix: list[str] = [
-        'Add `goto_on_failure = "<next_operation_id>"` to the operation config block.',
+        'Add a call such as `on_failure = "repair(problem=stderr)"` to the operation config block.',
     ]
 
 
@@ -81,9 +76,9 @@ class RunScriptMissingScriptBlock(ArtifactValidationError):
 
 class RunScriptGotoOnCodeIncludesZero(ArtifactValidationError):
     code: str = "donna.workflows.run_script_goto_on_code_includes_zero"
-    message: str = "Run script operation `{error.section_id}` must not map exit code 0 in `goto_on_code`."
+    message: str = "Run script operation `{error.section_id}` must not map exit code 0 in `on_exit`."
     ways_to_fix: list[str] = [
-        "Remove the `0` entry from `goto_on_code` and use `goto_on_success` instead.",
+        "Remove the `0` entry from `on_exit` and use `on_success` instead.",
     ]
 
 
@@ -101,7 +96,7 @@ class RunScriptReservedStreamName(ArtifactValidationError):
     message: str = "Script `{error.section_id}` reserves `{error.variable_name}` for its built-in output."
     ways_to_fix: list[str] = [
         "Rename the workflow or script variable, or remove it from the script's inputs.",
-        "Use the built-in output directly as a source in `inputs_from` or `outputs_to`.",
+        "Use the built-in output directly in `capture` or in a transition argument.",
     ]
     variable_name: VariableName
 
@@ -147,30 +142,22 @@ class RunScriptInputContainsNul(core_errors.EnvironmentError):
 class RunScriptInvalidOutput(ArtifactValidationError):
     code: str = "donna.workflows.run_script_invalid_output"
     message: str = (
-        "Script `{error.section_id}` cannot assign `outputs_to.{error.stream}` to `{error.variable_name}`. "
-        "{error.reason}"
+        "Script `{error.section_id}` cannot capture `{error.stream}` in `{error.variable_name}`. {error.reason}"
     )
     ways_to_fix: list[str] = [
         "Choose a string variable declared in the workflow's H1 section.",
-        "To pass the stream to a single destination, use `inputs_from` on that transition.",
+        'To pass the stream on one route, use a call such as `on_success = "edit(draft=stdout)"`.',
     ]
     stream: ScriptStream
     variable_name: VariableName
     reason: str
 
 
-class RunScriptDuplicateOutputTarget(ArtifactValidationError):
-    code: str = "donna.workflows.run_script_duplicate_output_target"
-    message: str = "Script `{error.section_id}` maps both streams to `{error.variable_name}` in `outputs_to`."
-    ways_to_fix: list[str] = ["Choose a different workflow variable for each stream or remove one mapping."]
-    variable_name: VariableName
-
-
 class RunScriptOutputDecodeFailed(core_errors.EnvironmentError):
     code: str = "donna.workflows.run_script_output_decode_failed"
     message: str = "Script `{error.section_id}` produced invalid UTF-8 on `{error.stream}`."
     ways_to_fix: list[str] = [
-        "Make the script emit UTF-8 text or remove the binding to that stream.",
+        "Make the script emit UTF-8 text or remove the captures and arguments that use that stream.",
         "The script already ran. Retrying with `donna continue` runs it again and can repeat its effects.",
     ]
     artifact_id: ArtifactId
@@ -203,14 +190,10 @@ class ScriptArgument(BaseEntity):
 
 
 def _expand_argument(value: object) -> object:
-    if isinstance(value, ScriptArgument):
-        return value
-    if isinstance(value, str):
-        return {"variable_name": value}
-    if isinstance(value, dict) and len(value) == 1:
-        option, name = next(iter(value.items()))
-        return {"option": option, "variable_name": name}
-    raise ValueError("Use a variable name or a table mapping one option to a variable name.")
+    if not isinstance(value, str) or value.count("->") > 1:
+        raise ValueError("Use a variable name or 'variable -> --option'.")
+    name, arrow, option = value.partition("->")
+    return {"variable_name": name.strip(), "option": option.strip() if arrow else None}
 
 
 def _validate_environment_name(name: str) -> str:
@@ -224,41 +207,39 @@ type ScriptInputs = tuple[list[str], dict[str, str]]
 
 
 class RunScriptConfig(OperationConfig):
-    arguments_from: list[Annotated[ScriptArgument, pydantic.BeforeValidator(_expand_argument)]] = pydantic.Field(
+    arguments: list[Annotated[ScriptArgument, pydantic.BeforeValidator(_expand_argument)]] = pydantic.Field(
         default_factory=list
     )
-    environment_from: dict[EnvironmentName, VariableName] = pydantic.Field(default_factory=dict)
-    outputs_to: dict[ScriptStream, VariableName] = pydantic.Field(default_factory=dict)
-    goto_on_success: AutomaticTransition | None = None
-    goto_on_failure: AutomaticTransition | None = None
-    goto_on_code: dict[str, AutomaticTransition] = pydantic.Field(default_factory=dict)
+    env: dict[EnvironmentName, VariableName] = pydantic.Field(default_factory=dict)
+    capture: dict[VariableName, ScriptStream] = pydantic.Field(default_factory=dict)
+    on_success: QuotedOperationCall | None = None
+    on_failure: QuotedOperationCall | None = None
+    on_exit: dict[str, QuotedOperationCall] = pydantic.Field(default_factory=dict)
     timeout: int = 60
 
     def build_transitions(self, artifact_id: ArtifactId) -> Result[list[Transition]]:
         """Check the script's routing fields before turning them into operation transitions."""
         errors: EnvironmentErrors = []
         transitions = []
-        if self.goto_on_success is None:
+        if self.on_success is None:
             errors.append(RunScriptMissingGotoOnSuccess(artifact_id=artifact_id, section_id=self.id))
         else:
-            transitions.append(Transition.automatic("goto_on_success", self.goto_on_success))
+            transitions.append(Transition.automatic("on_success", self.on_success))
 
-        if self.goto_on_failure is None:
+        if self.on_failure is None:
             errors.append(RunScriptMissingGotoOnFailure(artifact_id=artifact_id, section_id=self.id))
         else:
-            transitions.append(Transition.automatic("goto_on_failure", self.goto_on_failure))
+            transitions.append(Transition.automatic("on_failure", self.on_failure))
 
         errors.extend(self._exit_code_errors(artifact_id))
         if errors:
             return Err(errors)
 
-        transitions.extend(
-            Transition.automatic(f"goto_on_code.{code}", route) for code, route in self.goto_on_code.items()
-        )
+        transitions.extend(Transition.automatic(f"on_exit.{code}", call) for code, call in self.on_exit.items())
         return Ok(transitions)
 
     def _exit_code_errors(self, artifact_id: ArtifactId) -> Iterator[ArtifactValidationError]:
-        for code in self.goto_on_code:
+        for code in self.on_exit:
             if code == "0":
                 yield RunScriptGotoOnCodeIncludesZero(artifact_id=artifact_id, section_id=self.id)
             elif not re.fullmatch(r"-?[1-9][0-9]*", code):
@@ -272,14 +253,14 @@ class RunScriptMeta(OperationMeta):
     script: str | None = None
     arguments_from: list[ScriptArgument] = pydantic.Field(default_factory=list)
     environment_from: dict[EnvironmentName, VariableName] = pydantic.Field(default_factory=dict)
-    outputs_to: dict[ScriptStream, VariableName] = pydantic.Field(default_factory=dict)
+    outputs_from: dict[VariableName, ScriptStream] = pydantic.Field(default_factory=dict)
     timeout: int = 60
 
     def input_sources(self) -> Iterator[tuple[str, VariableName]]:
         for index, argument in enumerate(self.arguments_from):
-            yield f"arguments_from[{index}]", argument.variable_name
+            yield f"arguments[{index}]", argument.variable_name
         for key, name in self.environment_from.items():
-            yield f"environment_from.{key}", name
+            yield f"env.{key}", name
 
     def bind_inputs(self, values: Mapping[VariableName, str]) -> ScriptInputs:
         """Build arguments and environment overrides from the formatted text of all input sources."""
@@ -299,8 +280,8 @@ class RunScriptMeta(OperationMeta):
     def select_transition(self, exit_code: int) -> Transition:
         routes = {route.field: route for route in self.allowed_transitions}
         if exit_code == 0:
-            return routes["goto_on_success"]
-        return routes.get(f"goto_on_code.{exit_code}", routes["goto_on_failure"])
+            return routes["on_success"]
+        return routes.get(f"on_exit.{exit_code}", routes["on_failure"])
 
 
 class RunScript(MarkdownTailSectionMixin, OperationKind):
@@ -334,9 +315,9 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
                 referenced_variables=collector.names(),
                 allowed_transitions=run_config.build_transitions(artifact_id).unwrap(),
                 script=script,
-                arguments_from=run_config.arguments_from,
-                environment_from=run_config.environment_from,
-                outputs_to=run_config.outputs_to,
+                arguments_from=run_config.arguments,
+                environment_from=run_config.env,
+                outputs_from=run_config.capture,
                 timeout=run_config.timeout,
             )
         )
@@ -385,7 +366,7 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
             unit.visit,
             transition,
             extra_sources=streams,
-            workflow_updates={name: streams[VariableName(stream.value)] for stream, name in meta.outputs_to.items()},
+            workflow_updates={name: streams[VariableName(stream.value)] for name, stream in meta.outputs_from.items()},
         )
 
     @unwrap_to_error
@@ -416,14 +397,7 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
     def _output_target_errors(
         section: ArtifactSection, meta: RunScriptMeta, workflow_vars: VariableDeclarations
     ) -> Iterator[ArtifactValidationError]:
-        seen: set[VariableName] = set()
-        for stream, name in meta.outputs_to.items():
-            if name in seen:
-                yield RunScriptDuplicateOutputTarget(
-                    artifact_id=section.artifact_id, section_id=section.id, variable_name=name
-                )
-                continue
-            seen.add(name)
+        for name, stream in meta.outputs_from.items():
             target = workflow_vars.get(name)
             if target is None:
                 reason = "The workflow does not declare this variable."
@@ -470,7 +444,7 @@ def _decode_streams(
     assert transition.inputs_from is not None
     values: VariableValues = {}
     for stream, data in ((ScriptStream.stdout, stdout), (ScriptStream.stderr, stderr)):
-        if stream not in meta.outputs_to and stream.value not in transition.inputs_from.values():
+        if stream not in meta.outputs_from.values() and stream.value not in transition.inputs_from.values():
             continue
         try:
             values[VariableName(stream.value)] = VariableValue.from_builtin(StringType, data.decode("utf-8"))

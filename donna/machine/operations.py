@@ -7,7 +7,7 @@ from typing import ClassVar, Self
 
 import pydantic
 from llm_tool_cli.core.entities import BaseEntity
-from llm_tool_cli.core.errors import EnvironmentErrors, error_scope
+from llm_tool_cli.core.errors import EnvironmentError, EnvironmentErrors, error_scope
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 
 from donna.domain.artifact_ids import (
@@ -24,11 +24,11 @@ from donna.machine.artifacts import (
     ArtifactSection,
     ArtifactSectionConfig,
     ArtifactSectionMeta,
-    AutomaticTransition,
     InputContractConfig,
     VariableConfig,
 )
 from donna.machine.caches import caches
+from donna.machine.calls import BindingSource, ChildOutput, InputBindings, OperationCall, SourceTypes, SourceValues
 from donna.machine.errors import (
     InvalidOperationTransition,
     InvalidTransitionBinding,
@@ -72,10 +72,10 @@ class Transition(BaseEntity):
 
     destination_id: SectionId
     field: str
-    inputs_from: dict[VariableName, VariableName] | None
+    inputs_from: InputBindings | None
 
     @classmethod
-    def automatic(cls, field: str, route: AutomaticTransition) -> Self:
+    def automatic(cls, field: str, route: OperationCall) -> Self:
         return cls(destination_id=route.id, field=field, inputs_from=route.inputs_from)
 
 
@@ -90,9 +90,25 @@ class VariableScopeMeta(ArtifactSectionMeta):
         """Check a declaration at transition time. By default only inputs and defaults provide values."""
         return self.vars[name].default is not None or name in self.inputs
 
+    def source_types(self, workflow_vars: VariableDeclarations) -> SourceTypes:
+        """Expose variables and extra sources available when this section hands off control."""
+        types: dict[BindingSource, VariableTypeName] = {
+            name: declaration.type.name for name, declaration in workflow_vars.items() if name not in self.vars
+        }
+        types.update(
+            (name, declaration.type.name) for name, declaration in self.vars.items() if self.provides_value(name)
+        )
+        for name, extra_type in self.extra_sources.items():
+            if name in workflow_vars or name in self.vars:
+                # An ambiguous source cannot supply an argument.
+                types.pop(name, None)
+            else:
+                types[name] = extra_type
+        return types
+
     def bindings_to_check(
-        self, destination_inputs: Sequence[VariableName], inputs_from: dict[VariableName, VariableName]
-    ) -> Mapping[VariableName, VariableName]:
+        self, destination_inputs: Sequence[VariableName], inputs_from: InputBindings
+    ) -> InputBindings:
         """Return the input-to-source mapping for validation. Only explicit bindings assign values."""
         return inputs_from
 
@@ -100,19 +116,33 @@ class VariableScopeMeta(ArtifactSectionMeta):
         """Return local sources for this transition. Workflow values live on the task."""
         return {}
 
+    def source_values[Source: BindingSource](
+        self,
+        workflow_values: VariableValues,
+        visit_values: VariableValues,
+        extra_sources: Mapping[Source, VariableValue[object]],
+        workflow_updates: Mapping[VariableName, VariableValue[object]],
+    ) -> SourceValues:
+        """Read all arguments from one snapshot after captures and before any argument assignment."""
+        sources: dict[BindingSource, VariableValue[object]] = dict(workflow_values.items())
+        sources.update(self.local_values(visit_values).items())
+        sources.update(extra_sources.items())
+        sources.update(workflow_updates.items())
+        return sources
+
 
 class WorkflowMeta(VariableScopeMeta):
     """Declarations can have different value types. Only format values parsed by the corresponding type."""
 
-    start_operation_id: AutomaticTransition | None = None
+    start: OperationCall | None = None
     outputs: list[VariableName] = pydantic.Field(default_factory=list)
 
     def bindings_to_check(
-        self, destination_inputs: Sequence[VariableName], inputs_from: dict[VariableName, VariableName]
-    ) -> Mapping[VariableName, VariableName]:
+        self, destination_inputs: Sequence[VariableName], inputs_from: InputBindings
+    ) -> InputBindings:
         # At entry, unbound workflow inputs must already have startup values.
         implicit = {name: name for name in destination_inputs if name in self.vars}
-        return implicit | inputs_from
+        return {**implicit, **inputs_from}
 
     def output_declarations(self) -> Iterator[NamedVariableDeclaration]:
         """Yield output names and their declarations in contract order.
@@ -241,8 +271,8 @@ class WorkflowCallMeta(OperationMeta):
     """Map child inputs and outputs to caller variables. A single automatic route follows the child return."""
 
     workflow_id: ArtifactId
-    inputs_from: dict[VariableName, VariableName]
-    outputs_to: dict[VariableName, VariableName]
+    inputs_from: InputBindings
+    outputs_from: dict[VariableName, VariableName]
 
     @pydantic.field_validator("allowed_transitions")
     @classmethod
@@ -251,15 +281,22 @@ class WorkflowCallMeta(OperationMeta):
             raise ValueError("A workflow call requires exactly one automatic transition.")
         return transitions
 
-    def can_supply_child_input(self, name: VariableName) -> bool:
-        """Check a visible source before the call. Earlier operations may have assigned workflow variables.
+    def child_input_types(self, workflow_vars: VariableDeclarations) -> SourceTypes:
+        """Only variables available before the child starts can supply its arguments."""
+        return super().source_types(workflow_vars)
 
-        A local source needs an input or default because child outputs arrive only on return.
-        """
-        return name not in self.vars or super().provides_value(name)
+    def source_types(self, workflow_vars: VariableDeclarations) -> SourceTypes:
+        """A returned value can initialize a local that had no input or default."""
+        types = dict(self.child_input_types(workflow_vars))
+        for name in self.outputs_from:
+            if name in self.vars:
+                types[name] = self.vars[name].type.name
+        return types
 
-    def provides_value(self, name: VariableName) -> bool:
-        return name in self.outputs_to.values() or super().provides_value(name)
+    @staticmethod
+    def output_sources[Value](outputs: Mapping[VariableName, Value]) -> dict[BindingSource, Value]:
+        """Give each child output the same key for its declared type and returned value."""
+        return {ChildOutput(name=name): value for name, value in outputs.items()}
 
 
 @unwrap_to_error
@@ -280,7 +317,11 @@ def _transition_destination(artifact: Artifact, source: SectionId, transition: T
 
 
 def validate_operation_transitions(artifact: Artifact, section: ArtifactSection) -> Result[None]:
-    """Check every route of an operation before execution, including all outcomes of a script."""
+    """Check routes that depend only on this artifact, including every outcome of a script.
+
+    For a WorkflowCallMeta section, use validate_workflow_call with the child artifact.
+    Its declared outputs supply the continuation's additional sources.
+    """
     assert isinstance(section.meta, OperationMeta)
     errors: EnvironmentErrors = []
     for transition in section.meta.allowed_transitions:
@@ -291,22 +332,27 @@ def validate_operation_transitions(artifact: Artifact, section: ArtifactSection)
 
 
 @unwrap_to_error
-def validate_transition(artifact: Artifact, source: ArtifactSection, transition: Transition) -> Result[None]:
-    """Check the destination of any route and the bindings of an automatic route."""
+def validate_transition(
+    artifact: Artifact, source: ArtifactSection, transition: Transition, *, extra_sources: SourceTypes | None = None
+) -> Result[None]:
+    """Check a route using the section's own sources plus any types supplied by another artifact."""
     destination = _transition_destination(artifact, source.id, transition).unwrap()
     if transition.inputs_from is None:
         return Ok(None)
 
     assert isinstance(source.meta, VariableScopeMeta)
     workflow_vars = _workflow_variables(artifact).unwrap()
+    sources = source.meta.source_types(workflow_vars)
+    if extra_sources:
+        sources = {**sources, **extra_sources}
 
     problems = {
-        name: "This local input has no default or binding."
+        name: "This local input has no default or argument."
         for name in destination.inputs
         if name in destination.vars and destination.vars[name].default is None and name not in transition.inputs_from
     }
     for name, variable in source.meta.bindings_to_check(destination.inputs, transition.inputs_from).items():
-        reason = _binding_problem(source.meta, destination, workflow_vars, name, variable)
+        reason = _binding_problem(destination, workflow_vars, sources, name, variable)
         if reason is not None:
             problems[name] = reason
 
@@ -328,34 +374,22 @@ def validate_transition(artifact: Artifact, source: ArtifactSection, transition:
 
 
 def _binding_problem(
-    source: VariableScopeMeta,
     destination: OperationMeta,
     workflow_vars: VariableDeclarations,
+    sources: SourceTypes,
     name: VariableName,
-    variable: VariableName,
+    variable: BindingSource,
 ) -> str | None:
     if name not in destination.inputs:
         return "The destination must list this input in `contract.inputs`."
     target = destination.vars.get(name, workflow_vars.get(name))
     if target is None:
         return "The destination operation or workflow must declare this input."
-    return _binding_source_problem(source, workflow_vars, variable, target.type.name)
-
-
-def _binding_source_problem(
-    source: VariableScopeMeta, workflow_vars: VariableDeclarations, variable: VariableName, expected: VariableTypeName
-) -> str | None:
-    declared_here = source.vars.get(variable)
-    declaration = workflow_vars.get(variable, declared_here)
-    if declaration is not None and variable in source.extra_sources:
-        return f"Source `{variable}` names both a declared variable and an extra source."
-    source_type = declaration.type.name if declaration is not None else source.extra_sources.get(variable)
+    source_type = sources.get(variable)
     if source_type is None:
-        return f"Source `{variable}` is not visible in the source section."
-    if source_type != expected:
-        return f"Source `{variable}` has type `{source_type}` but this input has type `{expected}`."
-    if declared_here is not None and not source.provides_value(variable):
-        return f"Give `{variable}` a default or list it in the source section's `contract.inputs` and supply a value."
+        return f"Source `{variable}` is unavailable at this transition."
+    if source_type != target.type.name:
+        return f"Source `{variable}` has type `{source_type}` but this input has type `{target.type.name}`."
     return None
 
 
@@ -374,58 +408,62 @@ def get_workflow_meta(section: ArtifactSection) -> Result[WorkflowMeta]:
     return Ok(section.meta)
 
 
+def _workflow_input_problem(
+    sources: SourceTypes,
+    child: WorkflowMeta,
+    input_name: VariableName,
+    variable: BindingSource,
+) -> str | None:
+    if input_name not in child.inputs:
+        return "The child does not list this input in `contract.inputs`."
+    source_type = sources.get(variable)
+    if source_type is None:
+        return f"`{variable}` is unavailable before the child starts. Use a caller variable here."
+    expected = child.vars[input_name].type.name
+    if source_type != expected:
+        return f"`{variable}` has type `{source_type}` but the child input has type `{expected}`."
+    return None
+
+
 def _workflow_input_errors(
     section: ArtifactSection, workflow_vars: VariableDeclarations, child: WorkflowMeta
 ) -> Iterator[RunWorkflowInvalidInput]:
     call = section.meta
     assert isinstance(call, WorkflowCallMeta)
-    for input_name, name in call.inputs_from.items():
-        source = call.vars.get(name, workflow_vars.get(name))
-        if input_name not in child.inputs:
-            reason = "The child does not list this input in `contract.inputs`."
-        elif source is None:
-            reason = "The calling operation and its workflow do not declare this variable."
-        elif source.type != child.vars[input_name].type:
-            reason = (
-                f"The source has type `{source.type.name}` but the child input has type "
-                f"`{child.vars[input_name].type.name}`."
-            )
-        elif not call.can_supply_child_input(name):
-            reason = "This local variable has no value before the child starts."
-        else:
+    sources = call.child_input_types(workflow_vars)
+    for input_name, variable in call.inputs_from.items():
+        reason = _workflow_input_problem(sources, child, input_name, variable)
+        if reason is None:
             continue
         yield RunWorkflowInvalidInput(
             artifact_id=section.artifact_id,
             section_id=section.id,
             workflow_id=call.workflow_id,
             input_name=input_name,
-            variable_name=name,
+            variable_name=variable,
             reason=reason,
         )
 
 
 def _workflow_output_errors(
+    caller: Artifact,
     section: ArtifactSection,
     workflow_vars: VariableDeclarations,
     output_types: Mapping[VariableName, VariableTypeName],
-) -> Iterator[RunWorkflowInvalidOutput]:
+) -> Iterator[EnvironmentError]:
     call = section.meta
     assert isinstance(call, WorkflowCallMeta)
-    seen: set[VariableName] = set()
-    for output, name in call.outputs_to.items():
+    for name, output in call.outputs_from.items():
         target = call.vars.get(name, workflow_vars.get(name))
         if output not in output_types:
             reason = "The child must list this output in `contract.outputs`."
         elif target is None:
             reason = "The calling operation or its workflow must declare this variable."
-        elif name in seen:
-            reason = "Another child output already targets this variable."
         elif output_types[output] != target.type.name:
             reason = (
                 f"The child output has type `{output_types[output]}` but the target has type `{target.type.name}`."
             )
         else:
-            seen.add(name)
             continue
         yield RunWorkflowInvalidOutput(
             artifact_id=section.artifact_id,
@@ -436,10 +474,14 @@ def _workflow_output_errors(
             reason=reason,
         )
 
+    [route] = call.allowed_transitions
+    result = validate_transition(caller, section, route, extra_sources=call.output_sources(output_types))
+    yield from result.err() or []
+
 
 @unwrap_to_error
 def validate_workflow_call(caller: Artifact, section: ArtifactSection, child: Artifact) -> Result[None]:
-    """Check required inputs and both directions of a WorkflowCallMeta section's bindings."""
+    """Check child inputs against caller variables, then captures and the continuation against child outputs."""
     call = section.meta
     assert isinstance(call, WorkflowCallMeta)
     meta = get_workflow_meta(child.primary_section().unwrap()).unwrap()
@@ -457,7 +499,7 @@ def validate_workflow_call(caller: Artifact, section: ArtifactSection, child: Ar
     ]
     errors.extend(_workflow_input_errors(section, workflow_vars, meta))
     output_types = {name: declaration.type.name for name, declaration in meta.output_declarations()}
-    errors.extend(_workflow_output_errors(section, workflow_vars, output_types))
+    errors.extend(_workflow_output_errors(caller, section, workflow_vars, output_types))
     if errors:
         return Err(errors)
     return Ok(None)

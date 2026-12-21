@@ -1,5 +1,6 @@
 from donna.machine import action_requests as action_requests
 from donna.machine import artifacts as artifacts
+from donna.machine import calls as calls
 from donna.machine import changes as changes
 from donna.machine import context as context
 from donna.machine import errors as errors
@@ -19,6 +20,7 @@ __all__ = (
     "ExecutionContext",
     "action_requests",
     "artifacts",
+    "calls",
     "changes",
     "context",
     "errors",

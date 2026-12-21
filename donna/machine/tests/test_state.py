@@ -17,7 +17,8 @@ from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.variable_types import DecimalType, IntegerType, StringType
 from donna.machine import errors as machine_errors
 from donna.machine.action_requests import ActionRequest
-from donna.machine.artifacts import Artifact, ArtifactSection, AutomaticTransition, VariableConfig
+from donna.machine.artifacts import Artifact, ArtifactSection, VariableConfig
+from donna.machine.calls import OperationCall
 from donna.machine.changes import (
     Change,
     ChangeAddActionRequest,
@@ -521,8 +522,8 @@ class TestMutableState:
         )
         target = ReturnToCaller(
             caller=unit.visit,
-            outputs_to={VariableName("x"): VariableName("x")},
-            next_operation_id=AutomaticTransition.model_validate({"id": "next", "inputs_from": {"copy": "label"}}),
+            outputs_from={VariableName("x"): VariableName("x")},
+            next_operation_id=OperationCall.model_validate({"id": "next", "inputs_from": {"copy": "label"}}),
         )
         change = ChangeStartWorkflow(primary_section_id=make.PRIMARY_OPERATION_ID, inputs={}, return_to=target)
         execute = mocker.patch.object(_StateOperation, "execute_section", return_value=Ok([change]))
@@ -553,8 +554,8 @@ class TestMutableState:
         unit = make.work_unit(operation_id=artifact_section_id(make.ARTIFACT_ID, "call"))
         target = ReturnToCaller(
             caller=unit.visit,
-            outputs_to={VariableName("x"): VariableName("x")},
-            next_operation_id=AutomaticTransition.model_validate({"id": "next", "inputs_from": {"copy": "pending"}}),
+            outputs_from={VariableName("x"): VariableName("x")},
+            next_operation_id=OperationCall.model_validate({"id": "next", "inputs_from": {"copy": "pending"}}),
         )
         child = make.task(id=TaskId("T-3-d")).replace(variables=make.variables(x="child"), return_to=target)
         finish = make.work_unit(id=WorkUnitId("WU-4-e"), task_id=child.id, operation_id=make.SECONDARY_OPERATION_ID)
@@ -582,8 +583,8 @@ class TestMutableState:
             ReturnToCli(),
             ReturnToCaller(
                 caller=make.work_unit(operation_id=artifact_section_id(make.ARTIFACT_ID, "call")).visit,
-                outputs_to={},
-                next_operation_id=AutomaticTransition.model_validate("next"),
+                outputs_from={},
+                next_operation_id=OperationCall(id=make.SECONDARY_SECTION_ID, inputs_from={}),
             ),
         ],
     )

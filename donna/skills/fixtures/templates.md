@@ -55,7 +55,7 @@ Save the calling workflow in `workflows/review.donna.md`.
 # Review a Change
 
 ```toml donna
-start_operation_id = "review"
+start = "review()"
 ```
 
 {% import "review/steps.jinja" as review with context %}
@@ -86,7 +86,7 @@ Use Jinja filters to format values without changing the saved variables. For exa
 
 Donna checks the format names during preview and validation. These filters pass a `task_variable` placeholder through the chain unchanged so Donna can identify the reference. Other Jinja expressions, such as indexing a parsed value, can lose the placeholder.
 
-Donna renders the whole workflow on each visit. Filters run left to right on available values, even in other operations. Use distinct local names for values that need incompatible formats. If only successful runs produce JSON, pass `stdout` to a local `report` through `goto_on_success.inputs_from`.
+Donna renders the whole workflow on each visit. Filters run left to right on available values, even in other operations. Use distinct local names for values that need incompatible formats. If only successful runs produce JSON, use `on_success = "show_report(report=stdout)"` on the script and declare `report` as a local string input of `show_report`.
 
 - Use `quote("shell")` for one POSIX shell argument or `quote("toml")` for a TOML string literal. Both supply their own quoting.
 - Use `quote("md_code")` for inline code or `quote("md_fence")` for a code block. Both choose delimiters that accommodate backticks in the text. A fence accepts an optional language such as `"yaml"`.
@@ -103,7 +103,7 @@ printf '%s\n' {{ donna.lib.task_variable("label") | quote("shell") }}
 
 In a `run_script` operation, Donna checks direct `task_variable` references in the `donna script` block just as it does in the surrounding text.
 If `label` is declared but has no value, Donna stops before launching the script. Use `donna -p llm continue --var 'label=ready for review'` to retry.
-These checks exclude configuration blocks. To pass values without inserting them into script source, use `arguments_from` or `environment_from` as described in `donna -p llm skill workflows`.
+These checks exclude configuration blocks. To pass values without inserting them into script source, use `arguments` or `env = { LABEL = "label" }`. See `donna -p llm skill workflows`.
 
 ## Organize Template Libraries
 

@@ -106,8 +106,8 @@ class TestMarkdownSectionMixin:
                 config={
                     "id": "capture",
                     "kind": "donna.lib.run_script",
-                    "outputs_to": {"stdout": "bad{name}"},
-                    "goto_on_code": {"2": "42"},
+                    "vars": {"bad{name}": {}},
+                    "on_exit": {"2": "42()"},
                     "timeout": "bad",
                 },
             )
@@ -123,8 +123,8 @@ class TestMarkdownSectionMixin:
         assert isinstance(timeout.cause, pydantic.ValidationError)
 
         for error, field, expected in (
-            (capture, "outputs_to.stdout", InvalidIdentifierFormat(id_type="VariableName", value="bad{name}")),
-            (target, "goto_on_code.2", InvalidIdentifierFormat(id_type="SectionId", value="42")),
+            (capture, "vars.bad{name}.[key]", InvalidIdentifierFormat(id_type="VariableName", value="bad{name}")),
+            (target, "on_exit.2", InvalidIdentifierFormat(id_type="SectionId", value="42")),
         ):
             assert isinstance(error, InvalidIdentifierFormat)
             assert error.id_type == expected.id_type
@@ -229,8 +229,8 @@ class TestConstructArtifactFromMarkdownSource:
 ## Check
 ```toml donna
 kind = "donna.lib.run_script"
-goto_on_success = "done"
-goto_on_failure = "done"
+on_success = "done()"
+on_failure = "done()"
 # {{ donna.lib.task_variable("ignored") }}
 ```
 Read {{ donna.lib.task_variable("x") }}.
@@ -319,7 +319,21 @@ Choose {{ donna.lib.goto("finish") }} or `{{ donna.lib.goto("_approve") }}`.
             ("finish", "[contract]\noutputs = []", "contract.outputs"),
             ("finish", '[contract]\ninputs = "count"', "contract.inputs"),
             ("finish", "[contract]\ninputs = [42]", "contract.inputs.0"),
-            ("run_script", 'outputs_to = { other = "result" }', "outputs_to.other.[key]"),
+            ("run_script", 'capture = { result = "other" }', "capture.result"),
+            ("run_script", 'env = ["LANG"]', "env"),
+            ("run_script", 'next = "done()"', "next"),
+            ("run_script", 'success = "done()"', "success"),
+            ("run_script", 'failure = "done()"', "failure"),
+            ("run_script", 'exit.7 = "done()"', "exit"),
+            ("run_script", 'on_success = "done(value=stdout, value=stderr)"', "on_success"),
+            ("run_script", 'on_failure = "done"', "on_failure"),
+            ("run_script", 'on_exit.7 = "done(stdout)"', "on_exit.7"),
+            ("run_script", 'bindings = ["stdout -> result"]', "bindings"),
+            ("request_action", 'bindings = ["x -> next:y"]', "bindings"),
+            ("finish", 'bindings = ["x -> next:y"]', "bindings"),
+            ("output", 'next = { id = "done" }', "next"),
+            ("output", 'next = "done(value=child:)"', "next"),
+            ("run_workflow", 'child = "other.donna.md()"\nnext = "done()"\nbindings = ["x -> child:y"]', "bindings"),
         ],
     )
     def test_rejects_invalid_h2_fields(self, kind: str, config: str, field: str) -> None:

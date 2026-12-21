@@ -7,7 +7,8 @@ from donna.domain.artifact_ids import artifact_section_id
 from donna.domain.entities import VariableType, VariableValue
 from donna.domain.ids import VariableName
 from donna.domain.internal_ids import TaskId, WorkUnitId
-from donna.machine.artifacts import AutomaticTransition, VariableConfig
+from donna.machine.artifacts import VariableConfig
+from donna.machine.calls import OperationCall
 from donna.machine.changes import Change, ChangeSetTaskVariable
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.errors import UnassignedTaskVariable
@@ -61,8 +62,8 @@ class TestReturnToCaller:
             caller=OperationVisit(
                 task_id=make.TASK_ID, operation_id=artifact_section_id(make.ARTIFACT_ID, "call"), variables={}
             ),
-            outputs_to={VariableName("x"): VariableName("x")},
-            next_operation_id=AutomaticTransition.model_validate({"id": "next", "inputs_from": {"copy": "x"}}),
+            outputs_from={VariableName("x"): VariableName("x")},
+            next_operation_id=OperationCall.model_validate({"id": "next", "inputs_from": {"copy": "x"}}),
         )
 
     @pytest.fixture

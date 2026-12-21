@@ -83,9 +83,9 @@ class TestMarkdownTailSectionMixin:
         [
             ("finish", ""),
             ("request_action", ""),
-            ("output", 'next_operation_id = "next"'),
-            ("run_script", 'goto_on_success = "next"\ngoto_on_failure = "next"'),
-            ("run_workflow", 'workflow = "child.donna.md"\nnext_operation_id = "next"'),
+            ("output", 'next = "next()"'),
+            ("run_script", 'on_success = "next()"\non_failure = "next()"'),
+            ("run_workflow", 'child = "child.donna.md()"\nnext = "next()"'),
         ],
     )
     def test_markdown_construct_section__retains_body_references_for_validation(self, kind: str, config: str) -> None:

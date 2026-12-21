@@ -6,7 +6,8 @@ from llm_tool_cli.protocol import cell_shortcuts
 
 from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import SectionId
-from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta, AutomaticTransition
+from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta
+from donna.machine.calls import QuotedOperationCall
 from donna.machine.errors import ArtifactValidationError
 from donna.machine.operations import (
     OperationConfig,
@@ -26,14 +27,14 @@ if TYPE_CHECKING:
 
 class OutputMissingNextOperation(ArtifactValidationError):
     code: str = "donna.workflows.output_missing_next_operation_id"
-    message: str = "Output operation `{error.section_id}` must define `next_operation_id`."
+    message: str = "Output operation `{error.section_id}` must define `next`."
     ways_to_fix: list[str] = [
-        'Add `next_operation_id = "<next_operation_id>"` to the operation config block.',
+        'Add a call such as `next = "finish()"` to the operation config block.',
     ]
 
 
 class OutputConfig(OperationConfig):
-    next_operation_id: AutomaticTransition | None = None
+    next: QuotedOperationCall | None = None
 
 
 class Output(MarkdownTailSectionMixin, OperationKind):
@@ -48,8 +49,7 @@ class Output(MarkdownTailSectionMixin, OperationKind):
         primary: bool = False,
     ) -> Result[ArtifactSectionMeta]:
         output_config = cast(OutputConfig, section_config)
-        route = output_config.next_operation_id
-        if route is None:
+        if output_config.next is None:
             return Err([OutputMissingNextOperation(artifact_id=artifact_id, section_id=output_config.id)])
 
         return Ok(
@@ -58,7 +58,7 @@ class Output(MarkdownTailSectionMixin, OperationKind):
                 vars=output_config.vars,
                 inputs=output_config.contract.inputs,
                 referenced_variables=TaskVariableCollector.from_tokens(*source.analysis_source.tokens).names(),
-                allowed_transitions=[Transition.automatic("next_operation_id", route)],
+                allowed_transitions=[Transition.automatic("next", output_config.next)],
             )
         )
 

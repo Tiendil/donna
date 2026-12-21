@@ -68,23 +68,6 @@ UniqueVariableNames: TypeAlias = Annotated[
 ]
 
 
-class AutomaticTransition(BaseEntity):
-    id: SectionId
-    inputs_from: dict[VariableName, VariableName]
-
-    @pydantic.model_validator(mode="before")
-    @classmethod
-    def expand_bare_id(cls, value: object) -> object:
-        if not isinstance(value, str):
-            return value
-
-        # Keep a malformed bare id's diagnostic on the routing field itself.
-        section_id = SectionId.parse(value)
-        if section_id.is_err():
-            raise FieldValidationError(section_id.unwrap_err()[0])
-        return {"id": section_id.unwrap(), "inputs_from": {}}
-
-
 class InputContractConfig(BaseEntity):
     inputs: UniqueVariableNames = pydantic.Field(default_factory=list)
 

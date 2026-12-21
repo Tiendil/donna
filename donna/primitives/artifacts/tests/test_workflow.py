@@ -7,7 +7,8 @@ from donna.domain.entities import VariableTypeName
 from donna.domain.errors import InvalidIdentifierFormat, InvalidVariableDefault
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import BUILTIN_TYPES, DecimalType, IntegerType, StringType
-from donna.machine.artifacts import ArtifactSection, AutomaticTransition
+from donna.machine.artifacts import ArtifactSection
+from donna.machine.calls import OperationCall
 from donna.machine.changes import ChangeAddWorkUnit
 from donna.machine.errors import (
     DuplicateVariableReference,
@@ -59,7 +60,7 @@ def workflow_section(meta: WorkflowMeta | None = None) -> ArtifactSection:
         kind=make.primitive_kind("donna.primitives.artifacts.workflow.Workflow"),
         title="Workflow",
         primary=True,
-        meta=meta or WorkflowMeta(start_operation_id=AutomaticTransition.model_validate("start")),
+        meta=meta or WorkflowMeta(start=OperationCall(id=SectionId("start"), inputs_from={})),
     )
 
 
@@ -140,7 +141,7 @@ class TestWorkflow:
         "config",
         [
             "",
-            'start_operation_id = "next"',
+            'start = "next()"',
             '[contract]\ninputs = ["x"]\noutputs = ["x"]\n[vars.x]',
             '[contract]\ninputs = true\noutputs = ["missing"]\n[vars.x]\ntype = "unknown"',
         ],
@@ -211,7 +212,7 @@ class TestWorkflow:
 
     def test_markdown_construct_meta__keeps_resolved_declarations(self) -> None:
         result = construct_workflow(
-            'start_operation_id = "start"\n'
+            'start = "start()"\n'
             '[vars.pr_number]\ntype = "integer"\ndescription = "Pull request number"\n'
             '[vars.repository]\ndefault = "  team/project  "\n'
             '[vars.price]\ntype = "decimal"\ndefault = "12.3400"'
@@ -219,7 +220,7 @@ class TestWorkflow:
 
         meta = result.unwrap().meta
         assert isinstance(meta, WorkflowMeta)
-        assert meta.start_operation_id == AutomaticTransition(id=SectionId("start"), inputs_from={})
+        assert meta.start == OperationCall(id=SectionId("start"), inputs_from={})
         assert all(isinstance(name, VariableName) for name in meta.vars)
         number = meta.vars[VariableName("pr_number")]
         assert number.type is BUILTIN_TYPES[IntegerType.name]
@@ -267,6 +268,10 @@ class TestWorkflow:
     @pytest.mark.parametrize(
         ("config", "field"),
         [
+            ('start = { id = "first" }', "start"),
+            ('start = "first"', "start"),
+            ('start = "first(y=x, y=z)"', "start"),
+            ('bindings = ["x -> start:y"]', "bindings"),
             ("vars = []", "vars"),
             ('vars.count = "integer"', "vars.count"),
             ("vars.count.type = []", "vars.count.type"),
@@ -289,23 +294,23 @@ class TestWorkflow:
         assert error.scope == (machine_make.ARTIFACT_ID, "Review")
         assert error.field == field
 
-    @pytest.mark.parametrize(("config", "expected"), [({}, "first"), ({"start_operation_id": "start"}, "start")])
-    def test_execute_section__adds_work_unit_for_resolved_start_operation(
-        self, config: dict[str, str], expected: str
-    ) -> None:
+    @pytest.mark.parametrize(("config", "expected"), [("", "first"), ('start = "start()"', "start")])
+    def test_execute_section__adds_work_unit_for_resolved_start_operation(self, config: str, expected: str) -> None:
+        header = construct_workflow(config).unwrap()
         artifact = machine_make.artifact(
             [
-                workflow_section(WorkflowMeta.model_validate(config)),
+                header,
                 operation_section(id=SectionId("first"), fsm_mode=FsmMode.final),
                 operation_section(id=make.section_id("start"), fsm_mode=FsmMode.final),
             ]
         )
 
+        workflow_id = make.operation_id("review")
         result = Workflow().execute_section(
-            machine_make.task(),
-            machine_make.work_unit(),
+            machine_make.task(workflow_id=workflow_id),
+            machine_make.work_unit(operation_id=workflow_id),
             artifact,
-            make.section_id("workflow"),
+            header.id,
         )
 
         assert result.is_ok()
@@ -314,10 +319,29 @@ class TestWorkflow:
         assert change.visit.task_id == machine_make.TASK_ID
         assert change.visit.operation_id == make.operation_id(expected)
 
+    def test_execute_section__passes_one_source_to_multiple_start_arguments(self) -> None:
+        header = construct_workflow(
+            'start = "initial(text=label, copy=label)"\n[vars.label]\n[contract]\ninputs = ["label"]'
+        ).unwrap()
+        [start] = construct_sections_from_markdown(
+            machine_make.ARTIFACT_ID,
+            [operation_source('id = "initial"\n[vars.text]\n[vars.copy]\n[contract]\ninputs = ["text", "copy"]')],
+            default_section_kind=make.primitive_kind("donna.lib.finish"),
+        ).unwrap()
+        artifact = machine_make.artifact([header, start])
+        workflow_id = make.operation_id("review")
+        task = machine_make.task(workflow_id=workflow_id).replace(variables=machine_make.variables(label="ready"))
+        unit = machine_make.work_unit(operation_id=workflow_id)
+
+        [change] = Workflow().execute_section(task, unit, artifact, header.id).unwrap()
+
+        assert isinstance(change, ChangeAddWorkUnit)
+        assert change.visit.operation_id == make.operation_id("initial")
+        assert change.visit.variables == machine_make.variables(text="ready", copy="ready")
+
     def test_execute_section__workflow_input_can_validate_but_needs_a_value_on_entry(self) -> None:
         header = construct_workflow(
-            'start_operation_id = { id = "start", inputs_from = { number = "pr" } }\n'
-            '[vars.pr]\ntype = "integer"\n[contract]\ninputs = ["pr"]'
+            'start = "start(number=pr)"\n[vars.pr]\ntype = "integer"\n[contract]\ninputs = ["pr"]'
         ).unwrap()
         [start] = construct_sections_from_markdown(
             machine_make.ARTIFACT_ID,
@@ -340,9 +364,38 @@ class TestWorkflow:
         )
 
         assert isinstance(error, UnassignedTransitionSource)
-        assert error.field == "start_operation_id"
+        assert error.field == "start"
         assert error.input_name == VariableName("number")
         assert error.variable_name == VariableName("pr")
+
+    def test_validate_section__reports_every_route_that_reads_a_child_output_without_a_call(self) -> None:
+        header = construct_workflow('start = "done(text=child:report)"\n[vars.report]\ndefault = "ready"').unwrap()
+        sources = [
+            operation_source('id = "show"\nkind = "donna.lib.output"\nnext = "done(text=child:report)"'),
+            operation_source(
+                'id = "check"\nkind = "donna.lib.run_script"\n'
+                'on_success = "done(text=child:report)"\n'
+                'on_failure = "done(text=child:report)"\n'
+                'on_exit.124 = "done(text=child:report)"',
+                "```sh donna script\ntrue\n```\n",
+            ),
+            operation_source('id = "done"\n[vars.text]\n[contract]\ninputs = ["text"]'),
+        ]
+        operations = construct_sections_from_markdown(
+            machine_make.ARTIFACT_ID, sources, default_section_kind=make.primitive_kind("donna.lib.finish")
+        ).unwrap()
+        artifact = machine_make.artifact([header, *operations])
+
+        errors = Workflow().validate_section(artifact, header.id).unwrap_err()
+
+        fields = set()
+        for error in errors:
+            assert isinstance(error, InvalidTransitionBinding)
+            assert error.destination_id == SectionId("done")
+            assert error.input_name == VariableName("text")
+            assert "child:report" in error.reason
+            fields.add(error.field)
+        assert fields == {"start", "next", "on_success", "on_failure", "on_exit.124"}
 
     def test_validate_section__first_operation_needs_a_binding_for_a_required_local(self) -> None:
         header = construct_workflow("").unwrap()
@@ -355,7 +408,7 @@ class TestWorkflow:
         [error] = Workflow().validate_section(machine_make.artifact([header, start]), header.id).unwrap_err()
 
         assert isinstance(error, InvalidTransitionBinding)
-        assert error.field == "start_operation_id"
+        assert error.field == "start"
         assert error.input_name == VariableName("label")
 
     def test_validate_variables__allows_workflow_inputs_and_reused_local_inputs(self) -> None:
@@ -367,11 +420,11 @@ class TestWorkflow:
                 "$$donna goto show donna$$",
             ),
             operation_source(
-                'id = "show"\nkind = "donna.lib.output"\nnext_operation_id = "run"\n'
+                'id = "show"\nkind = "donna.lib.output"\nnext = "run()"\n'
                 f'[vars.result]\ndefault = "hello"\n{contract}'
             ),
             operation_source(
-                'id = "run"\nkind = "donna.lib.run_script"\ngoto_on_success = "done"\ngoto_on_failure = "done"\n'
+                'id = "run"\nkind = "donna.lib.run_script"\non_success = "done()"\non_failure = "done()"\n'
                 f'{contract}\n[vars.result]\ntype = "integer"\ndefault = 0',
                 "```sh donna script\ntrue\n```\n",
             ),
@@ -507,10 +560,9 @@ class TestWorkflow:
 
     @pytest.mark.parametrize("target", ["missing", "workflow", "note"])
     def test_validate_section__requires_a_real_entry_operation(self, target: str) -> None:
-        route = AutomaticTransition.model_validate(target)
         artifact = machine_make.artifact(
             [
-                workflow_section(WorkflowMeta(start_operation_id=route)),
+                workflow_section(WorkflowMeta(start=OperationCall(id=SectionId(target), inputs_from={}))),
                 machine_make.artifact_section(id=SectionId("note")),
             ]
         )
@@ -520,7 +572,7 @@ class TestWorkflow:
         assert isinstance(error, InvalidTransitionDestination)
         assert error.artifact_id == artifact.id
         assert error.section_id == SectionId("workflow")
-        assert error.field == "start_operation_id"
+        assert error.field == "start"
         assert error.destination_id == SectionId(target)
 
     @pytest.mark.parametrize("target", ["note", "missing"])
@@ -546,10 +598,10 @@ class TestWorkflow:
     @pytest.mark.parametrize("entry", ["start", "done"])
     @pytest.mark.parametrize("target", ["missing", "note", "review"])
     def test_validate_section__reports_invalid_goto_even_in_unreachable_actions(self, entry: str, target: str) -> None:
-        header = construct_workflow(f'start_operation_id = "{entry}"').unwrap()
+        header = construct_workflow(f'start = "{entry}()"').unwrap()
         invalid_goto = f"$$donna goto {target} donna$$"
         sources = [
-            operation_source('id = "start"\nkind = "donna.lib.output"\nnext_operation_id = "verify"'),
+            operation_source('id = "start"\nkind = "donna.lib.output"\nnext = "verify()"'),
             operation_source(
                 'id = "verify"\nkind = "donna.lib.request_action"', f"$$donna goto done donna$$ or {invalid_goto}"
             ),
@@ -581,6 +633,17 @@ class TestWorkflow:
         artifact = machine_make.artifact([header, *operations])
 
         assert Workflow().validate_section(artifact, header.id).is_ok()
+
+    @pytest.mark.parametrize("mode", [FsmMode.start, FsmMode.normal])
+    def test_validate_route_count__requires_an_outgoing_route_for_nonfinal_operations(self, mode: FsmMode) -> None:
+        workflow = workflow_section()
+        operation = operation_section(id=SectionId("step"), fsm_mode=mode)
+
+        [error] = Workflow._validate_route_count(workflow, operation).unwrap_err()
+
+        assert isinstance(error, NoOutgoingTransitions)
+        assert error.section_id == workflow.id
+        assert error.workflow_section_id == operation.id
 
     def test_validate_section__rejects_outgoing_transitions_on_unreachable_final_operation(self) -> None:
         start = operation_section(id=SectionId("start"), fsm_mode=FsmMode.final)

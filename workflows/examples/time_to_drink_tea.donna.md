@@ -12,9 +12,9 @@ and branches on the answer.
 ```toml donna
 id = "get_current_time"
 kind = "donna.lib.run_script"
-outputs_to = { stdout = "current_time" }
-goto_on_success = "ask_about_tea"
-goto_on_failure = "finish"
+capture.current_time = "stdout"
+on_success = "ask_about_tea()"
+on_failure = "finish()"
 ```
 
 ```bash donna script

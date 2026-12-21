@@ -8,13 +8,7 @@ from donna.domain.entities import VariableTypeName
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import BUILTIN_TYPES, StringType
 from donna.machine import errors as machine_errors
-from donna.machine.artifacts import (
-    Artifact,
-    ArtifactSectionMeta,
-    AutomaticTransition,
-    InputContractConfig,
-    VariableConfig,
-)
+from donna.machine.artifacts import Artifact, ArtifactSectionMeta, InputContractConfig, VariableConfig
 from donna.machine.primitives import Primitive
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, services_scope
@@ -38,35 +32,6 @@ class TestVariableConfig:
 
         assert declaration.type is BUILTIN_TYPES[StringType.name]
         assert declaration.default is None
-
-
-class TestAutomaticTransition:
-    def test_model_validate__bare_id_has_no_bindings(self) -> None:
-        transition = AutomaticTransition.model_validate("review")
-
-        assert transition.id == SectionId("review")
-        assert transition.inputs_from == {}
-
-    def test_model_validate__parses_destination_inputs_and_source_names(self) -> None:
-        transition = AutomaticTransition.model_validate({"id": "review", "inputs_from": {"message": "report"}})
-
-        assert transition.id == SectionId("review")
-        assert transition.inputs_from == {VariableName("message"): VariableName("report")}
-
-    @pytest.mark.parametrize(
-        "invalid",
-        [
-            {"id": "review"},
-            {"inputs_from": {}},
-            {"id": "review", "inputs_from": {}, "extra": 1},
-            {"id": "review", "inputs_from": ["report"]},
-            {"id": "review", "inputs_from": {" bad": "report"}},
-            {"id": "review", "inputs_from": {"message": "bad "}},
-        ],
-    )
-    def test_model_validate__rejects_invalid_transition_tables(self, invalid: dict[str, object]) -> None:
-        with pytest.raises(ValidationError):
-            AutomaticTransition.model_validate(invalid)
 
 
 class TestInputContractConfig:

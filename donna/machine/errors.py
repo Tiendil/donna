@@ -1,4 +1,6 @@
-from typing import ClassVar
+from typing import Annotated, ClassVar
+
+import pydantic
 
 from donna.core import errors as core_errors
 from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId
@@ -6,6 +8,10 @@ from donna.domain.entities import VariableTypeName, WorkflowDepth
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.internal_ids import ActionRequestId
 from donna.domain.variable_types import BUILTIN_TYPES
+from donna.machine.calls import BindingSource
+
+# Diagnostics show the reference as written. Saved calls keep structured keys for child outputs.
+type _DiagnosticSource = Annotated[BindingSource, pydantic.PlainSerializer(str, return_type=str, when_used="json")]
 
 
 class InternalError(core_errors.InternalError):
@@ -284,7 +290,7 @@ class UndeclaredTaskVariable(ArtifactValidationError):
         "but neither this operation nor its workflow declares the variable."
     )
     ways_to_fix: list[str] = [
-        "Check the name. Scripts reserve `stdout` and `stderr` for output bindings.",
+        "Check the name. Scripts reserve `stdout` and `stderr` for their output streams.",
         'For a new variable, declare `[vars."{error.variable_name}"]` in this operation (H2) or the workflow (H1).',
         "To share another operation's local value, move its declaration to the workflow "
         "or pass the value to an input of this operation.",
@@ -320,8 +326,8 @@ class RunWorkflowMissingInput(ArtifactValidationError):
         "The child requires input `{error.variable_name}` of type `{error.variable_type}`."
     )
     ways_to_fix: list[str] = [
-        'Add `"{error.variable_name}" = "source"` to the call\'s `inputs_from` mapping. '
-        'Replace `"source"` with the name of a caller variable of type `{error.variable_type}`.',
+        "Add `{error.variable_name}=source` to the arguments of the `child` call. "
+        "Replace `source` with the name of a caller variable of type `{error.variable_type}`.",
         "Alternatively, give the child input a default.",
     ]
     workflow_id: ArtifactId
@@ -332,16 +338,16 @@ class RunWorkflowMissingInput(ArtifactValidationError):
 class RunWorkflowInvalidInput(ArtifactValidationError):
     code: str = "donna.workflows.run_workflow_invalid_input"
     message: str = (
-        "Operation `{error.artifact_id}:{error.section_id}` cannot supply `inputs_from.{error.input_name}` "
-        "to `{error.workflow_id}` from `{error.variable_name}`. {error.reason}"
+        "Operation `{error.artifact_id}:{error.section_id}` cannot supply argument `{error.input_name}` "
+        "to `{error.workflow_id}`. {error.reason}"
     )
     ways_to_fix: list[str] = [
-        "Map a child input from `contract.inputs` to a caller variable of the same type.",
+        "Pass a caller variable to a child input of the same type listed in `contract.inputs`.",
         "For a local source, give it a default or supply it through the calling operation's `contract.inputs`.",
     ]
     workflow_id: ArtifactId
     input_name: VariableName
-    variable_name: VariableName
+    variable_name: _DiagnosticSource
     reason: str
 
 
@@ -349,7 +355,7 @@ class RunWorkflowUnassignedInput(EnvironmentError):
     code: str = "donna.workflows.run_workflow_unassigned_input"
     message: str = (
         "Operation `{error.artifact_id}:{error.section_id}` did not start `{error.workflow_id}`. "
-        "Caller variable `{error.variable_name}` for `inputs_from.{error.input_name}` has no value."
+        "Caller variable `{error.variable_name}` for argument `{error.input_name}` has no value."
     )
     ways_to_fix: list[str] = [
         "Retry the call with `donna continue --var '{error.variable_name}=VALUE'` using the same global options."
@@ -364,13 +370,12 @@ class RunWorkflowUnassignedInput(EnvironmentError):
 class RunWorkflowInvalidOutput(ArtifactValidationError):
     code: str = "donna.workflows.run_workflow_invalid_output"
     message: str = (
-        "Operation `{error.artifact_id}:{error.section_id}` cannot map `outputs_to.{error.output_name}` "
-        "from `{error.workflow_id}` to `{error.variable_name}`. {error.reason}"
+        "Operation `{error.artifact_id}:{error.section_id}` cannot capture output `{error.output_name}` "
+        "from `{error.workflow_id}` in `{error.variable_name}`. {error.reason}"
     )
     ways_to_fix: list[str] = [
-        "Map each selected child output to a different variable of the same type declared in the calling "
-        "operation or its workflow.",
-        "If the child is waiting at `finish`, restore the declarations for the saved binding and retry "
+        "In `capture`, assign a declared child output to a caller variable of the same type.",
+        "If the child is waiting at `finish`, restore the declarations for the saved capture and retry "
         "with `donna continue`.",
     ]
     workflow_id: ArtifactId
@@ -400,11 +405,14 @@ class InvalidTransitionBinding(ArtifactValidationError):
     code: str = "donna.workflows.invalid_transition_binding"
     message: str = (
         "Section `{error.section_id}` uses `{error.field}` to enter `{error.destination_id}`. "
-        "Invalid binding for input `{error.input_name}`. {error.reason}"
+        "Invalid argument `{error.input_name}`. {error.reason}"
     )
     ways_to_fix: list[str] = [
-        "Give an unbound local input a default in the destination operation.",
-        "On routes that accept `inputs_from`, bind each input to a visible variable of the same type.",
+        "In the `{error.field}` call, use `{error.input_name}=source` with a source of the same type.",
+        "Use `child:NAME` only in the `next` call of `run_workflow`. Check the child's `contract.outputs` "
+        "with `donna describe`.",
+        "For a saved return, restore the output required by the saved call and retry with `donna continue`.",
+        "If you omit a required local argument, give the destination input a default.",
     ]
     field: str
     destination_id: SectionId
@@ -416,17 +424,22 @@ class UnassignedTransitionSource(ArtifactValidationError):
     code: str = "donna.workflows.unassigned_transition_source"
     message: str = (
         "Section `{error.section_id}` cannot follow `{error.field}` to `{error.destination_id}`. "
-        "Input `{error.input_name}` needs a value from unassigned variable `{error.variable_name}`."
+        "Input `{error.input_name}` needs a value from `{error.variable_name}`."
     )
     ways_to_fix: list[str] = [
-        "Assign the source variable before the transition runs.",
-        "To supply the missing value on retry, use `donna continue --var {error.variable_name}=VALUE`.",
+        "{error.retry_hint}",
         "Retrying a script with `donna continue` runs it again and can repeat its external effects.",
     ]
     field: str
     destination_id: SectionId
     input_name: VariableName
-    variable_name: VariableName
+    variable_name: _DiagnosticSource
+
+    @property
+    def retry_hint(self) -> str:
+        if isinstance(self.variable_name, VariableName):
+            return f"To supply the missing value on retry, use `donna continue --var {self.variable_name}=VALUE`."
+        return f"Check that the operation supplies `{self.variable_name}` before the transition runs."
 
 
 class DuplicateSectionId(ArtifactValidationError):

@@ -4,7 +4,7 @@ from llm_tool_cli.protocol.logic_cells import ContentCell
 
 from donna.context.tests.helpers import FakeOutputEmitter
 from donna.domain.ids import VariableName
-from donna.machine.artifacts import Artifact, AutomaticTransition, VariableConfig
+from donna.machine.artifacts import Artifact, VariableConfig
 from donna.machine.changes import ChangeAddWorkUnit
 from donna.machine.errors import InvalidTransitionBinding, UnassignedTransitionSource
 from donna.machine.operations import FsmMode, OperationMeta, Transition, WorkflowMeta, validate_operation_transitions
@@ -14,7 +14,7 @@ from donna.primitives.tests import make
 from donna.workspaces.tests import make as workspace_make
 
 
-def output_artifact(route: str | dict[str, object], message: VariableConfig) -> Artifact:
+def output_artifact(inputs: dict[str, str], message: VariableConfig) -> Artifact:
     workflow = machine_make.artifact_section(
         primary=True, meta=WorkflowMeta(vars={VariableName("pending"): VariableConfig()})
     )
@@ -22,7 +22,13 @@ def output_artifact(route: str | dict[str, object], message: VariableConfig) -> 
         id=make.section_id("start"),
         description="Agent message",
         meta=OperationMeta(
-            allowed_transitions=[Transition.automatic("next_operation_id", AutomaticTransition.model_validate(route))]
+            allowed_transitions=[
+                Transition(
+                    destination_id=machine_make.SECONDARY_SECTION_ID,
+                    field="next",
+                    inputs_from={VariableName(name): VariableName(source) for name, source in inputs.items()},
+                )
+            ]
         ),
     )
     destination = machine_make.artifact_section(
@@ -39,20 +45,20 @@ def output_artifact(route: str | dict[str, object], message: VariableConfig) -> 
 
 class TestOutput:
     @pytest.mark.parametrize(
-        ("route", "bindings"),
+        ("invocation", "bindings"),
         [
-            ("next", {}),
-            ({"id": "next", "inputs_from": {"message": "report"}}, {"message": "report"}),
+            ("next()", {}),
+            ("next(message=report, copy=report)", {"message": "report", "copy": "report"}),
         ],
     )
     def test_markdown_construct_meta__records_next_operation_transition(
-        self, route: str | dict[str, object], bindings: dict[str, str]
+        self, invocation: str, bindings: dict[str, str]
     ) -> None:
         result = Output().markdown_construct_meta(
             artifact_id=machine_make.ARTIFACT_ID,
             source=workspace_make.section_source(),
             section_config=OutputConfig.model_validate(
-                {"id": "start", "kind": "donna.lib.output", "fsm_mode": "start", "next_operation_id": route}
+                {"id": "start", "kind": "donna.lib.output", "fsm_mode": "start", "next": invocation}
             ),
             description="message",
         )
@@ -64,7 +70,7 @@ class TestOutput:
         assert meta.allowed_transitions == [
             Transition(
                 destination_id=make.section_id("next"),
-                field="next_operation_id",
+                field="next",
                 inputs_from={VariableName(name): VariableName(source) for name, source in bindings.items()},
             )
         ]
@@ -85,11 +91,11 @@ class TestOutput:
         assert error.artifact_id == machine_make.ARTIFACT_ID
         assert error.section_id == make.section_id("start")
 
-    @pytest.mark.parametrize("route", ["next", {"id": "next", "inputs_from": {"message": "stdout"}}])
+    @pytest.mark.parametrize("inputs", [{}, {"message": "stdout"}])
     def test_validate_operation_transitions__rejects_missing_binding_or_script_stream(
-        self, route: str | dict[str, object]
+        self, inputs: dict[str, str]
     ) -> None:
-        artifact = output_artifact(route, VariableConfig())
+        artifact = output_artifact(inputs, VariableConfig())
         section = artifact.get_section(make.section_id("start")).unwrap()
 
         [error] = validate_operation_transitions(artifact, section).unwrap_err()
@@ -97,12 +103,12 @@ class TestOutput:
         assert isinstance(error, InvalidTransitionBinding)
         assert error.section_id == make.section_id("start")
         assert error.destination_id == machine_make.SECONDARY_SECTION_ID
-        assert error.field == "next_operation_id"
+        assert error.field == "next"
         assert error.input_name == VariableName("message")
 
-    def test_execute_section__bare_id_emits_message_and_applies_destination_default(self) -> None:
+    def test_execute_section__empty_call_emits_message_and_applies_destination_default(self) -> None:
         emitter = FakeOutputEmitter()
-        artifact = output_artifact("next", VariableConfig(default="ready"))
+        artifact = output_artifact({}, VariableConfig(default="ready"))
 
         with output.scope(emitter):
             result = Output().execute_section(
@@ -124,8 +130,7 @@ class TestOutput:
 
     def test_execute_section__unassigned_source_prevents_emission_even_with_a_destination_default(self) -> None:
         emitter = FakeOutputEmitter()
-        route: dict[str, object] = {"id": "next", "inputs_from": {"message": "pending"}}
-        artifact = output_artifact(route, VariableConfig(default="ready"))
+        artifact = output_artifact({"message": "pending"}, VariableConfig(default="ready"))
         unit = machine_make.work_unit(operation_id=make.operation_id("start"))
 
         with output.scope(emitter):
@@ -133,6 +138,6 @@ class TestOutput:
 
         [error] = result.unwrap_err()
         assert isinstance(error, UnassignedTransitionSource)
-        assert error.field == "next_operation_id"
+        assert error.field == "next"
         assert error.variable_name == VariableName("pending")
         assert emitter.cells == []

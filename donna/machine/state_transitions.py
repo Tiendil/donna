@@ -15,8 +15,9 @@ from donna.domain.entities import VariableType, VariableValue
 from donna.domain.errors import InvalidVariableText
 from donna.domain.ids import VariableName
 from donna.domain.internal_ids import TaskId
-from donna.machine.artifacts import Artifact, ArtifactSection, AutomaticTransition
+from donna.machine.artifacts import Artifact, ArtifactSection
 from donna.machine.caches import caches
+from donna.machine.calls import BindingSource, OperationCall
 from donna.machine.changes import (
     Change,
     ChangeAddWorkUnit,
@@ -42,12 +43,12 @@ from donna.machine.operations import (
     VariableDeclarations,
     VariableScopeMeta,
     WorkflowCallMeta,
+    WorkflowMeta,
     _resolve_action_destination,
     _workflow_output_errors,
     _workflow_variables,
     get_workflow_meta,
     validate_artifacts,
-    validate_transition,
     variable_defaults,
 )
 from donna.machine.tasks import OperationVisit, ReturnToCaller, ReturnToCli, Task, VariableValues, WorkUnit
@@ -247,7 +248,7 @@ def _validate_input_values(
     source: ArtifactSection,
     destination: OperationMeta,
     transition: Transition,
-    sources: Set[VariableName],
+    sources: Set[BindingSource],
     assigned_workflow_vars: Set[VariableName],
 ) -> Result[None]:
     assert transition.inputs_from is not None
@@ -273,13 +274,13 @@ def _validate_input_values(
 
 
 @unwrap_to_error
-def prepare_transition(
+def prepare_transition[Source: BindingSource](
     artifact: Artifact,
     task: Task,
     visit: OperationVisit,
     transition: Transition,
     *,
-    extra_sources: Mapping[VariableName, VariableValue[object]],
+    extra_sources: Mapping[Source, VariableValue[object]],
     workflow_updates: Mapping[VariableName, VariableValue[object]],
 ) -> Result[list[Change]]:
     """Return changes for a validated automatic transition without mutating the task or current visit.
@@ -299,28 +300,26 @@ def prepare_transition(
     destination = artifact.get_section(transition.destination_id).unwrap().meta
     assert isinstance(destination, OperationMeta)
 
-    # Read every binding from the same snapshot, including pending workflow assignments.
-    sources = task.variables | source.meta.local_values(visit.variables)
-    sources.update(extra_sources)
-    sources.update(workflow_updates)
+    sources = source.meta.source_values(task.variables, visit.variables, extra_sources, workflow_updates)
 
     assigned = task.variables.keys() | workflow_updates.keys()
     _validate_input_values(source, destination, transition, sources.keys(), assigned).unwrap()
 
     assignments = dict(workflow_updates)
-    assignments.update({name: sources[variable] for name, variable in transition.inputs_from.items()})
+    for name, variable in transition.inputs_from.items():
+        assignments[name] = sources[variable]
     operation_id = artifact_section_id(artifact.id, transition.destination_id)
     return Ok(_operation_entry_changes(task.id, operation_id, destination, assignments))
 
 
 @unwrap_to_error
 def prepare_return_to_caller(
-    artifact: Artifact, section: ArtifactSection, task: Task, visit: OperationVisit
+    artifact: Artifact, section: ArtifactSection, task: Task, visit: OperationVisit, child: WorkflowMeta
 ) -> Result[ReturnToCaller]:
-    """Check the caller's next inputs before starting the child, counting its mapped outputs as available.
+    """Check the caller's next inputs before starting the child.
 
-    Pass the current WorkflowCallMeta section after validate_transition. Check the child's
-    contract with validate_workflow_call before applying the returned bindings.
+    Pass the child metadata checked by validate_workflow_call. Its declared outputs and the
+    caller's captures will be available when the child returns.
     """
     call = section.meta
     assert isinstance(call, WorkflowCallMeta)
@@ -329,12 +328,13 @@ def prepare_return_to_caller(
     destination = artifact.get_section(transition.destination_id).unwrap().meta
     assert isinstance(destination, OperationMeta)
 
-    targets = set(call.outputs_to.values())
-    sources = task.variables.keys() | call.local_values(visit.variables).keys() | targets
+    targets = call.outputs_from.keys()
+    outputs = call.output_sources(dict(child.output_declarations()))
+    sources = task.variables.keys() | call.local_values(visit.variables).keys() | targets | outputs.keys()
     assigned = task.variables.keys() | (targets - call.vars.keys())
     _validate_input_values(section, destination, transition, sources, assigned).unwrap()
-    route = AutomaticTransition(id=transition.destination_id, inputs_from=transition.inputs_from)
-    return Ok(ReturnToCaller(caller=visit, outputs_to=call.outputs_to, next_operation_id=route))
+    route = OperationCall(id=transition.destination_id, inputs_from=transition.inputs_from)
+    return Ok(ReturnToCaller(caller=visit, outputs_from=call.outputs_from, next_operation_id=route))
 
 
 @unwrap_to_error
@@ -354,27 +354,28 @@ def prepare_workflow_return(caller: Task, return_to: ReturnToCaller, outputs: Va
     # Bindings belong to the saved visit. Check them against the values and declarations available at finish.
     [continuation] = section.meta.allowed_transitions
     transition = Transition.automatic(continuation.field, return_to.next_operation_id)
-    call = section.meta.replace(outputs_to=return_to.outputs_to, allowed_transitions=[transition])
+    call = section.meta.replace(outputs_from=return_to.outputs_from, allowed_transitions=[transition])
     source = section.replace(meta=call)
     output_types = {name: value.type.name for name, value in outputs.items()}
     errors: EnvironmentErrors = list(
-        _workflow_output_errors(source, _workflow_variables(artifact).unwrap(), output_types)
+        _workflow_output_errors(artifact, source, _workflow_variables(artifact).unwrap(), output_types)
     )
     if errors:
         return Err(errors)
-    validate_transition(artifact, source, transition).unwrap()
 
-    local_updates: VariableValues = {}
+    extra_sources = call.output_sources(outputs)
     workflow_updates: VariableValues = {}
-    for output, target in call.outputs_to.items():
-        updates = local_updates if target in call.vars else workflow_updates
-        updates[target] = outputs[output]
+    for target, output in call.outputs_from.items():
+        if target in call.vars:
+            extra_sources[target] = outputs[output]
+        else:
+            workflow_updates[target] = outputs[output]
 
     return prepare_transition(
         artifact,
         caller,
         visit,
         transition,
-        extra_sources=local_updates,
+        extra_sources=extra_sources,
         workflow_updates=workflow_updates,
     )

@@ -67,6 +67,7 @@ Actual workflow code:
 
 ```toml donna
 [vars.current_time]
+type = "string"
 ```
 
 This workflow checks the current time, asks the agent whether it is tea time,
@@ -77,9 +78,9 @@ and branches on the answer.
 ```toml donna
 id = "get_current_time"
 kind = "donna.lib.run_script"
-outputs_to = { stdout = "current_time" }
-goto_on_success = "ask_about_tea"
-goto_on_failure = "finish"
+capture.current_time = "stdout"
+on_success = "ask_about_tea()"
+on_failure = "finish()"
 ```
 
 ```bash donna script
@@ -132,7 +133,7 @@ How to read workflow's source:
 - The H1 section gives Donna the workflow title and summary that appear in `donna list`. It also declares `current_time` so one operation can save the time and another can read it.
 - Each H2 section is an operation section. Donna runs operations in the order selected by the workflow state machine.
 - `toml donna` blocks configure section id, type and behavior. Here, the operation types are `donna.lib.run_script`, `donna.lib.request_action`, and `donna.lib.finish`.
-- `Get Current Time` is a `run_script` operation. Donna runs the shell script from the project root. `outputs_to` saves stdout in the workflow variable `current_time` on every exit. On success Donna moves to `ask_about_tea`.
+- `Get Current Time` runs the shell script from the project root. `capture.current_time = "stdout"` saves its standard output in `current_time` on every exit. Donna calls `ask_about_tea()` on success and `finish()` on failure.
 - `Ask About Tea` is a `request_action` operation. The agent will see a request for action with the rendered current time, the question, and the two allowed transitions: `turn_on_kettle` or `finish`.
 - `donna.lib.task_variable("current_time")` is rendered as the value captured from the script output.
 - `donna.lib.goto(...)` shows the local operation id in the instructions. Donna groups the completion commands below them and fills in the request id.
@@ -412,10 +413,13 @@ A workflow file has one H1 section for the workflow and H2 sections for operatio
 Common built-in operation kinds:
 
 - `donna.lib.request_action` pauses and asks the agent to perform work.
-- `donna.lib.run_script` runs a script from the project root. Use `arguments_from` and `environment_from` to pass workflow or local values as arguments and environment variables.
-- `donna.lib.run_workflow` calls a child workflow. Use `inputs_from` to supply child inputs and `outputs_to` to copy selected results back to the parent before Donna follows `next_operation_id`.
+- `donna.lib.run_script` runs a script from the project root. Use `arguments` for command-line arguments and `env` for environment variables.
+- `donna.lib.run_workflow` calls a child workflow, for example `child = "./child.donna.md(text=draft)"`.
 - `donna.lib.output` prints information and continues.
 - `donna.lib.finish` finishes the workflow task.
+
+Write automatic transitions as quoted calls. Use `next = "finish()"` for a call without arguments or `on_failure = "fix(problem=stderr)"` to pass the script's error output to `fix` on failure.
+Use `capture` to keep a script stream or child result in a workflow variable.
 
 Workflow text can use directives such as `donna.lib.goto(...)` for transitions, `donna.lib.task_variable(...)` for workflow and local values, and `donna.lib.path(...)` for normalized project paths.
 Before starting a workflow, Donna checks that the workflow or operation declares each variable referenced directly through `task_variable`.

@@ -10,8 +10,8 @@ from donna.domain.artifact_ids import ArtifactSectionId, split_artifact_section_
 from donna.domain.entities import VariableValue
 from donna.domain.ids import VariableName
 from donna.domain.internal_ids import TaskId, WorkUnitId
-from donna.machine.artifacts import AutomaticTransition
 from donna.machine.caches import caches
+from donna.machine.calls import OperationCall
 from donna.machine.context import execution_context
 
 if TYPE_CHECKING:
@@ -43,8 +43,8 @@ class ReturnToCaller(BaseEntity):
     """Resume the saved calling visit using the bindings selected when it started the child."""
 
     caller: OperationVisit
-    outputs_to: dict[VariableName, VariableName]
-    next_operation_id: AutomaticTransition
+    outputs_from: dict[VariableName, VariableName]
+    next_operation_id: OperationCall
 
     def prepare_return(self, state: "BaseState", outputs: VariableValues) -> Result[list["Change"]]:
         """Prepare the transition using the saved visit and the caller's current workflow values.
