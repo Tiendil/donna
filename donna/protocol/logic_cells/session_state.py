@@ -37,7 +37,10 @@ class SessionStateCell(UniformCell):
 
             - If the developer requested unrelated work, ask whether to continue this session or start a new one.
             - Before retrying a script, check what it already did. Running it again can repeat its external effects.
-            - To retry the failed operation with its saved inputs, use `donna continue` with the same global options.
+            - Choose one retry command and keep the same global options.
+              - Use `donna continue` to retry with the saved values.
+              - Use `donna continue --var NAME=VALUE` to retry with a new value. The workflow or failed operation
+                must declare the variable. Repeat `--var` for each assignment. Omitted variables stay unchanged.
                 """)
 
         elif self.can_continue:

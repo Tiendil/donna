@@ -24,7 +24,8 @@ class TestSessionStateCell:
 
         assert output.content is not None
         assert failed in output.content
-        assert "donna continue" in output.content
+        assert "`donna continue`" in output.content
+        assert "donna continue --var NAME=VALUE" in output.content
 
     def test_model_validate__rejects_journal_delivery(self) -> None:
         with pytest.raises(pydantic.ValidationError, match="is_journal"):
@@ -71,6 +72,7 @@ class TestSessionStateCell:
         assert output.content is not None
         assert output.content == output.content.strip()
         assert message in output.content
+        assert "--var" not in output.content
         if started and tasks and units and not runnable:
             assert "wait" in output.content.lower()
         assert output.meta == {
