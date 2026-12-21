@@ -1,10 +1,10 @@
 import re
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar, Self, cast
 
 import pydantic
 from llm_tool_cli.core.result import Ok, Result, unwrap_to_error
+from markdown_it.token import Token
 
-from donna.domain import errors as domain_errors
 from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import SectionId
 from donna.machine.action_requests import ActionRequest
@@ -18,20 +18,31 @@ if TYPE_CHECKING:
     from donna.machine.tasks import Task, WorkUnit
 
 
-def extract_transitions(text: str) -> list[SectionId]:
-    """Return each local destination once, in order of its first goto in analysis Markdown."""
-    pattern = r"\$\$donna\s+goto\s+([a-zA-Z0-9_\-./:]+)\s+donna\$\$"
-    matches = re.findall(pattern, text)
+class TransitionCollector:
+    """Collect distinct local destinations in order of first goto in the analyzed request body."""
 
-    transitions: list[SectionId] = []
+    __slots__ = ("_destinations",)
 
-    for match in dict.fromkeys(matches):
-        transition_result = SectionId.parse(match)
-        if transition_result.is_err():
-            raise domain_errors.InvalidIdentifier(details={"value": match})
-        transitions.append(transition_result.unwrap())
+    def __init__(self) -> None:
+        self._destinations: dict[SectionId, None] = {}
 
-    return transitions
+    @classmethod
+    def from_tokens(cls, *values: Token) -> Self:
+        collector = cls()
+        collector.push_tokens(*values)
+        return collector
+
+    def push_tokens(self, *values: Token) -> None:
+        # Formatting the body as Markdown can escape underscores in destination ids.
+        self.push_texts(*(token.content for token in values))
+
+    def push_texts(self, *values: str) -> None:
+        for text in values:
+            for name in re.findall(r"\$\$donna\s+goto\s+([a-zA-Z0-9_\-./:]+)\s+donna\$\$", text):
+                self._destinations[SectionId(name)] = None
+
+    def destinations(self) -> list[SectionId]:
+        return list(self._destinations)
 
 
 class RequestActionConfig(OperationConfig):
@@ -56,15 +67,15 @@ class RequestAction(MarkdownTailSectionMixin, OperationKind):
         primary: bool = False,
     ) -> Result[ArtifactSectionMeta]:
         request_config = cast(RequestActionConfig, section_config)
-        analysis = source.analysis_source.as_markdown(with_title=False)
+        tokens = source.analysis_source.tokens
 
         return Ok(
             OperationMeta(
                 fsm_mode=request_config.fsm_mode,
                 vars=request_config.vars,
                 inputs=request_config.contract.inputs,
-                referenced_variables=TaskVariableCollector.from_tokens(*source.analysis_source.tokens).names(),
-                allowed_transitions=extract_transitions(analysis),
+                referenced_variables=TaskVariableCollector.from_tokens(*tokens).names(),
+                allowed_transitions=TransitionCollector.from_tokens(*tokens).destinations(),
             )
         )
 

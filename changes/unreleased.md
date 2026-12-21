@@ -18,6 +18,7 @@
   - Use the `transitions` array for automation. Read each destination's `next_operation` and `inputs`. A missing `default` means the input is required.
   - Keep the workflow available while requests are pending. Donna reads the current destinations and inputs when displaying a request.
 - Pass an ordered list of distinct local section ids to `OperationMeta.allowed_transitions` in custom operations.
+  - For action requests, import `TransitionCollector` from `donna.primitives.sections`. Use `TransitionCollector.from_tokens(*source.analysis_source.tokens).destinations()` to collect each destination once in order of its first `goto` in the body.
 - In custom Markdown operations, import `TaskVariableCollector` from `donna.primitives.sections`. In `markdown_construct_meta`, use `collector = TaskVariableCollector.from_tokens(*source.analysis_source.tokens)` to collect references from the body.
   - If your operation executes a `donna script` block, read `analysis_script = source.analysis_source.script().unwrap()`. If it is present, call `collector.push_texts(analysis_script)` after collecting the body.
   - Pass `referenced_variables=collector.names()` to `OperationMeta`. The collector returns each name once in order of first use across calls. Donna checks declarations at startup and checks for values before executing the operation.
@@ -63,6 +64,7 @@
 
 ### Changes
 
+- Fixed missing action request choices when a `goto` destination started or ended with an underscore in plain Markdown text.
 - Extended direct `task_variable` checks to `donna script` blocks in `run_script`. Donna rejects undeclared names at validation and stops before launch if a value is missing.
 - Added the Jinja filters `quote`, `parse`, `render`, `strftime`, `encode` and `decode`. Extended `escape` with Markdown and regular expression formats and kept HTML as its default.
 - Changed execution to stop before an operation runs if a direct `task_variable` reference in its body has no value. The error identifies the operation and variable.

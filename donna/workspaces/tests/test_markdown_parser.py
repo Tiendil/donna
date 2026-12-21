@@ -255,18 +255,22 @@ Read {{ donna.lib.task_variable("z") }} and {{ donna.lib.task_variable("x") }}.
 ## Review {{ donna.lib.goto("heading") }}
 ```toml donna
 kind = "donna.lib.request_action"
+# {{ donna.lib.goto("config") }}
 ```
 Read {{ donna.lib.task_variable("x") }}.
+Approve with {{ donna.lib.goto("_approve") }}.
+
+Revise with {{ donna.lib.goto("revise_") }}.
 ```sh donna script
 echo {{ donna.lib.task_variable("y") }} {{ donna.lib.goto("unused") }}
 ```
-Choose {{ donna.lib.goto("finish") }}.
+Choose {{ donna.lib.goto("finish") }} or `{{ donna.lib.goto("_approve") }}`.
 """).unwrap()
 
         action = artifact.sections[1]
         assert isinstance(action.meta, OperationMeta)
         assert action.meta.referenced_variables == [VariableName("x")]
-        assert action.meta.allowed_transitions == [SectionId("finish")]
+        assert action.meta.allowed_transitions == [SectionId("_approve"), SectionId("revise_"), SectionId("finish")]
         assert "Choose finish" in action.description
         assert "echo" not in action.description
 

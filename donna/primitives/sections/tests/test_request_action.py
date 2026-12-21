@@ -5,32 +5,50 @@ from donna.domain.errors import InvalidIdentifier
 from donna.machine.changes import ChangeAddActionRequest
 from donna.machine.operations import FsmMode, OperationMeta
 from donna.machine.tests import make as machine_make
-from donna.primitives.sections.request_action import RequestAction, RequestActionConfig, extract_transitions
+from donna.primitives.sections.request_action import RequestAction, RequestActionConfig, TransitionCollector
 from donna.primitives.tests import make
 from donna.workspaces.tests import make as workspace_make
 
 
-class TestExtractTransitions:
-    def test_extracts_unique_goto_directive_targets_in_first_occurrence_order(self) -> None:
-        text = "\n".join(
-            [
-                "$$donna goto next donna$$",
-                "regular text",
-                "$$donna   goto   done   donna$$",
-                "$$donna goto next donna$$",
-            ]
+class TestTransitionCollector:
+    def test_from_tokens__keeps_distinct_destinations_in_first_use_order(self) -> None:
+        source = workspace_make.section_source_from_markdown(
+            "# Workflow\n\nChoose `$$donna goto next donna$$` or $$donna   goto   done   donna$$."
+            "\n\nRepeat $$donna goto next donna$$."
         )
 
-        transitions = extract_transitions(text)
+        collector = TransitionCollector.from_tokens(*source.analysis_source.tokens)
 
-        assert transitions == [make.section_id("next"), make.section_id("done")]
+        assert collector.destinations() == [make.section_id("next"), make.section_id("done")]
 
-    def test_returns_no_transitions_without_goto(self) -> None:
-        assert extract_transitions("No choices") == []
+    def test_push_tokens__preserves_order_across_texts_and_tokens(self) -> None:
+        source = workspace_make.section_source_from_markdown("# Workflow\n\n$$donna goto x donna$$")
+        collector = TransitionCollector()
 
-    def test_rejects_goto_target_that_is_not_a_section_id(self) -> None:
+        collector.push_texts("$$donna goto z donna$$", "$$donna goto y donna$$")
+        collector.push_tokens(*source.analysis_source.tokens)
+        collector.push_texts("$$donna goto z donna$$")
+
+        assert collector.destinations() == [make.section_id("z"), make.section_id("y"), make.section_id("x")]
+
+    def test_destinations__empty_inputs(self) -> None:
+        collector = TransitionCollector.from_tokens()
+
+        collector.push_tokens()
+        collector.push_texts()
+
+        assert collector.destinations() == []
+
+    def test_push_texts__ignores_text_without_goto(self) -> None:
+        collector = TransitionCollector()
+
+        collector.push_texts("No choices", "$$donna task_variable x donna$$")
+
+        assert collector.destinations() == []
+
+    def test_push_texts__rejects_invalid_section_id(self) -> None:
         with pytest.raises(InvalidIdentifier):
-            extract_transitions("$$donna goto folder/next donna$$")
+            TransitionCollector().push_texts("$$donna goto folder/next donna$$")
 
 
 class TestRequestActionConfig:
