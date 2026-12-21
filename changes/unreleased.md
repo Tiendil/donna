@@ -3,6 +3,7 @@
 
 - Finish all workflows, including suspended ones, before upgrading. Check that `donna status` shows zero tasks. Saved work units now require a `visit`, and automatic child workflows store the calling visit in `return_to.caller`. Pending requests require `task_id`. Donna cannot load tasks or work units saved with `context`.
 - Pass `task_id=task.id` to `ActionRequest.build` or `ActionRequest` in custom operations.
+- Call `donna.runtime.sessions.load_state()` to check pending requests against the current workflows. Handle errors in its `Result[ConsistentState]` before using the state. The state cache reads the saved session without checking workflows.
 - Use `state.has_work()` to check for queued work on the active task. Use `len(state.work_units)` for the total across all tasks.
   - Use `donna.runtime.sessions.complete_action_request(request_id, next_operation_id, inputs)` to validate the transition, save the completion and continue only if the issuing task is active. Map each supplied `VariableName` to text. Pass `{}` when supplying no inputs.
   - If you call `MutableState.complete_action_request` directly, pass the same three arguments with the machine caches, output and execution context bound. Handle its `Result[TaskId]`, save the updated state and check `state.is_task_active(task_id)` before continuing execution.
@@ -20,7 +21,7 @@
   - Reserve `stdout` and `stderr` for the built-in streams. Rename any workflow or script variables with those names. See `donna -p llm skill workflows` for complete examples.
 - Use the completion block in human and LLM requests. Keep the supplied request id and replace typed placeholders. Omit unused bracketed arguments and remove the brackets around any you supply.
   - Use the `transitions` array for automation. Read each destination's `next_operation` and `inputs`. A missing `default` means the input is required.
-  - Keep the workflow available while requests are pending. Donna reads the current destinations and inputs when displaying a request.
+  - Keep each pending request's workflow, issuing operation and destinations valid. If a session command reports a broken request, fix the workflow and check the choices with `donna details`.
 - Check every operation, including those unreachable from the start. Give each non-final operation an outgoing transition. Omit `fsm_mode = "final"` on operations that require transitions. Use `donna.lib.finish` for terminal operations and `donna.lib.text` for notes.
 - Import `prepare_workflow_start`, `prepare_transition`, `prepare_action_transition`, `prepare_retry_assignments`, `prepare_return_to_caller` and `prepare_workflow_return` from `donna.machine.state_transitions`. Keep importing operation types and validators from `donna.machine.operations`.
 - Import `Transition` from `donna.machine.operations`. Pass an ordered list of these objects to `OperationMeta.allowed_transitions`. Keep separate routes to the same destination.
@@ -74,6 +75,7 @@
 
 ### Changes
 
+- Changed session loading to check every pending action request before reporting status, saving changes or running operations. This includes all destinations of the request being completed.
 - Moved the functions that prepare workflow state changes from `donna.machine.operations` to `donna.machine.state_transitions`.
 - Fixed `describe` and `run` rejecting workflow paths containing a colon.
 - Added `outputs_to` and per-route `inputs_from` to `run_script`. Donna now decodes only the streams those bindings use, checks for valid UTF-8 and preserves line endings.

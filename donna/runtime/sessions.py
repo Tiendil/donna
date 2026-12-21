@@ -1,7 +1,5 @@
-import functools
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from typing import Callable, ParamSpec
 
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.output import output
@@ -11,6 +9,7 @@ from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId
 from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId
 from donna.machine import errors as machine_errors
+from donna.machine.action_requests import validate_pending_requests
 from donna.machine.caches import caches
 from donna.machine.context import execution_context
 from donna.machine.state import ConsistentState, MutableState, run_work_units
@@ -37,11 +36,16 @@ def active_task_scope(state: ConsistentState | None = None) -> Iterator[None]:
 
 @unwrap_to_error
 def load_state(*, save_if_missing: bool = True) -> Result[ConsistentState]:
-    """Load the session or return empty state. Skip the initial save when checking a retry submission."""
+    """Load the session and check every pending request against the current workflows.
+
+    If the session is missing, return empty state. Set save_if_missing=False to
+    check a retry submission without creating a session.
+    """
     loaded = caches.get().state.load()
 
     if loaded.is_ok():
-        return Ok(loaded.unwrap())
+        validate_pending_requests(loaded.unwrap().action_requests).unwrap()
+        return loaded
 
     errors = loaded.unwrap_err()
     if not all(isinstance(error, machine_errors.SessionStateNotInitialized) for error in errors):
@@ -57,29 +61,6 @@ def load_state(*, save_if_missing: bool = True) -> Result[ConsistentState]:
 def _save_state(state: ConsistentState) -> Result[None]:
     caches.get().state.save(state).unwrap()
     return Ok(None)
-
-
-@unwrap_to_error
-def _emit_state() -> Result[None]:
-    state = load_state().unwrap()
-    return output.get().emit(state.details_cells().unwrap())
-
-
-P = ParamSpec("P")
-
-
-def _session_required(
-    func: Callable[P, Result[None]],
-) -> Callable[P, Result[None]]:
-    # TODO: refactor to catch domain exception from load_state
-    #       when we implement domain exceptions
-    @functools.wraps(func)
-    @unwrap_to_error
-    def wrapper(*args: P.args, **kwargs: P.kwargs) -> Result[None]:
-        load_state().unwrap()
-        return func(*args, **kwargs)
-
-    return wrapper
 
 
 @unwrap_to_error
@@ -116,19 +97,18 @@ def continue_(assignments: Mapping[VariableName, str] | None = None) -> Result[N
         _save_state(state).unwrap()
 
     run_work_units(state, retry_first=True).unwrap()
-    return _emit_state()
+    return details()
 
 
-@_session_required
 @unwrap_to_error
 def status() -> Result[None]:
     return output.get().emit([load_state().unwrap().status_cell()])
 
 
-@_session_required
 @unwrap_to_error
 def details() -> Result[None]:
-    return _emit_state()
+    state = load_state().unwrap()
+    return output.get().emit(state.details_cells().unwrap())
 
 
 @unwrap_to_error
@@ -147,10 +127,9 @@ def start_workflow(artifact_id: ArtifactId, inputs: Mapping[VariableName, str]) 
     state = mutator.freeze()
     _save_state(state).unwrap()
     run_work_units(state).unwrap()
-    return _emit_state()
+    return details()
 
 
-@_session_required
 @unwrap_to_error
 def complete_action_request(
     request_id: ActionRequestId, next_operation_id: ArtifactSectionId, inputs: Mapping[VariableName, str]
@@ -167,4 +146,4 @@ def complete_action_request(
     _save_state(state).unwrap()
     if state.is_task_active(task_id):
         run_work_units(state).unwrap()
-    return _emit_state()
+    return details()

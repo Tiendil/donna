@@ -139,6 +139,25 @@ class TestLoadState:
         assert result.unwrap() == state
         assert runtime_context.state.saved == []
 
+    def test_rejects_an_invalid_pending_request_without_replacing_the_session(self) -> None:
+        state = MutableState(
+            tasks=[_task()],
+            work_units=[],
+            action_requests=[_action_request(NEXT_OPERATION_ID)],
+            started=True,
+            last_id=3,
+        ).freeze()
+        services = _context(state=state)
+
+        with make.services_scope(services):
+            [error] = sessions.load_state().unwrap_err()
+
+        assert isinstance(error, machine_errors.NoActionDestinations)
+        assert error.artifact_id == ARTIFACT_ID
+        assert error.section_id == NEXT_SECTION_ID
+        assert any(ACTION_REQUEST_ID in scope for scope in error.scope)
+        assert services.state.saved == []
+
     @pytest.mark.parametrize("save", [False, True])
     def test_creates_empty_state_when_session_state_is_missing(self, save: bool) -> None:
         runtime_context = _context()
@@ -260,16 +279,44 @@ class TestClear:
 
 class TestContinue:
     @pytest.fixture
-    def failed_entry(self) -> make.RuntimeServices:
+    def retry_artifact(self) -> Artifact:
         primary = _operation_section(id=START_SECTION_ID, primary=True).replace(
             meta=WorkflowMeta(vars={VariableName("x"): VariableConfig()})
         )
+        return Artifact(id=ARTIFACT_ID, sections=[primary])
+
+    @pytest.fixture
+    def failed_entry(self, retry_artifact: Artifact) -> make.RuntimeServices:
         state = MutableState.build()
         state.add_task(_task())
         state.add_work_unit(_work_unit(WORK_UNIT_ID, TASK_ID, START_OPERATION_ID).replace(awaiting_retry=True))
-        return make.RuntimeServices(
-            state=state.freeze(), artifact=Artifact(id=ARTIFACT_ID, sections=[primary]), primitive=_NoopOperation()
-        )
+        return make.RuntimeServices(state=state.freeze(), artifact=retry_artifact, primitive=_NoopOperation())
+
+    @pytest.mark.parametrize("assignments", [None, {VariableName("x"): "new"}])
+    def test_missing_pending_operation_blocks_retry_before_saving_or_executing(
+        self, retry_artifact: Artifact, assignments: dict[VariableName, str] | None
+    ) -> None:
+        child = _task().replace(id=TaskId("T-4-e"))
+        failed = _work_unit(WorkUnitId("WU-5-f"), child.id, START_OPERATION_ID).replace(awaiting_retry=True)
+        state = MutableState(
+            tasks=[_task(), child],
+            work_units=[failed],
+            action_requests=[_action_request(NEXT_OPERATION_ID)],
+            started=True,
+            last_id=5,
+        ).freeze()
+        services = make.RuntimeServices(state=state, artifact=retry_artifact, primitive=_NoopOperation())
+
+        with make.services_scope(services):
+            result = sessions.continue_(assignments)
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, machine_errors.ArtifactSectionNotFound)
+        assert error.artifact_id == ARTIFACT_ID
+        assert error.section_id == NEXT_SECTION_ID
+        assert services.state.saved == []
+        assert services.artifacts.executed == []
+        assert services.output.journal_records == []
 
     def test_saves_accepted_assignments_before_running_the_current_visit(
         self, failed_entry: make.RuntimeServices
@@ -376,14 +423,12 @@ class TestDetails:
             "action_request",
         ]
 
-
-class TestEmitState:
-    def test_emits_details_without_saving(self) -> None:
+    def test_emits_only_the_summary_without_saving_when_no_requests_are_pending(self) -> None:
         state = MutableState.build().freeze()
         services = _context(state=state)
 
         with make.services_scope(services):
-            sessions._emit_state().unwrap()
+            sessions.details().unwrap()
 
         assert services.output.cells == [state.status_cell()]
         assert services.state.saved == []
@@ -396,11 +441,12 @@ class TestEmitState:
         services = _context(state=state.freeze())
 
         with make.services_scope(services):
-            result = sessions._emit_state()
+            result = sessions.details()
 
-        assert result.unwrap_err() == [
-            machine_errors.NoActionDestinations(artifact_id=ARTIFACT_ID, section_id=NEXT_SECTION_ID)
-        ]
+        [error] = result.unwrap_err()
+        assert isinstance(error, machine_errors.NoActionDestinations)
+        assert error.artifact_id == ARTIFACT_ID
+        assert error.section_id == NEXT_SECTION_ID
         assert services.output.cells == []
         assert services.state.saved == []
 
@@ -492,7 +538,7 @@ class TestStartWorkflow:
         assert final_state.work_units == []
         assert len(final_state.action_requests) == 1
         assert runtime_context.artifacts.loaded[0][0] == ARTIFACT_ID
-        assert runtime_context.artifacts.viewed == [ARTIFACT_ID, ARTIFACT_ID]
+        assert set(runtime_context.artifacts.viewed) == {ARTIFACT_ID}
         assert [cell.render(Protocol.human)[0].kind for cell in runtime_context.output.cells] == [
             "session_state_status",
             "action_request",
@@ -500,6 +546,30 @@ class TestStartWorkflow:
 
 
 class TestCompleteActionRequest:
+    def test_invalid_suspended_request_blocks_completion_before_saving_or_executing(self) -> None:
+        child = _task().replace(id=TaskId("T-4-e"))
+        selected = ActionRequestId("AR-5-f")
+        active = _action_request().replace(id=selected, task_id=child.id)
+        state = MutableState(
+            tasks=[_task(), child],
+            work_units=[],
+            action_requests=[_action_request(OTHER_OPERATION_ID), active],
+            started=True,
+            last_id=5,
+        ).freeze()
+        services = _context(state=state)
+
+        with make.services_scope(services):
+            result = sessions.complete_action_request(selected, NEXT_OPERATION_ID, {})
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, machine_errors.NoActionDestinations)
+        assert error.artifact_id == ARTIFACT_ID
+        assert error.section_id == OTHER_SECTION_ID
+        assert services.state.saved == []
+        assert services.artifacts.executed == []
+        assert services.output.journal_records == []
+
     def test_journal_follows_the_finishing_child_then_the_resumed_parent(self) -> None:
         parent = _task().replace(workflow_id=OTHER_OPERATION_ID)
         child = parent.replace(id=TaskId("T-4-e"))

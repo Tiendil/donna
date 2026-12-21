@@ -1,7 +1,9 @@
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from llm_tool_cli.config.project import project_config
 from llm_tool_cli.core.entities import BaseEntity
+from llm_tool_cli.core.errors import error_scope
 from llm_tool_cli.core.result import Ok, Result, unwrap_to_error
 
 from donna.domain.artifact_ids import ArtifactSectionId
@@ -56,6 +58,18 @@ class ActionRequest(BaseEntity):
                 transitions=transitions,
             )
         )
+
+
+@unwrap_to_error
+def validate_pending_requests(requests: Sequence[ActionRequest]) -> Result[None]:
+    """Check each request against the current workflow in session order.
+
+    Bind the machine caches first. The first failing request adds its ID to the error scope.
+    """
+    for request in requests:
+        with error_scope(f"Pending action request {request.id}", environment=True):
+            resolve_action_destinations(request.operation_id).unwrap()
+    return Ok(None)
 
 
 def _describe_operation_inputs(

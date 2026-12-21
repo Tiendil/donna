@@ -8,6 +8,7 @@ from donna.cli.tests import helpers
 from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId
 from donna.domain.ids import SectionId, VariableName
 from donna.machine.errors import UnassignedTaskVariable, UndeclaredTaskVariable
+from donna.workspaces.errors import ArtifactNotFound
 
 
 def _session_cells(stdout: str) -> list[dict[str, object]]:
@@ -1306,7 +1307,7 @@ kind = "donna.lib.finish"
     @pytest.fixture
     def stream_workflow(self, tmp_path: pathlib.Path) -> pathlib.Path:
         path = tmp_path / "workflows" / "checks.donna.md"
-        path.parent.mkdir()
+        path.parent.mkdir(exist_ok=True)
         path.write_text(
             r"""# Checks
 
@@ -1348,6 +1349,42 @@ inputs = ["message", "attempt"]
             encoding="utf-8",
         )
         return path
+
+    @pytest.mark.usefixtures("action_child")
+    def test_missing_pending_workflow_blocks_a_new_run_before_the_script_starts(
+        self, tmp_path: pathlib.Path, stream_workflow: pathlib.Path
+    ) -> None:
+        options = ["--config", str(helpers.write_config(tmp_path)), "-p", "automation"]
+        pending = tmp_path / "workflows/child.donna.md"
+        started = helpers.invoke([*options, "run", str(pending)])
+        assert started.exit_code == 0, started.exception
+        _, original = _session_cells(started.stdout)
+        state = tmp_path / ".session/donna/state.json"
+        before = state.read_bytes()
+        moved = pending.rename(tmp_path / "unavailable")
+        command = [*options, "run", str(stream_workflow)]
+
+        expected = ArtifactNotFound(artifact_id=ArtifactId("@/workflows/child.donna.md"))
+        for args in (command, [*options, "status"], [*options, "details"]):
+            rejected = helpers.invoke(args)
+
+            assert rejected.exit_code == 3, rejected.exception
+            [error] = cell_payloads(helpers.json_lines(rejected.stdout))
+            assert error["code"] == expected.code
+            assert error["artifact_id"] == expected.artifact_id
+            assert str(original["action_request_id"]) in str(error["content"])
+            assert state.read_bytes() == before
+        assert not (tmp_path / "script_started").exists()
+
+        moved.rename(pending)
+        resumed = helpers.invoke(command)
+
+        assert resumed.exit_code == 0, resumed.exception
+        assert (tmp_path / "script_started").exists()
+        summary, previous, current = _session_cells(resumed.stdout)
+        assert summary["tasks"] == summary["pending_action_requests"] == 2
+        assert previous == original
+        assert current["action_request_id"] != original["action_request_id"]
 
     @pytest.mark.parametrize(("exit_code", "expected"), [(0, "passed"), (1, "  fix this  \n"), (2, "  exception  \n")])
     def test_passes_only_the_selected_script_binding_to_the_action(
@@ -2133,6 +2170,35 @@ Done.
         assert error["section_id"] == "script"
         assert error["variable_name"] == "attempt"
         assert state_path.read_bytes() == before
+
+    @pytest.mark.parametrize("selected", ["finish", "script"])
+    def test_rejects_completion_when_any_listed_destination_is_missing(
+        self, tmp_path: pathlib.Path, pending_completion: tuple[list[str], pathlib.Path], selected: str
+    ) -> None:
+        command, state = pending_completion
+        before = state.read_bytes()
+        path = tmp_path / "workflows/retry.donna.md"
+        source = path.read_text(encoding="utf-8")
+        path.write_text(source.replace('id = "script"', 'id = "renamed"'), encoding="utf-8")
+
+        rejected = helpers.invoke([*command, f"@/workflows/retry.donna.md:{selected}"])
+
+        assert rejected.exit_code == 3, rejected.exception
+        [error] = cell_payloads(helpers.json_lines(rejected.stdout))
+        assert error["code"] == "donna.workflows.invalid_transition_destination"
+        assert error["section_id"] == "ask"
+        assert error["destination_id"] == "script"
+        assert command[-1] in str(error["content"])
+        assert state.read_bytes() == before
+
+        path.write_text(source, encoding="utf-8")
+        result = helpers.invoke([*command, "@/workflows/retry.donna.md:finish"])
+
+        assert result.exit_code == 0, result.exception
+        message, _, status = _session_cells(result.stdout)
+        assert message["content"] == "parent!\n"
+        assert status["tasks"] == status["pending_action_requests"] == 0
+        assert json.loads(state.read_bytes())["action_requests"] == []
 
     def test_details_reports_removal_of_all_choices_and_leaves_request_pending(
         self, tmp_path: pathlib.Path, options: list[str], pending_completion: tuple[list[str], pathlib.Path]

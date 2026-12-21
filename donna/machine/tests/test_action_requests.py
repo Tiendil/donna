@@ -5,11 +5,11 @@ from llm_tool_cli.paths import ProjectConfigPath
 
 from donna.domain.artifact_ids import artifact_section_id
 from donna.domain.ids import SectionId, VariableName
-from donna.domain.internal_ids import TaskId
+from donna.domain.internal_ids import ActionRequestId, TaskId
 from donna.domain.variable_types import DecimalType, IntegerType, StringType
-from donna.machine.action_requests import ActionRequest, _describe_operation_inputs
+from donna.machine.action_requests import ActionRequest, _describe_operation_inputs, validate_pending_requests
 from donna.machine.artifacts import VariableConfig
-from donna.machine.errors import SessionStateChangedExternally, UndeclaredOperationInput
+from donna.machine.errors import NoActionDestinations, SessionStateChangedExternally, UndeclaredOperationInput
 from donna.machine.operations import OperationMeta, WorkflowMeta
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, services_scope
@@ -100,6 +100,35 @@ class TestActionRequest:
         assert isinstance(error, UndeclaredOperationInput)
         assert error.variable_name == VariableName("x")
         assert error.section_id == last.id
+
+
+class TestValidatePendingRequests:
+    def test_accepts_an_empty_sequence(self) -> None:
+        with services_scope(MachineServices()):
+            validate_pending_requests([]).unwrap()
+
+    def test_accepts_a_request_with_a_resolvable_destination(self) -> None:
+        request = make.action_request(operation_id=artifact_section_id(make.ARTIFACT_ID, "start"))
+        services = MachineServices(artifact=make.transition_artifact())
+
+        with services_scope(services):
+            validate_pending_requests([request]).unwrap()
+
+    def test_preserves_the_first_failure_and_identifies_the_request(self) -> None:
+        valid = make.action_request(operation_id=artifact_section_id(make.ARTIFACT_ID, "start"))
+        broken = make.action_request(id=ActionRequestId("AR-4-e"), operation_id=make.SECONDARY_OPERATION_ID)
+        missing = make.action_request(
+            id=ActionRequestId("AR-5-f"), operation_id=artifact_section_id(make.ARTIFACT_ID, "removed")
+        )
+        services = MachineServices(artifact=make.transition_artifact())
+
+        with services_scope(services):
+            [error] = validate_pending_requests([valid, broken, missing]).unwrap_err()
+
+        assert isinstance(error, NoActionDestinations)
+        assert error.artifact_id == make.ARTIFACT_ID
+        assert error.section_id == make.SECONDARY_SECTION_ID
+        assert any(str(broken.id) in scope for scope in error.scope)
 
 
 class TestDescribeOperationInputs:

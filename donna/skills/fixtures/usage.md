@@ -358,6 +358,11 @@ All workflow execution happens in the active session. Session state and session-
 
 Donna automatically creates empty session state when a session-aware command needs it and no session state exists.
 
+When loading a session, `status`, `details`, `run`, `continue` and `complete-action-request` check every pending action request against its workflow.
+All destinations must be valid, even when you choose a different one.
+If a workflow, operation or destination is missing, Donna reports the first affected request before changing the session or running operations.
+Restore or fix the workflow, then use `donna -p llm details` to check the pending requests.
+
 Create a fresh session:
 
 ```bash
