@@ -8,6 +8,7 @@ class TestSkillDocument:
             "configuration",
             "initialization",
             "migrations",
+            "migration-1-to-2",
             "workflows",
             "templates",
         ]

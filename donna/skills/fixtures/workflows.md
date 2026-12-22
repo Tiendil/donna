@@ -24,9 +24,9 @@ Relative and absolute paths are accepted by Donna CLI commands when they resolve
 
 ## File Shape
 
-A workflow file is one Markdown document with exactly one H1 section followed by zero or more H2 sections.
-
-The H1 section is the workflow section. Each H2 section is usually one workflow operation.
+Use one H1 section to define the workflow's properties.
+The heading gives the workflow its title. The body can include a summary and a configuration block.
+Give each operation or note its own H2 section.
 
 ## IDs
 
@@ -58,6 +58,11 @@ Use full artifact section ids when completing action requests. Use local section
 ````markdown
 # Example Workflow
 
+```toml donna
+[vars.current_time]
+type = "string"
+```
+
 This workflow checks the current time, asks the agent whether it is tea time, and branches on the answer.
 
 ## Get Current Time
@@ -65,9 +70,9 @@ This workflow checks the current time, asks the agent whether it is tea time, an
 ```toml donna
 id = "get_current_time"
 kind = "donna.lib.run_script"
-save_stdout_to = "current_time"
-goto_on_success = "ask_about_tea"
-goto_on_failure = "finish"
+capture.current_time = "stdout"
+on_success = "ask_about_tea()"
+on_failure = "finish()"
 ```
 
 ```bash donna script
@@ -124,7 +129,7 @@ Donna's Markdown parser uses only H1 and H2 headings as section boundaries.
 
 Donna removes `donna` config and script code fences from the rendered section description. Ordinary code fences remain visible to the agent.
 
-Each section may have at most one config block. A config block is a fenced code block marked with `donna`; `toml donna` is treated as `toml donna config`.
+Each section may have at most one config block. Mark it with `toml donna`.
 
 ````markdown
 ```toml donna
@@ -133,9 +138,7 @@ kind = "donna.lib.request_action"
 ```
 ````
 
-The parser supports TOML, JSON, YAML, and YML config formats, but write workflow config as TOML unless the project has a clear reason to do otherwise.
-
-Script blocks are fenced code blocks marked with both `donna` and `script`:
+For a script block, use the script language followed by `donna script`.
 
 ````markdown
 ```bash donna script
@@ -148,9 +151,10 @@ A `donna.lib.run_script` operation must have exactly one script block.
 
 ## Section Config
 
-Each config block must contain a mapping with string keys. Unknown fields are invalid.
-For example, write `{"id": "review"}` in JSON. A list of pairs such as `[["id", "review"]]` is invalid.
+Unknown fields are invalid.
 Parser line numbers start at the first line inside the config block.
+
+Put top-level fields such as `id` and `start` before the first TOML table heading.
 
 Common fields:
 
@@ -158,23 +162,43 @@ Common fields:
 - `kind`: primitive path that tells Donna how to interpret the section. The H1 defaults to `donna.lib.workflow`; H2 sections default to `donna.lib.text`.
 - `fsm_mode` — Optional operation mode. Possible values are `start`, `normal`, and `final`. The default is `normal`. For `kind = "donna.lib.finish"`, the default and only allowed value is `final`.
 
-Section ids may contain ASCII letters, digits, underscores, hyphens, and dots. Use lowercase snake case for readability:
+Give every section a unique id within the file.
+Section ids and variable names are case-sensitive. Start with an ASCII letter or `_`, then use ASCII letters, digits, `_`, `-` or `.`.
+Use lowercase snake case for readability.
 
 ```toml
 id = "review_changes"
 ```
 
-Do not rely on `fsm_mode = "start"` to choose the start operation. Donna starts from the H1 `start_operation_id` when it is set, otherwise from the first H2 section. `fsm_mode = "start"` is metadata.
+Choose the first operation with `start` in H1. `fsm_mode = "start"` is metadata.
 
 ## Workflow Section
 
-The H1 section is normally a `donna.lib.workflow` section. It describes the whole workflow and optionally chooses the first operation.
+Only the H1 section can use `donna.lib.workflow`. It describes the whole workflow and optionally chooses the first operation.
+In `summarize.donna.md`, put this block under `# Summarize`.
 
 ````markdown
 ```toml donna
 id = "primary"
 kind = "donna.lib.workflow"
-start_operation_id = "start"
+start = "review(text=draft)"
+
+[vars.draft]
+type = "string"
+description = "Text to summarize."
+
+[vars.limit]
+type = "integer"
+default = 50
+description = "Maximum words in the summary."
+
+[vars.summary]
+type = "string"
+description = "The agent's summary."
+
+[contract]
+inputs = ["draft", "limit"]
+outputs = ["summary"]
 ```
 ````
 
@@ -182,11 +206,32 @@ Fields:
 
 - `id`: optional, defaults to `primary`.
 - `kind`: optional, defaults to `donna.lib.workflow`.
-- `start_operation_id`: optional local id of the operation to run first.
+- `start` calls an H2 operation. Omit it to call the first H2 without arguments.
+- `vars` declares workflow variables.
+- `contract` lists the inputs callers can supply and the outputs they receive.
 
-If `start_operation_id` is omitted, Donna uses the first H2 section. If the workflow has no H2 section and no explicit start operation, validation fails.
+Here, `review(text=draft)` copies the workflow's `draft` into the `text` input of `review`.
 
 Write the H1 body as a concise summary. It is what `donna -p llm list` shows for the workflow.
+Use `donna -p llm describe @/workflows/summarize.donna.md` to check what callers see.
+
+### Variables and the Workflow Contract
+
+Declare each variable in `[vars.NAME]` with a `type` and optional `default` and `description`.
+Quote names containing dots, as in `[vars."a.b"]`.
+
+- Use `string`, `integer`, `float` or `decimal` for text and numbers. Quote fractional decimal defaults to preserve precision, as in `default = "12.3400"`.
+- For `date` and `datetime`, use values like `2026-12-17` and `2026-12-17T09:30`. Donna treats numbers as Unix timestamps in seconds.
+
+Each contract list defaults to empty. List declared names once per list, in display order. A variable can be both an input and an output.
+At startup, callers must supply inputs without defaults. Here, `draft` is required and `limit` defaults to 50.
+
+```bash
+donna -p llm run @/workflows/summarize.donna.md --var 'draft=The tests passed.'
+```
+
+Donna sets workflow defaults once. Workflow values persist across operations.
+Any workflow value the first call needs must come from an input or a default.
 
 ## Operation Sections
 
@@ -196,10 +241,51 @@ Standard operation kinds are:
 
 - `donna.lib.request_action`: stop and ask the agent to do work.
 - `donna.lib.run_script`: run a deterministic shell script from the project root.
+- `donna.lib.run_workflow` calls a child workflow and waits for it to finish.
 - `donna.lib.output`: add information to the command output, then continue automatically.
 - `donna.lib.finish`: add final information to the command output and finish the workflow task.
 
-`donna.lib.text` is not an operation. It can be used for unreachable notes in an artifact, but a reachable workflow section must be an operation or validation fails.
+Use `donna.lib.text` for notes. A text section cannot be the first operation or a transition target.
+
+### Local Variables and Operation Inputs
+
+Declare local variables in the operation's H2 using the same `[vars.NAME]` syntax.
+Local values start fresh on each visit. Different operations can reuse a local name, but it must differ from every workflow variable name.
+
+List the workflow and local variables callers can set in the operation's `contract.inputs`. Only the workflow can declare `outputs`.
+Omitted workflow inputs keep their current values. Omitted local inputs use their defaults. Supply any input that would otherwise have no value.
+
+Here is the first operation in `summarize.donna.md`.
+
+````markdown
+## Review
+
+```toml donna
+id = "review"
+kind = "donna.lib.request_action"
+
+[vars.text]
+type = "string"
+
+[contract]
+inputs = ["text"]
+```
+
+Summarize the following draft in at most {{ donna.lib.task_variable("limit") }} words.
+
+{{ donna.lib.task_variable("text") | quote("md_fence", "text") }}
+
+Send the summary to `{{ donna.lib.goto("finish") }}`.
+````
+
+### Automatic Calls and Captures
+
+Write automatic calls as quoted strings with parentheses, even without arguments, as in `next = "finish()"`.
+Use `input=source` for each argument. The destination must declare the input, and the source must be a variable with a value of the same type.
+Each input can appear once per call.
+
+Use `capture` to save a script stream or child output before the next call.
+Donna applies all captures together, then reads all arguments before assigning the destination's inputs.
 
 ### `request_action`
 
@@ -214,7 +300,7 @@ kind = "donna.lib.request_action"
 
 Donna emits the section body as an action request and waits. The agent must complete the request by choosing one of the transitions declared in the action request body.
 
-Declare transitions with `{{ donna.lib.goto("<next_operation_id>") }}`:
+Use `goto` with a local operation id.
 
 ```markdown
 1. Review the changes.
@@ -226,25 +312,65 @@ Each `goto` declares an allowed transition from the current request action to th
 
 Rules:
 
-- A reachable `request_action` operation must contain at least one `goto`.
+- Every `request_action` needs at least one `goto`.
 - `request_action` cannot use `fsm_mode = "final"`.
 - The next operation passed to `complete-action-request` must be one of the operation's declared `goto` targets.
 - Use explicit result-based choices in the text so the agent knows which transition to select.
+
+To collect a value from the agent, declare it as an input of the destination.
+For example, the final operation in `summarize.donna.md` accepts the workflow variable `summary`.
+
+````markdown
+## Finish
+
+```toml donna
+id = "finish"
+kind = "donna.lib.finish"
+
+[contract]
+inputs = ["summary"]
+```
+
+Summary ready.
+````
+
+Donna includes `--var 'summary=<string>'` in the completion command. See `donna -p llm skill usage` for how to fill it in.
 
 ### `run_script`
 
 Use `donna.lib.run_script` for deterministic checks or commands that Donna can run without agent judgment.
 
+Pass workflow or local values to the script with `arguments` and `env`.
+For example, a script can use the draft and word limit from [Workflow Section](#workflow-section).
+
+```toml
+arguments = ["$draft", "--words", "$limit"]
+env = { WORD_LIMIT = "limit" }
+```
+
+Donna passes each item in `arguments` as one argument, even if it contains spaces.
+An item starting with `$` must name a variable, as in `$draft`. Donna passes other strings literally.
+In `env`, use the variable name without `$`.
+
+With the default limit, `"$1"` holds the draft, `"$2"` is `--words` and both `"$3"` and `"$WORD_LIMIT"` are `50`.
+The script inherits the rest of the environment.
+
+#### Script Outputs and Transitions
+
+Reserve `stdout` and `stderr` for script output in the workflow and script declarations.
+To save a stream on every exit, capture it in a workflow string, as in `capture.log = "stdout"`.
+In this example, only `fix_tests` receives `stderr`.
+
 ````markdown
+# Check the project
+
 ## Run Tests
 
 ```toml donna
 id = "run_tests"
 kind = "donna.lib.run_script"
-save_stdout_to = "test_stdout"
-save_stderr_to = "test_stderr"
-goto_on_success = "finish"
-goto_on_failure = "fix_tests"
+on_success = "finish()"
+on_failure = "fix_tests(output=stderr)"
 timeout = 120
 ```
 
@@ -252,42 +378,75 @@ timeout = 120
 #!/usr/bin/env bash
 ./bin/test.sh
 ```
-````
 
-Fields:
+## Fix Tests
 
-- `goto_on_success`: required operation id for exit code `0`.
-- `goto_on_failure`: required fallback operation id for non-zero exit codes.
-- `goto_on_code`: optional TOML table mapping specific non-zero exit codes to operation ids.
-- `save_stdout_to`: optional task-context key for stdout.
-- `save_stderr_to`: optional task-context key for stderr.
-- `timeout`: optional timeout in seconds, default `60`.
-- `fsm_mode`: optional, default `normal`.
+```toml donna
+id = "fix_tests"
+kind = "donna.lib.request_action"
 
-Example with exit-code-specific routing:
+[vars.output]
+type = "string"
 
-```toml
-goto_on_success = "finish"
-goto_on_failure = "fix_failure"
-
-[goto_on_code]
-"124" = "fix_timeout"
-"2" = "fix_usage"
+[contract]
+inputs = ["output"]
 ```
 
-Exit code `0` must not be placed in `goto_on_code`; use `goto_on_success`.
+{{ donna.lib.task_variable("output") | quote("md_fence", "text") }}
+
+Fix the failure, then `{{ donna.lib.goto("run_tests") }}`.
+
+## Finish
+
+```toml donna
+id = "finish"
+kind = "donna.lib.finish"
+```
+
+Tests passed.
+````
+
+Both `on_success` (exit code `0`) and `on_failure` (other exit codes) are required.
+Use `on_exit.CODE` to override `on_failure` for a specific nonzero code.
+For example, a timeout (60 seconds by default) uses code `124`. This override passes the error output to `handle_timeout`.
+
+```toml
+on_exit.124 = "handle_timeout(reason=stderr)"
+```
 
 Execution behavior:
 
 - Donna ignores whitespace before the shebang and writes the rest of the script unchanged to a temporary executable file.
 - The script runs from the Donna project root.
-- The process inherits the environment.
 - Stdin is closed.
-- Stdout and stderr are captured.
-- A timeout returns exit code `124`.
+- Streams used by the selected call or a capture must be UTF-8. Donna preserves whitespace and empty strings.
 - Donna queues the selected next operation automatically.
 
-Script output is not automatically shown to the agent. Save it to task context and read it with `donna.lib.task_variable` in a later request action.
+If Donna cannot decode a stream or read an argument after the script runs, it saves no captures or inputs. [Retrying](#retrying-a-failed-operation) runs the script again, so check for side effects first.
+
+### `run_workflow`
+
+Use `child` to call a workflow and `next` to resume the parent. Give the child's path relative to the parent file or from `@/`.
+Use `donna -p llm describe` to check the child's inputs and outputs.
+
+For example, a parent with a string variable `report` can ask the child to summarize it and pass the result to `show_context`.
+
+```toml
+id = "summarize"
+kind = "donna.lib.run_workflow"
+child = "./summarize.donna.md(draft=report)"
+next = "show_context(summary=child:summary)"
+```
+
+Supply every required child input. Here the child uses its default word limit.
+Only `next` can read `child:NAME` directly. To keep the result, use the bare output name in `capture`.
+
+```toml
+capture.report = "summary"
+next = "show_context(summary=report)"
+```
+
+This replaces `report` before calling `show_context`. A child capture can also target a local variable of the calling operation.
 
 ### `output`
 
@@ -297,16 +456,23 @@ Use `donna.lib.output` when Donna should add information to the command output a
 ```toml donna
 id = "show_context"
 kind = "donna.lib.output"
-next_operation_id = "next_step"
+next = "next_step()"
 ```
 ````
 
-Fields:
+Every `output` needs a `next` call. It can pass workflow or local values.
 
-- `next_operation_id`: required operation id to queue after submitting the section body for output.
-- `fsm_mode`: optional, default `normal`.
+To display the child result from the previous example, add this input to the `show_context` configuration.
 
-A reachable `output` operation must have `next_operation_id`.
+```toml
+[vars.summary]
+type = "string"
+
+[contract]
+inputs = ["summary"]
+```
+
+Put `{{ donna.lib.task_variable("summary") | quote("md_fence", "text") }}` on its own line in the section body.
 
 ### `finish`
 
@@ -322,7 +488,11 @@ kind = "donna.lib.finish"
 `finish` is always final. Omit `fsm_mode` or set it to `"final"`.
 It adds the section body to the command output and completes the active workflow task. It must not have outgoing transitions.
 
-There may be multiple `finish` operations.
+Every `finish` must have a correctly typed value for each workflow output, even if a parent ignores it.
+To collect an output from the agent at this step, include it in the operation's `contract.inputs` as in [`request_action`](#request_action).
+
+For workflows started with `run`, Donna returns declared outputs in a `workflow_result` cell.
+For automatic calls, Donna passes the selected outputs directly to the parent.
 
 Use the finish body to tell the agent what to report:
 
@@ -332,25 +502,18 @@ Workflow completed. Report the files changed, verification performed, and remain
 
 ## Transitions And Validation
 
-Donna validates the reachable operation graph starting from the workflow start operation.
+Donna validates all operations, including unreachable ones.
+Every non-final operation must lead to at least one H2 operation in the same workflow. Final operations have no transitions.
 
-An operation is reachable when it is the start operation or it can be reached through outgoing transitions from another reachable operation.
-
-Outgoing transitions come from operation metadata:
+Each operation declares its destinations as follows.
 
 - `request_action`: every `{{ donna.lib.goto("...") }}` in the analyzed request body.
-- `run_script`: `goto_on_success`, `goto_on_failure`, and all `goto_on_code` values.
-- `output`: `next_operation_id`.
+- `run_script` uses `on_success`, `on_failure` and any `on_exit.CODE` overrides.
+- `output` and `run_workflow` use `next`.
 - `finish`: no transitions.
 
-Validation rules for the reachable graph:
-
-- Every reachable section must exist.
-- Every reachable non-workflow section must be an operation.
-- Every reachable non-final operation must have at least one outgoing transition.
-- Every reachable final operation must have no outgoing transitions.
-
-Primitive-specific validation also runs for all sections.
+Both `validate` and `run` check each call and its arguments, including recursive child calls.
+The workflow depth limit applies when each child starts.
 
 Run validation after every workflow edit:
 
@@ -372,32 +535,31 @@ Ordinary output, including `output` and `finish` messages, is buffered until the
 
 Execution loop:
 
-1. Donna loads the artifact and starts at the primary workflow section.
-2. The workflow section queues the start operation.
+1. Donna validates the workflow and its inputs.
+2. Donna sets the workflow values and queues the first operation.
 3. Donna executes queued work units for the current task.
 4. Deterministic operations can queue the next operation immediately.
 5. `request_action` creates an action request and pauses.
-6. The agent performs the request and calls `complete-action-request` with the chosen next operation id.
-7. Donna validates that the transition is allowed, queues the next operation, and continues.
+6. The agent performs the work and submits the chosen destination and inputs with `complete-action-request`.
+7. Donna checks the choice and queues the operation for the issuing workflow.
 8. `finish` completes the task.
+
+### Retrying a Failed Operation
+
+When `status` shows `failed_operation_id`, `donna -p llm continue` retries that operation with its saved values.
+Use `--var` to correct workflow or local variables. Donna does not repeat the incoming call.
+
+For example, once `review(text=draft)` has copied the draft, change the local copy with `donna -p llm continue --var 'text=Revised draft'`.
 
 ## Workflow Stack And Child Workflows
 
-Donna can have multiple active workflows in one session. Treat them as a call stack:
+Starting a child suspends the parent until the child finishes.
 
-- The latest started workflow is the current workflow.
-- Starting a workflow while another workflow is active pushes a child workflow on top of the stack.
-- Finishing the child workflow pops it from the stack.
-- After the child workflow finishes, the parent workflow becomes current again.
+Use [`run_workflow`](#run_workflow) when the workflow can specify the child and the next operation.
 
-A child workflow may be started by the developer, by the agent while following a parent action request, or by future Donna operations. This is useful when a parent workflow delegates a substantial subtask to a specialized workflow.
+Use `request_action` when the agent needs to choose a workflow or decide what to do with its result.
 
-The primary way to start a child workflow from a parent workflow is to ask the agent in a `request_action` operation. There are two common ways to write that request:
-
-- Specify the workflow path explicitly when the parent workflow requires one exact child workflow.
-- Specify the task to complete and ask the agent to choose the best workflow for it.
-
-Prefer task-based delegation when possible. It allows dynamic behavior: the parent workflow depends on the child workflow's role, not on one concrete workflow artifact. This works like a simple form of polymorphism.
+Ask the agent to start the child with `donna -p llm run` and complete the parent request after the child finishes.
 
 Example with an explicit child workflow:
 
@@ -458,7 +620,7 @@ Run `donna -p llm skill templates` for lookup rules, macro imports, and worked e
 
 `{{ donna.lib.goto("next_operation") }}` declares an allowed transition from a `request_action` operation to another operation in the same workflow.
 
-Use `goto` only in `request_action` instructions. The visible rendered text tells the agent how to complete the action request with that next operation.
+Use `goto` only in `request_action` instructions. Donna shows the destination id inline and lists completion commands below the instructions.
 
 Example:
 
@@ -471,22 +633,22 @@ The argument is a local section id, not a full artifact section id.
 
 ### `task_variable`
 
-`{{ donna.lib.task_variable("name") }}` inserts a value saved in the current task context.
+`{{ donna.lib.task_variable("name") }}` inserts a workflow variable or a local variable from the current operation.
 
-Use it to show the agent output captured by earlier automated operations, especially `run_script` operations with `save_stdout_to` or `save_stderr_to`.
+Donna checks direct references in operation text and scripts during validation. A variable must be declared, but only needs a value when the operation runs.
 
-Example:
+Use `quote("md_fence", "text")` to display script output safely even if it contains backticks.
 
-````markdown
-```text
-{{ donna.lib.task_variable("test_stdout") }}
+```jinja
+{{ donna.lib.task_variable("test_stdout") | quote("md_fence", "text") }}
 ```
-````
 
-Use the same key that the earlier operation saved:
+See `donna -p llm skill templates` for more filters.
+
+Here, `test_stdout` is a workflow string saved by the script.
 
 ```toml
-save_stdout_to = "test_stdout"
+capture.test_stdout = "stdout"
 ```
 
 ### `path`
@@ -602,8 +764,8 @@ class_stay_home -> finish
 Script with manual repair:
 
 ```text
-run_script success -> next_step
-run_script failure -> fix_failure
+run_script on_success -> next_step
+run_script on_failure -> fix_failure
 fix_failure -> run_script
 ```
 
@@ -620,15 +782,15 @@ If a workflow is not listed:
 
 If validation says a start operation is missing:
 
-1. Check `start_operation_id` in the H1 config.
+1. Check `start` in the H1 config.
 2. Check the target H2 `id`.
 3. If no explicit start is set, check that the workflow has at least one H2 section.
 
 If validation says an operation has no outgoing transitions:
 
 1. For `request_action`, add `{{ donna.lib.goto("next") }}` in the request body.
-2. For `run_script`, set `goto_on_success` and `goto_on_failure`.
-3. For `output`, set `next_operation_id`.
+2. For `run_script`, set `on_success` and `on_failure`.
+3. For `output` or `run_workflow`, set `next`.
 4. For terminal operations, use `kind = "donna.lib.finish"`.
 
 If an action request cannot transition to the chosen operation:
@@ -639,8 +801,8 @@ If an action request cannot transition to the chosen operation:
 
 If a script failure output is missing from a later request action:
 
-1. Check `save_stdout_to` and `save_stderr_to` keys.
-2. Check that `task_variable` uses the exact same key.
+1. Check the script's exit code and output stream.
+2. Match the name in `task_variable` to the selected call's input or capture target.
 3. Check that the operation reading the variable runs after the script operation.
 
 ## Workflow Checklist
@@ -651,10 +813,10 @@ Before considering a workflow ready:
 2. The H1 summary explains the workflow outcome.
 3. Every operation H2 has a stable `id` and explicit `kind`.
 4. The start operation is intentional.
-5. Every non-final reachable operation has an outgoing transition.
+5. Every non-final operation has an outgoing transition.
 6. Every final operation is `donna.lib.finish` or has `fsm_mode = "final"` with no transitions.
 7. Every `request_action` gives the agent clear completion choices.
-8. Every `run_script` has success and failure routing.
-9. Script output needed by the agent is saved and later read from task context.
+8. Every `run_script` has `on_success` and `on_failure` calls.
+9. Pass needed script output through an input or a captured workflow variable.
 10. `donna -p llm validate <workflow-id>` succeeds.
 11. `donna -p llm render <workflow-id> --mode view` is readable by an agent.

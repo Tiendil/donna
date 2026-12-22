@@ -1,33 +1,62 @@
 import pytest
 from pydantic import ValidationError
 
-from donna.domain.errors import InvalidIdentifier
 from donna.machine.changes import ChangeAddActionRequest
-from donna.machine.operations import FsmMode, OperationMeta
+from donna.machine.operations import FsmMode, OperationMeta, Transition
 from donna.machine.tests import make as machine_make
-from donna.primitives.sections.request_action import RequestAction, RequestActionConfig, extract_transitions
+from donna.primitives.sections.request_action import RequestAction, RequestActionConfig, TransitionCollector
 from donna.primitives.tests import make
 from donna.workspaces.tests import make as workspace_make
 
 
-class TestExtractTransitions:
-    def test_extracts_unique_goto_directive_targets(self) -> None:
-        text = "\n".join(
-            [
-                "$$donna goto next donna$$",
-                "regular text",
-                "$$donna   goto   done   donna$$",
-                "$$donna goto next donna$$",
-            ]
+class TestTransitionCollector:
+    def test_from_tokens__keeps_distinct_destinations_in_first_use_order(self) -> None:
+        source = workspace_make.section_source_from_markdown(
+            "# Workflow\n\nChoose `$$donna goto next donna$$` or $$donna   goto   done   donna$$."
+            "\n\nRepeat $$donna goto next donna$$."
         )
 
-        transitions = extract_transitions(text)
+        collector = TransitionCollector.from_tokens(*source.analysis_source.tokens)
 
-        assert transitions == {make.section_id("next"), make.section_id("done")}
+        assert collector.destinations() == [make.section_id("next"), make.section_id("done")]
 
-    def test_rejects_goto_target_that_is_not_a_section_id(self) -> None:
-        with pytest.raises(InvalidIdentifier):
-            extract_transitions("$$donna goto folder/next donna$$")
+    def test_from_tokens__reads_fence_info_before_the_code(self) -> None:
+        source = workspace_make.section_source_from_markdown(
+            "# Workflow\n\n```text $$donna goto _first donna$$\n$$donna goto last_ donna$$\n```"
+        )
+
+        collector = TransitionCollector.from_tokens(*source.analysis_source.tokens)
+
+        assert collector.destinations() == [make.section_id("_first"), make.section_id("last_")]
+
+    def test_push_tokens__preserves_order_across_texts_and_tokens(self) -> None:
+        source = workspace_make.section_source_from_markdown("# Workflow\n\n$$donna goto x donna$$")
+        collector = TransitionCollector()
+
+        collector.push_texts("$$donna goto z donna$$", "$$donna goto y donna$$")
+        collector.push_tokens(*source.analysis_source.tokens)
+        collector.push_texts("$$donna goto z donna$$")
+
+        assert collector.destinations() == [make.section_id("z"), make.section_id("y"), make.section_id("x")]
+
+    def test_destinations__empty_inputs(self) -> None:
+        collector = TransitionCollector.from_tokens()
+
+        collector.push_tokens()
+        collector.push_texts()
+
+        assert collector.destinations() == []
+
+    def test_push_texts__ignores_text_without_goto(self) -> None:
+        collector = TransitionCollector()
+
+        collector.push_texts("No choices", "$$donna task_variable x donna$$")
+
+        assert collector.destinations() == []
+
+    def test_push_texts__rejects_invalid_section_id(self) -> None:
+        with pytest.raises(ValueError):
+            TransitionCollector().push_texts("$$donna goto folder/next donna$$")
 
 
 class TestRequestActionConfig:
@@ -60,7 +89,9 @@ class TestRequestAction:
         assert result.is_ok()
         meta = result.unwrap()
         assert isinstance(meta, OperationMeta)
-        assert meta.allowed_transitions == {make.section_id("next")}
+        assert meta.allowed_transitions == [
+            Transition(destination_id=make.section_id("next"), field="goto", inputs_from=None)
+        ]
 
     def test_execute_section__adds_action_request_for_current_operation(self) -> None:
         artifact = machine_make.artifact(
@@ -70,7 +101,7 @@ class TestRequestAction:
                     kind=make.primitive_kind("donna.primitives.sections.request_action.RequestAction"),
                     title="Ask agent",
                     description="Do the work",
-                    meta=OperationMeta(fsm_mode=FsmMode.normal, allowed_transitions={make.section_id("next")}),
+                    meta=OperationMeta(allowed_transitions=machine_make.goto_transitions(make.section_id("next"))),
                 )
             ]
         )
@@ -86,6 +117,7 @@ class TestRequestAction:
         change = result.unwrap()[0]
         assert isinstance(change, ChangeAddActionRequest)
         assert change.action_request.id is None
+        assert change.action_request.task_id == machine_make.TASK_ID
         assert change.action_request.title == "Ask agent"
         assert change.action_request.request == "Do the work"
         assert change.action_request.operation_id == make.operation_id("start")

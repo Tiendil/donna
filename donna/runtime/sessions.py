@@ -1,33 +1,59 @@
-import functools
-from typing import Callable, ParamSpec
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.output import output
 from llm_tool_cli.protocol.cell_shortcuts import operation_succeeded
 
-from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId, artifact_section_id, split_artifact_section_id
+from donna.domain.artifact_ids import ArtifactId, ArtifactSectionId
+from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId
 from donna.machine import errors as machine_errors
+from donna.machine.action_requests import validate_pending_requests
 from donna.machine.caches import caches
-from donna.machine.operations import OperationMeta
-from donna.machine.state import ConsistentState, MutableState
+from donna.machine.context import execution_context
+from donna.machine.state import ConsistentState, MutableState, run_work_units
+from donna.machine.state_transitions import prepare_retry_assignments, prepare_workflow_start
 from donna.machine.templates import RENDER_CONTEXT_VIEW
 from donna.workspaces import sessions as workspace_sessions
 
 
+@contextmanager
+def active_task_scope(state: ConsistentState | None = None) -> Iterator[None]:
+    """Bind the saved active task without creating a session.
+
+    Bind execution_context before entering this scope. Pass a saved snapshot
+    or bind the machine caches to load one. If the load returns an environment
+    error, the scope has no task ID.
+    """
+    if state is None:
+        state = caches.get().state.load().ok()
+    task = state.current_task if state is not None else None
+    execution = execution_context.get().replace(current_task_id=task.id if task is not None else None)
+    with execution_context.scope(execution):
+        yield
+
+
 @unwrap_to_error
-def load_state() -> Result[ConsistentState]:
+def load_state(*, save_if_missing: bool = True) -> Result[ConsistentState]:
+    """Load the session and check every pending request against the current workflows.
+
+    If the session is missing, return empty state. Set save_if_missing=False to
+    check a retry submission without creating a session.
+    """
     loaded = caches.get().state.load()
 
     if loaded.is_ok():
-        return Ok(loaded.unwrap())
+        validate_pending_requests(loaded.unwrap().action_requests).unwrap()
+        return loaded
 
     errors = loaded.unwrap_err()
-    if not any(isinstance(error, machine_errors.SessionStateNotInitialized) for error in errors):
+    if not all(isinstance(error, machine_errors.SessionStateNotInitialized) for error in errors):
         return Err(errors)
 
     state = MutableState.build().freeze()
-    caches.get().state.save(state).unwrap()
+    if save_if_missing:
+        caches.get().state.save(state).unwrap()
     return Ok(state)
 
 
@@ -38,41 +64,12 @@ def _save_state(state: ConsistentState) -> Result[None]:
 
 
 @unwrap_to_error
-def _state_run(mutator: MutableState) -> Result[None]:
-    while mutator.has_work():
-        mutator.execute_next_work_unit().unwrap()
-        _save_state(mutator.freeze()).unwrap()
-
-    return Ok(None)
-
-
-@unwrap_to_error
-def _emit_state() -> Result[None]:
-    return output.get().emit(load_state().unwrap().details_cells())
-
-
-P = ParamSpec("P")
-
-
-def _session_required(
-    func: Callable[P, Result[None]],
-) -> Callable[P, Result[None]]:
-    # TODO: refactor to catch domain exception from load_state
-    #       when we implement domain exceptions
-    @functools.wraps(func)
-    @unwrap_to_error
-    def wrapper(*args: P.args, **kwargs: P.kwargs) -> Result[None]:
-        load_state().unwrap()
-        return func(*args, **kwargs)
-
-    return wrapper
-
-
-@unwrap_to_error
 def new_session() -> Result[None]:
-    _save_state(MutableState.build().freeze()).unwrap()
+    state = MutableState.build().freeze()
+    _save_state(state).unwrap()
 
-    output.get().journal("Created new session state.").unwrap()
+    with active_task_scope(state):
+        output.get().journal("Created new session state.").unwrap()
 
     return output.get().emit([operation_succeeded("Created new session state.")])
 
@@ -83,71 +80,70 @@ def clear() -> Result[None]:
     return output.get().emit([operation_succeeded("Cleared session.")])
 
 
-@_session_required
 @unwrap_to_error
-def continue_() -> Result[None]:
-    mutator = load_state().unwrap().mutator()
-    _state_run(mutator).unwrap()
-    return _emit_state()
+def continue_(assignments: Mapping[VariableName, str] | None = None) -> Result[None]:
+    """Advance the active workflow or retry its failed visit once.
+
+    Only on retry, map workflow or local variable names to replacement text.
+    Rejected assignments leave the session unchanged. Accepted values remain saved
+    even if execution fails again. Omit assignments to keep all saved values.
+    """
+    state = load_state(save_if_missing=not assignments).unwrap()
+    if assignments:
+        changes = prepare_retry_assignments(state.get_next_work_unit(), assignments).unwrap()
+        mutator = state.mutator()
+        mutator.apply_changes(changes)
+        state = mutator.freeze()
+        _save_state(state).unwrap()
+
+    run_work_units(state, retry_first=True).unwrap()
+    return details()
 
 
-@_session_required
 @unwrap_to_error
 def status() -> Result[None]:
     return output.get().emit([load_state().unwrap().status_cell()])
 
 
-@_session_required
 @unwrap_to_error
 def details() -> Result[None]:
-    return _emit_state()
+    state = load_state().unwrap()
+    return output.get().emit(state.details_cells().unwrap())
 
 
-@_session_required
 @unwrap_to_error
-def start_workflow(artifact_id: ArtifactId) -> Result[None]:  # noqa: CCR001
-    static_state = load_state().unwrap()
+def start_workflow(artifact_id: ArtifactId, inputs: Mapping[VariableName, str]) -> Result[None]:
+    """Validate the workflow and its text inputs before loading or creating session state.
+
+    Bind the workspace configuration for the depth check even when using custom caches.
+    """
     workflow = caches.get().artifacts.load(artifact_id, RENDER_CONTEXT_VIEW).unwrap()
-    primary_section = workflow.primary_section().unwrap()
-    mutator = static_state.mutator()
-    mutator.start_workflow(artifact_section_id(workflow.id, primary_section.id)).unwrap()
-    _save_state(mutator.freeze()).unwrap()
-    _state_run(mutator).unwrap()
-    return _emit_state()
+    start = prepare_workflow_start(workflow, inputs).unwrap()
+
+    state = load_state().unwrap()
+    mutator = state.mutator()
+    with active_task_scope(state):
+        mutator.apply_changes([start])
+    state = mutator.freeze()
+    _save_state(state).unwrap()
+    run_work_units(state).unwrap()
+    return details()
 
 
 @unwrap_to_error
-def _validate_operation_transition(
-    state: MutableState, request_id: ActionRequestId, next_operation_id: ArtifactSectionId
+def complete_action_request(
+    request_id: ActionRequestId, next_operation_id: ArtifactSectionId, inputs: Mapping[VariableName, str]
 ) -> Result[None]:
-    operation_id = state.get_action_request(request_id).unwrap().operation_id
-    operation_parts = split_artifact_section_id(operation_id)
-    assert operation_parts is not None
-    next_operation_parts = split_artifact_section_id(next_operation_id)
-    assert next_operation_parts is not None
+    """Complete a request with text inputs for the selected operation. Pass {} to omit all inputs.
 
-    workflow = caches.get().artifacts.load(operation_parts.artifact_id, RENDER_CONTEXT_VIEW).unwrap()
-    operation = workflow.get_section(operation_parts.section_id).unwrap()
-
-    assert isinstance(operation.meta, OperationMeta)
-
-    if (
-        next_operation_parts.artifact_id != operation_parts.artifact_id
-        or next_operation_parts.section_id not in operation.meta.allowed_transitions
-    ):
-        return Err(
-            [machine_errors.InvalidOperationTransition(operation_id=operation_id, next_operation_id=next_operation_id)]
-        )
-
-    return Ok(None)
-
-
-@_session_required
-@unwrap_to_error
-def complete_action_request(request_id: ActionRequestId, next_operation_id: ArtifactSectionId) -> Result[None]:
+    Correct rejected inputs and resubmit the same request. Once accepted, the operation
+    and its values are saved before execution. Use continue_() to retry a failed operation
+    when its task is active.
+    """
     mutator = load_state().unwrap().mutator()
-    _validate_operation_transition(mutator, request_id, next_operation_id).unwrap()
-    mutator.complete_action_request(request_id, next_operation_id).unwrap()
-    _save_state(mutator.freeze()).unwrap()
-    _state_run(mutator).unwrap()
-    return _emit_state()
+    task_id = mutator.complete_action_request(request_id, next_operation_id, inputs).unwrap()
+    state = mutator.freeze()
+    _save_state(state).unwrap()
+    if state.is_task_active(task_id):
+        run_work_units(state).unwrap()
+    return details()

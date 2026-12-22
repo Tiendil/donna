@@ -1,5 +1,10 @@
 # Is it time to drink tea?
 
+```toml donna
+[vars.current_time]
+type = "string"
+```
+
 This workflow checks the current time, asks the agent whether it is tea time,
 and branches on the answer.
 
@@ -8,9 +13,9 @@ and branches on the answer.
 ```toml donna
 id = "get_current_time"
 kind = "donna.lib.run_script"
-save_stdout_to = "current_time"
-goto_on_success = "ask_about_tea"
-goto_on_failure = "finish"
+capture.current_time = "stdout"
+on_success = "ask_about_tea()"
+on_failure = "finish()"
 ```
 
 ```bash donna script

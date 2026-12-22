@@ -1,14 +1,73 @@
+from typing import TYPE_CHECKING, Annotated, Self, TypeAlias
+
+import pydantic
 from llm_tool_cli.core.entities import BaseEntity
-from llm_tool_cli.core.errors import EnvironmentErrors
+from llm_tool_cli.core.errors import EnvironmentErrors, FieldValidationError
 from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.protocol.logic_cells import EnvironmentErrorCell
+from pydantic_core import InitErrorDetails
 
 from donna.domain.artifact_ids import ArtifactId
-from donna.domain.ids import SectionId
+from donna.domain.entities import VariableDeclaration, VariableTypeName
+from donna.domain.ids import SectionId, VariableName
 from donna.domain.python_path import PythonPath
+from donna.domain.variable_types import BUILTIN_TYPES
 from donna.machine.caches import caches
-from donna.machine.errors import ArtifactPrimarySectionMissing, ArtifactSectionNotFound, MultiplePrimarySectionsError
+from donna.machine.errors import (
+    ArtifactPrimarySectionMissing,
+    ArtifactSectionNotFound,
+    DuplicateSectionId,
+    DuplicateVariableReference,
+    MultiplePrimarySectionsError,
+    UnknownVariableType,
+)
 from donna.protocol import ArtifactStatusCell
+
+if TYPE_CHECKING:
+    from donna.machine.tasks import OperationVisit, Task
+
+
+class VariableConfig(VariableDeclaration[object]):
+    """Resolve the TOML type name before the declaration parses its default."""
+
+    @pydantic.field_validator("type", mode="before")
+    @classmethod
+    def resolve_type(cls, value: object) -> object:
+        if not isinstance(value, str):
+            raise ValueError("The variable type must be a string.")
+
+        name = VariableTypeName(value)
+        variable_type = BUILTIN_TYPES.get(name)
+        if variable_type is None:
+            raise FieldValidationError(UnknownVariableType(variable_type=name))
+        return variable_type
+
+
+def _validate_unique_variable_names(names: list[VariableName]) -> list[VariableName]:
+    errors: list[InitErrorDetails] = []
+    seen: set[VariableName] = set()
+    for index, name in enumerate(names):
+        if name in seen:
+            error = DuplicateVariableReference(variable_name=name)
+            errors.append(
+                InitErrorDetails(
+                    type="value_error", loc=(index,), input=name, ctx={"error": FieldValidationError(error)}
+                )
+            )
+        seen.add(name)
+
+    if errors:
+        raise pydantic.ValidationError.from_exception_data("UniqueVariableNames", errors)
+    return names
+
+
+UniqueVariableNames: TypeAlias = Annotated[
+    list[VariableName], pydantic.AfterValidator(_validate_unique_variable_names)
+]
+
+
+class InputContractConfig(BaseEntity):
+    inputs: UniqueVariableNames = pydantic.Field(default_factory=list)
 
 
 class ArtifactSectionConfig(BaseEntity):
@@ -17,7 +76,13 @@ class ArtifactSectionConfig(BaseEntity):
 
 
 class ArtifactSectionMeta(BaseEntity):
-    pass
+    def validate_visit(self, task: "Task", visit: "OperationVisit") -> Result[None]:
+        """Check the current visit without changing it or its task.
+
+        The machine calls this after rendering and before dispatch on every attempt, including retries.
+        Sections have no visit requirements by default.
+        """
+        return Ok(None)
 
 
 class ArtifactSection(BaseEntity):
@@ -35,6 +100,15 @@ class Artifact(BaseEntity):
     id: ArtifactId
 
     sections: list[ArtifactSection]
+
+    @pydantic.model_validator(mode="after")
+    def validate_unique_section_ids(self) -> Self:
+        seen: set[SectionId] = set()
+        for section in self.sections:
+            if section.id in seen:
+                raise FieldValidationError(DuplicateSectionId(artifact_id=self.id, section_id=section.id))
+            seen.add(section.id)
+        return self
 
     def _primary_sections(self) -> list[ArtifactSection]:
         return [section for section in self.sections if section.primary]
@@ -55,6 +129,7 @@ class Artifact(BaseEntity):
         return Ok(primary_sections[0])
 
     def validate_artifact(self) -> Result[None]:  # noqa: CCR001
+        """Check this artifact's sections. Use donna.machine.operations.validate_artifacts for workflow calls."""
         primary_sections = self._primary_sections()
 
         errors: EnvironmentErrors = []

@@ -1,6 +1,8 @@
 import enum
 
+import tomli
 from llm_tool_cli.core.entities import BaseEntity
+from llm_tool_cli.core.errors import error_scope
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
@@ -23,57 +25,45 @@ class CodeSource(BaseEntity):
 
     def structured_data(
         self, *, artifact_id: ArtifactId | None = None, section_title: str = "<untitled>"
-    ) -> Result[object]:
-        if "script" in self.properties:
+    ) -> Result[dict[str, object]]:
+        is_script = "script" in self.properties
+        is_config = "config" in self.properties or not is_script
+
+        if is_config and self.format != "toml":
+            return Err(
+                [
+                    world_errors.MarkdownUnsupportedCodeFormat(
+                        artifact_id=artifact_id, section_title=section_title, format=self.format
+                    )
+                ]
+            )
+
+        if is_script:
             return Ok({})
 
-        # JSON and TOML can raise plain ValueError for oversized integers.
-        match self.format:
-            case "json":
-                import json
-
-                try:
-                    return Ok(json.loads(self.content))
-                except ValueError as exc:
-                    reason = f"Invalid JSON in the config block. {exc}"
-            case "yaml" | "yml":
-                import yaml
-
-                try:
-                    return Ok(yaml.safe_load(self.content))
-                except (yaml.YAMLError, ValueError) as exc:
-                    reason = f"Invalid YAML in the config block. {exc}"
-                except (KeyError, IndexError, AttributeError):
-                    # PyYAML raises these for malformed !!bool, !!int, !!float and !!timestamp values.
-                    reason = "A value in the YAML config block does not match its tag."
-            case "toml":
-                import tomli
-
-                try:
-                    return Ok(tomli.loads(self.content))
-                except ValueError as exc:
-                    reason = f"Invalid TOML in the config block. {exc}"
-            case _:
-                return Err([world_errors.MarkdownUnsupportedCodeFormat(format=self.format)])
-
-        return Err(
-            [
-                world_errors.MarkdownInvalidSectionConfig(
-                    artifact_id=artifact_id, section_title=section_title, field="config", reason=reason
+        try:
+            return Ok(tomli.loads(self.content))
+        except ValueError as exc:
+            # Oversized integers can raise a plain ValueError.
+            with error_scope(artifact_id or "", environment=True), error_scope(section_title, environment=True):
+                error = world_errors.MarkdownInvalidSectionConfig(
+                    artifact_id=artifact_id,
+                    section_title=section_title,
+                    field="config",
+                    reason=f"Invalid TOML in the config block. {exc}",
                 )
-            ]
-        )
+            return Err([error.with_cause(exc)])
 
 
-class SectionSource(BaseEntity):
+class ParsedSection(BaseEntity):
+    """One Markdown section with Donna fences separated from its body tokens."""
+
     level: SectionLevel
     title: str | None
     configs: list[CodeSource]
+    tokens: list[Token]
 
-    original_tokens: list[Token]
-    analysis_tokens: list[Token]
-
-    def _as_markdown(self, tokens: list[Token], with_title: bool) -> str:
+    def as_markdown(self, with_title: bool) -> str:
         parts = []
 
         if with_title and self.title is not None:
@@ -85,17 +75,10 @@ class SectionSource(BaseEntity):
 
             parts.append(f"{prefix} {self.title}")
 
-        parts.append(render_back(tokens))
+        parts.append(render_back(self.tokens))
 
         return "\n".join(parts)
 
-    def as_original_markdown(self, with_title: bool) -> str:
-        return self._as_markdown(self.original_tokens, with_title)
-
-    def as_analysis_markdown(self, with_title: bool) -> str:
-        return self._as_markdown(self.analysis_tokens, with_title)
-
-    @unwrap_to_error
     def config(self, *, artifact_id: ArtifactId | None = None) -> Result[dict[str, object]]:
         """Decode the section config. Pass the artifact ID to identify the file in error results."""
         section_title = self.title or "<untitled>"
@@ -106,19 +89,7 @@ class SectionSource(BaseEntity):
         if not config_blocks:
             return Ok({})
 
-        data = config_blocks[0].structured_data(artifact_id=artifact_id, section_title=section_title).unwrap()
-        if not isinstance(data, dict) or not all(isinstance(key, str) for key in data):
-            return Err(
-                [
-                    world_errors.MarkdownInvalidSectionConfig(
-                        artifact_id=artifact_id,
-                        section_title=section_title,
-                        field="config",
-                        reason="Expected a mapping with string keys.",
-                    )
-                ]
-            )
-        return Ok(data)
+        return config_blocks[0].structured_data(artifact_id=artifact_id, section_title=section_title)
 
     def script(self) -> Result[str | None]:
         script_blocks = [config.content for config in self.configs if "script" in config.properties]
@@ -137,6 +108,12 @@ class SectionSource(BaseEntity):
         return Ok(script_blocks[0])
 
 
+class SectionSource(ParsedSection):
+    """A section in the requested render mode, paired with its analysis render."""
+
+    analysis_source: ParsedSection
+
+
 def render_back(tokens: list[Token]) -> str:
     renderer = MDRenderer()
     return renderer.render(tokens, {}, {})
@@ -146,19 +123,18 @@ def clear_heading(text: str) -> str:
     return text.lstrip("#").strip()
 
 
-def _parse_h1(sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: ArtifactId | None) -> Result[None]:
+def _parse_h1(sections: list[ParsedSection], node: SyntaxTreeNode, artifact_id: ArtifactId | None) -> Result[None]:
     if sections and any(section.level == SectionLevel.h1 for section in sections):
         return Err([world_errors.MarkdownMultipleH1Sections(artifact_id=artifact_id)])
 
     if sections:
         return Err([world_errors.MarkdownH1SectionMustBeFirst(artifact_id=artifact_id)])
 
-    new_section = SectionSource(
+    new_section = ParsedSection(
         level=SectionLevel.h1,
         title=clear_heading(render_back(node.to_tokens())),
-        original_tokens=[],
-        analysis_tokens=[],
         configs=[],
+        tokens=[],
     )
 
     sections.append(new_section)
@@ -166,17 +142,16 @@ def _parse_h1(sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: 
     return Ok(None)
 
 
-def _parse_h2(sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: ArtifactId | None) -> Result[None]:
+def _parse_h2(sections: list[ParsedSection], node: SyntaxTreeNode, artifact_id: ArtifactId | None) -> Result[None]:
 
     if not sections:
         return Err([world_errors.MarkdownH1SectionMustBeFirst(artifact_id=artifact_id)])
 
-    new_section = SectionSource(
+    new_section = ParsedSection(
         level=SectionLevel.h2,
         title=clear_heading(render_back(node.to_tokens())),
-        original_tokens=[],
-        analysis_tokens=[],
         configs=[],
+        tokens=[],
     )
 
     sections.append(new_section)
@@ -185,7 +160,7 @@ def _parse_h2(sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: 
 
 
 def _parse_heading(
-    sections: list[SectionSource], node: SyntaxTreeNode, artifact_id: ArtifactId | None
+    sections: list[ParsedSection], node: SyntaxTreeNode, artifact_id: ArtifactId | None
 ) -> Result[None]:
 
     if node.tag == "h1":
@@ -197,7 +172,7 @@ def _parse_heading(
     if not sections:
         return Err([world_errors.MarkdownH1SectionMustBeFirst(artifact_id=artifact_id)])
 
-    sections[-1].original_tokens.extend(node.to_tokens())
+    sections[-1].tokens.extend(node.to_tokens())
 
     return Ok(None)
 
@@ -225,33 +200,33 @@ def _parse_fence(node: SyntaxTreeNode) -> CodeSource | None:
     return CodeSource(format=info_parts[0], properties=properties, content=node.content)
 
 
-def _parse_nested(sections: list[SectionSource], node: SyntaxTreeNode) -> SyntaxTreeNode | None:
+def _parse_nested(sections: list[ParsedSection], node: SyntaxTreeNode) -> SyntaxTreeNode | None:
     section = sections[-1]
 
     assert node.nester_tokens is not None
 
-    section.original_tokens.append(node.nester_tokens.opening)
+    section.tokens.append(node.nester_tokens.opening)
 
     return node.children[0]
 
 
-def _next_node(section: SectionSource, node: SyntaxTreeNode) -> SyntaxTreeNode | None:
+def _next_node(section: ParsedSection, node: SyntaxTreeNode) -> SyntaxTreeNode | None:
     while node.next_sibling is None:
         parent = node.parent
         if parent is None or parent.type == "root":
             return None
         assert parent.nester_tokens is not None
-        section.original_tokens.append(parent.nester_tokens.closing)
+        section.tokens.append(parent.nester_tokens.closing)
         node = parent
 
     return node.next_sibling
 
 
 @unwrap_to_error
-def parse(text: str, *, artifact_id: ArtifactId | None = None) -> Result[list[SectionSource]]:  # noqa: CCR001
+def parse(text: str, *, artifact_id: ArtifactId | None = None) -> Result[list[ParsedSection]]:  # noqa: CCR001
     root = SyntaxTreeNode(MarkdownIt("commonmark").parse(text))
     node: SyntaxTreeNode | None = root.children[0] if root.children else None
-    sections: list[SectionSource] = []
+    sections: list[ParsedSection] = []
 
     while node is not None:
         fence = _parse_fence(node) if node.type == "fence" else None
@@ -265,7 +240,7 @@ def parse(text: str, *, artifact_id: ArtifactId | None = None) -> Result[list[Se
             node = _parse_nested(sections, node)
             continue
         else:
-            sections[-1].original_tokens.extend(node.to_tokens())
+            sections[-1].tokens.extend(node.to_tokens())
 
         node = _next_node(sections[-1], node)
 

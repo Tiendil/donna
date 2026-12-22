@@ -2,13 +2,15 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from llm_tool_cli.config.project import ProjectConfig, project_config
 from llm_tool_cli.config.runtime import RuntimeConfig, runtime_config
 from llm_tool_cli.core.errors import EnvironmentErrors
 from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.output import output
-from llm_tool_cli.paths import CacheRootPath
+from llm_tool_cli.paths import CacheRootPath, ProjectConfigPath
 from llm_tool_cli.protocol import Protocol
 
+from donna.context.artifacts import ArtifactsCache
 from donna.context.tests.helpers import FakeOutputEmitter
 from donna.domain.artifact_ids import ArtifactId
 from donna.domain.python_path import PythonPath
@@ -44,8 +46,9 @@ class FakeStateStore:
         return Ok(None)
 
 
-class FakeArtifacts:
+class FakeArtifacts(ArtifactsCache):
     def __init__(self, artifact: Artifact) -> None:
+        super().__init__()
         self.artifact = artifact
         self.loaded: list[tuple[ArtifactId, ArtifactRenderContext]] = []
         self.viewed: list[ArtifactId] = []
@@ -94,6 +97,7 @@ class RuntimeServices:
 @contextmanager
 def services_scope(services: RuntimeServices) -> Iterator[RuntimeServices]:
     with (
+        project_config.scope(ProjectConfig(config_path=ProjectConfigPath(Path("/project/donna.toml")))),
         runtime_config.scope(RuntimeConfig(protocol=Protocol.human, cache_dir=CacheRootPath(Path("/cache")))),
         output.scope(services.output),
         caches.scope(services.caches),

@@ -1,7 +1,9 @@
 import pathlib
+from collections.abc import Sequence
 from typing import Annotated
 
 import typer
+from llm_tool_cli.cli.errors import InvalidArguments
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.paths import PathInput
 
@@ -13,6 +15,7 @@ from donna.domain.artifact_ids import (
     validate_artifact_id,
 )
 from donna.domain.constants import DONNA_ARTIFACT_EXTENSION
+from donna.domain.ids import VariableName
 from donna.domain.internal_ids import ActionRequestId
 from donna.machine.templates import RenderMode
 from donna.workspaces import paths as workspace_paths
@@ -25,35 +28,56 @@ def _parse_raw_artifact_path(value: str) -> str:
     return value
 
 
-def _artifact_filename(value: str) -> str:
-    return pathlib.PurePosixPath(value.split(ARTIFACT_SECTION_DELIMITER, maxsplit=1)[0]).name
-
-
 @unwrap_to_error
 def parse_artifact_id_argument(value: str, project_root: PathInput) -> Result[ArtifactId]:
     artifact_path = workspace_paths.normalize_project_path(
         value, project_root, cwd=PathInput(pathlib.Path.cwd())
     ).unwrap()
 
-    if not has_donna_artifact_extension(_artifact_filename(artifact_path)):
+    if validate_artifact_id(artifact_path):
+        return Ok(ArtifactId(artifact_path))
+
+    # Distinguish an accidental section ID from a file with the wrong extension.
+    if not has_donna_artifact_extension(artifact_path.rsplit(ARTIFACT_SECTION_DELIMITER, maxsplit=1)[0]):
         raise typer.BadParameter(
             f"Unsupported artifact extension for '{artifact_path}'. Use '*{DONNA_ARTIFACT_EXTENSION}'."
         )
 
-    if not validate_artifact_id(artifact_path):
-        return Err([domain_errors.InvalidIdFormat(id_type=ArtifactId.__name__, value=value)])
-
-    return Ok(ArtifactId(artifact_path))
+    return Err([domain_errors.InvalidIdFormat(id_type=ArtifactId.__name__, value=value)])
 
 
 def parse_artifact_section_id_argument(value: str, project_root: PathInput) -> Result[ArtifactSectionId]:
     return workspace_paths.normalize_artifact_section_id(value, project_root, cwd=PathInput(pathlib.Path.cwd()))
 
 
+def parse_variable_assignments(values: Sequence[str]) -> Result[dict[VariableName, str]]:
+    """Split each --var at the first equals sign and preserve the value for its declared type."""
+    assignments: dict[VariableName, str] = {}
+    for index, value in enumerate(values, start=1):
+        raw_name, separator, text = value.partition("=")
+        if not separator:
+            reason = f"Assignment {index} for `--var` is missing `=`."
+            return Err([InvalidArguments(reason=reason, ways_to_fix=["Use `--var NAME=VALUE`."])])
+
+        parsed = VariableName.parse(raw_name)
+        if parsed.is_err():
+            reason = f"Invalid input name {raw_name!r} in `--var`."
+            [error] = parsed.unwrap_err()
+            hints = [hint.format(error=error) for hint in error.ways_to_fix]
+            return Err([InvalidArguments(reason=reason, ways_to_fix=hints)])
+        name = parsed.unwrap()
+        if name in assignments:
+            return Err([InvalidArguments(reason=f"Received `--var` more than once for `{name}`.")])
+        assignments[name] = text
+    return Ok(assignments)
+
+
 def _parse_action_request_id(value: str) -> ActionRequestId:
-    if not ActionRequestId.validate(value):
-        raise typer.BadParameter("Invalid action request ID format (expected '<prefix>-<number>-<crc>').")
-    return ActionRequestId(value)
+    try:
+        return ActionRequestId(value)
+    except ValueError as exc:
+        message = f"Invalid action request ID. Copy the `{ActionRequestId.prefix}-...` ID from `donna details`."
+        raise typer.BadParameter(message) from exc
 
 
 def _parse_input_path(value: str) -> PathInput:
@@ -76,7 +100,8 @@ ActionRequestIdArgument = Annotated[
     ActionRequestId,
     typer.Argument(
         parser=_parse_action_request_id,
-        help="Action request ID (for example: AR-12-x).",
+        metavar="ACTION_REQUEST_ID",
+        help="Use the action_request_id shown for this request by the details command.",
     ),
 ]
 
@@ -89,6 +114,16 @@ ArtifactIdArgument = Annotated[
             "Artifact path with the Donna artifact extension "
             "(e.g., '@/workflows/polish.donna.md' or './workflows/polish.donna.md')."
         ),
+    ),
+]
+
+
+WorkflowIdArgument = Annotated[
+    str,
+    typer.Argument(
+        parser=_parse_raw_artifact_path,
+        metavar="WORKFLOW",
+        help="Workflow path from 'donna list', for example '@/workflows/example.donna.md'.",
     ),
 ]
 
@@ -109,10 +144,18 @@ ArtifactSectionIdArgument = Annotated[
     str,
     typer.Argument(
         parser=_parse_raw_artifact_path,
-        help=(
-            "Artifact section path in 'artifact:section' form "
-            "(e.g. '@/.session/donna/plans/artifact_id_filepaths.donna.md:finish')."
-        ),
+        metavar="ARTIFACT:SECTION",
+        help="Use the selected destination, for example '@/workflows/example.donna.md:finish'.",
+    ),
+]
+
+
+VariableAssignmentsOption = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--var",
+        metavar="NAME=VALUE",
+        help="Set one variable. Repeat for different names.",
     ),
 ]
 

@@ -1,15 +1,36 @@
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, ClassVar, cast
 
-from llm_tool_cli.core.errors import EnvironmentErrors
+import pydantic
+from llm_tool_cli.core.errors import EnvironmentErrors, FieldValidationError
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
+from pydantic_core import InitErrorDetails
 
 from donna.core import errors as core_errors
-from donna.domain.artifact_ids import ArtifactId, artifact_section_id
-from donna.domain.ids import SectionId
-from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig, ArtifactSectionMeta
-from donna.machine.errors import ArtifactValidationError
-from donna.machine.operations import FsmMode, OperationMeta
+from donna.domain.artifact_ids import ArtifactId
+from donna.domain.ids import SectionId, VariableName
+from donna.machine.artifacts import (
+    Artifact,
+    ArtifactSection,
+    ArtifactSectionConfig,
+    ArtifactSectionMeta,
+    InputContractConfig,
+    UniqueVariableNames,
+    VariableConfig,
+)
+from donna.machine.calls import QuotedOperationCall
+from donna.machine.errors import ArtifactValidationError, WorkflowSectionNotWorkflow
+from donna.machine.operations import (
+    FsmMode,
+    OperationMeta,
+    Transition,
+    WorkflowCallMeta,
+    WorkflowMeta,
+    validate_operation_transitions,
+    validate_transition,
+)
 from donna.machine.primitives import Primitive
+from donna.machine.state_transitions import prepare_transition
 from donna.workspaces import markdown
 from donna.workspaces.markdown_parser import MarkdownSectionMixin
 
@@ -22,11 +43,21 @@ class InternalError(core_errors.InternalError):
     """Base class for internal errors in donna.primitives.artifacts.workflow."""
 
 
-class WrongStartOperation(ArtifactValidationError):
-    code: str = "donna.workflows.wrong_start_operation"
-    message: str = "Can not find the start operation `{error.start_operation_id}` in the workflow."
-    ways_to_fix: list[str] = ["Ensure that the artifact contains the section with the specified start operation ID."]
-    start_operation_id: SectionId
+class UndeclaredWorkflowVariable(core_errors.EnvironmentError):
+    code: str = "donna.workflows.undeclared_variable"
+    message: str = "The workflow does not declare the variable `{error.variable_name}`."
+    ways_to_fix: list[str] = ['Check the name or set `type` under `[vars."{error.variable_name}"]` in the H1 config.']
+    variable_name: VariableName
+
+
+class WorkflowOutsideH1(ArtifactValidationError):
+    code: str = "donna.workflows.workflow_outside_h1"
+    message: str = "H2 section `{error.section_title}` uses `donna.lib.workflow`, which is only valid on H1."
+    ways_to_fix: list[str] = [
+        "Set `kind` to an operation for a workflow step or to `donna.lib.text` for notes.",
+        "If the H2 inherits its kind, check `defaults.tail_section_kind` in `donna.toml`.",
+    ]
+    section_title: str
 
 
 class StartOperationMissing(ArtifactValidationError):
@@ -34,30 +65,16 @@ class StartOperationMissing(ArtifactValidationError):
     message: str = "Workflow section `{error.section_id}` does not define a start operation and has no tail sections."
     ways_to_fix: list[str] = [
         "Add at least one H2 operation section.",
-        "Set `start_operation_id` explicitly in the workflow H1 config block.",
+        "Set `start` explicitly in the workflow H1 config block.",
     ]
-
-
-class SectionIsNotAnOperation(ArtifactValidationError):
-    code: str = "donna.workflows.section_is_not_an_operation"
-    message: str = "Section `{error.workflow_section_id}` is not an operation and cannot be part of the workflow."
-    ways_to_fix: list[str] = ["Ensure that the section has a kind of one of operation primitives."]
-    workflow_section_id: SectionId
-
-
-class WorkflowSectionNotWorkflow(ArtifactValidationError):
-    code: str = "donna.workflows.section_not_workflow"
-    message: str = "Section `{error.section_id}` is not a workflow section."
-    ways_to_fix: list[str] = ["Ensure the section uses the workflow primitive and includes workflow metadata."]
 
 
 class FinalOperationHasTransitions(ArtifactValidationError):
     code: str = "donna.workflows.final_operation_has_transitions"
-    message: str = "Final operation `{error.workflow_section_id}` should not have outgoing transitions."
+    message: str = "Final operation `{error.workflow_section_id}` has outgoing transitions."
     ways_to_fix: list[str] = [
-        "Approach A: Remove all outgoing transitions from this operation.",
-        "Approach B: Change the `fsm_mode` of this operation from `final` to `normal`",
-        "Approach C: Remove the `fsm_mode` setting from this operation, as `normal` is the default.",
+        'If this operation continues the workflow, remove `fsm_mode = "final"`.',
+        "For a terminal operation, use `donna.lib.finish` and remove its routing fields.",
     ]
     workflow_section_id: SectionId
 
@@ -68,49 +85,69 @@ class NoOutgoingTransitions(ArtifactValidationError):
         "Operation `{error.workflow_section_id}` must have at least one outgoing transition or be marked as final."
     )
     ways_to_fix: list[str] = [
-        "Approach A: Add at least one outgoing transition from this operation.",
-        "Approach B: Change the kind of this operation to `donna.lib.finish`",
-        "Approach C: Mark this operation as final by setting its `fsm_mode` to `final`.",
+        "Declare a transition to an H2 operation in this workflow.",
+        "Use `donna.lib.finish` for a terminal operation or `donna.lib.text` for notes.",
     ]
     workflow_section_id: SectionId
 
 
-def find_workflow_sections(start_operation_id: SectionId, artifact: Artifact) -> set[SectionId]:
-    workflow_sections = set()
-    to_visit = [start_operation_id]
-
-    while to_visit:
-        current = to_visit.pop()
-
-        if current in workflow_sections:
-            continue
-
-        workflow_sections.add(current)
-
-        section_result = artifact.get_section(current)
-        if section_result.is_err():
-            continue
-
-        section = section_result.unwrap()
-
-        if not isinstance(section.meta, OperationMeta):
-            continue
-
-        to_visit.extend(section.meta.allowed_transitions)
-
-    return workflow_sections
+class WorkflowContractConfig(InputContractConfig):
+    outputs: UniqueVariableNames = pydantic.Field(default_factory=list)
 
 
 class WorkflowConfig(ArtifactSectionConfig):
-    start_operation_id: SectionId | None = None
+    start: QuotedOperationCall | None = None
+    vars: dict[VariableName, VariableConfig] = pydantic.Field(default_factory=dict)
+    contract: WorkflowContractConfig = pydantic.Field(default_factory=WorkflowContractConfig)
 
+    @pydantic.field_validator("contract")
+    @classmethod
+    def validate_variable_references(
+        cls, contract: WorkflowContractConfig, info: pydantic.ValidationInfo[object]
+    ) -> WorkflowContractConfig:
+        # Pydantic validates vars first and omits it from info.data if a declaration failed.
+        declarations = info.data.get("vars")
+        if declarations is None:
+            return contract
 
-class WorkflowMeta(ArtifactSectionMeta):
-    start_operation_id: SectionId | None = None
+        errors = cls._undeclared_variable_errors("inputs", contract.inputs, declarations)
+        errors.extend(cls._undeclared_variable_errors("outputs", contract.outputs, declarations))
+        if errors:
+            raise pydantic.ValidationError.from_exception_data(cls.__name__, errors)
+        return contract
+
+    @staticmethod
+    def _undeclared_variable_errors(
+        field: str, names: list[VariableName], declarations: Mapping[VariableName, VariableConfig]
+    ) -> list[InitErrorDetails]:
+        errors: list[InitErrorDetails] = []
+        for index, name in enumerate(names):
+            if name in declarations:
+                continue
+
+            error = UndeclaredWorkflowVariable(variable_name=name)
+            errors.append(
+                InitErrorDetails(
+                    type="value_error", loc=(field, index), input=name, ctx={"error": FieldValidationError(error)}
+                )
+            )
+        return errors
 
 
 class Workflow(MarkdownSectionMixin, Primitive):
     config_class: ClassVar[type[WorkflowConfig]] = WorkflowConfig
+
+    def markdown_construct_section(
+        self,
+        artifact_id: ArtifactId,
+        source: markdown.SectionSource,
+        config: dict[str, object],
+        primary: bool = False,
+    ) -> Result[ArtifactSection]:
+        if source.level != markdown.SectionLevel.h1:
+            return Err([WorkflowOutsideH1(artifact_id=artifact_id, section_title=source.title or "<untitled>")])
+
+        return super().markdown_construct_section(artifact_id, source, config, primary)
 
     def markdown_construct_meta(
         self,
@@ -121,94 +158,84 @@ class Workflow(MarkdownSectionMixin, Primitive):
         primary: bool = False,
     ) -> Result[ArtifactSectionMeta]:
         workflow_config = cast(WorkflowConfig, section_config)
-        return Ok(WorkflowMeta(start_operation_id=workflow_config.start_operation_id))
+        return Ok(
+            WorkflowMeta(
+                start=workflow_config.start,
+                vars=workflow_config.vars,
+                inputs=workflow_config.contract.inputs,
+                outputs=workflow_config.contract.outputs,
+            )
+        )
 
     @unwrap_to_error
     def execute_section(
         self, task: "Task", unit: "WorkUnit", artifact: Artifact, section_id: SectionId
     ) -> Result[list["Change"]]:
-        from donna.machine.changes import ChangeAddWorkUnit
-
         section = artifact.get_section(section_id).unwrap()
-        start_operation_id = self._resolve_start_operation_id(artifact, section).unwrap()
-        full_id = artifact_section_id(artifact.id, start_operation_id)
+        transition = self._resolve_start_transition(artifact, section).unwrap()
+        validate_transition(artifact, section, transition).unwrap()
+        return prepare_transition(artifact, task, unit.visit, transition, extra_sources={}, workflow_updates={})
 
-        return Ok([ChangeAddWorkUnit(task_id=task.id, operation_id=full_id)])
-
-    def _resolve_start_operation_id(
-        self,
-        artifact: Artifact,
-        section: ArtifactSection,
-    ) -> Result[SectionId]:
+    @staticmethod
+    def _resolve_start_transition(artifact: Artifact, section: ArtifactSection) -> Result[Transition]:
         if not isinstance(section.meta, WorkflowMeta):
             return Err([WorkflowSectionNotWorkflow(artifact_id=artifact.id, section_id=section.id)])
 
-        if section.meta.start_operation_id is not None:
-            return Ok(section.meta.start_operation_id)
+        if section.meta.start is not None:
+            return Ok(Transition.automatic("start", section.meta.start))
 
-        for tail_section in artifact.sections:
-            if tail_section.primary:
-                continue
-
-            return Ok(tail_section.id)
-
-        return Err([StartOperationMissing(artifact_id=artifact.id, section_id=section.id)])
+        first = next((tail for tail in artifact.sections if not tail.primary), None)
+        if first is None:
+            return Err([StartOperationMissing(artifact_id=artifact.id, section_id=section.id)])
+        return Ok(Transition(destination_id=first.id, field="start", inputs_from={}))
 
     @unwrap_to_error
-    def validate_section(self, artifact: Artifact, section_id: SectionId) -> Result[None]:  # noqa: CCR001, CFQ001
+    def validate_section(self, artifact: Artifact, section_id: SectionId) -> Result[None]:
         section = artifact.get_section(section_id).unwrap()
-        start_operation_id = self._resolve_start_operation_id(artifact, section).unwrap()
+        transition = self._resolve_start_transition(artifact, section).unwrap()
 
+        workflow_meta = cast(WorkflowMeta, section.meta)
+        self._validate_variables(artifact, workflow_meta).unwrap()
+        return self._validate_transitions(artifact, section, transition)
+
+    @staticmethod
+    @unwrap_to_error
+    def _validate_variables(artifact: Artifact, workflow_meta: WorkflowMeta) -> Result[None]:
+        for operation in artifact.sections:
+            if isinstance(operation.meta, OperationMeta):
+                operation.meta.validate_variables(artifact.id, operation.id, workflow_meta.vars).unwrap()
+                operation.meta.validate_body_references(artifact.id, operation.id, workflow_meta.vars).unwrap()
+        return Ok(None)
+
+    @staticmethod
+    def _validate_route_count(workflow: ArtifactSection, operation: ArtifactSection) -> Result[None]:
+        meta = operation.meta
+        assert isinstance(meta, OperationMeta)
+        match meta.fsm_mode:
+            case FsmMode.final if meta.allowed_transitions:
+                error = FinalOperationHasTransitions(
+                    artifact_id=workflow.artifact_id, section_id=workflow.id, workflow_section_id=operation.id
+                )
+                return Err([error])
+            case FsmMode.normal | FsmMode.start if not meta.allowed_transitions:
+                missing = NoOutgoingTransitions(
+                    artifact_id=workflow.artifact_id, section_id=workflow.id, workflow_section_id=operation.id
+                )
+                return Err([missing])
+        return Ok(None)
+
+    @staticmethod
+    def _validate_transitions(artifact: Artifact, workflow: ArtifactSection, start: Transition) -> Result[None]:
         errors: EnvironmentErrors = []
+        errors.extend(validate_transition(artifact, workflow, start).err() or [])
 
-        start_operation_result = artifact.get_section(start_operation_id)
-        if start_operation_result.is_err():
-            errors.extend(start_operation_result.unwrap_err())
-            errors.append(
-                WrongStartOperation(
-                    artifact_id=artifact.id, section_id=section_id, start_operation_id=start_operation_id
-                )
-            )
-
-        workflow_sections = find_workflow_sections(start_operation_id, artifact)
-
-        for workflow_section_id in workflow_sections:
-            workflow_section_result = artifact.get_section(workflow_section_id)
-            if workflow_section_result.is_err():
-                errors.extend(workflow_section_result.unwrap_err())
-                continue
-            workflow_section = workflow_section_result.unwrap()
-
-            if isinstance(workflow_section.meta, WorkflowMeta):
-                continue
-
-            if not isinstance(workflow_section.meta, OperationMeta):
-                errors.append(
-                    SectionIsNotAnOperation(
-                        artifact_id=artifact.id, section_id=section.id, workflow_section_id=workflow_section.id
-                    )
-                )
-                continue
-
-            if workflow_section.meta.fsm_mode == FsmMode.final and workflow_section.meta.allowed_transitions:
-                errors.append(
-                    FinalOperationHasTransitions(
-                        artifact_id=artifact.id, section_id=section_id, workflow_section_id=workflow_section.id
-                    )
-                )
-                continue
-
-            if workflow_section.meta.fsm_mode == FsmMode.final:
-                continue
-
-            if not workflow_section.meta.allowed_transitions:
-                errors.append(
-                    NoOutgoingTransitions(
-                        artifact_id=artifact.id, section_id=section_id, workflow_section_id=workflow_section.id
-                    )
-                )
+        operations = (section for section in artifact.sections if isinstance(section.meta, OperationMeta))
+        for operation in operations:
+            errors.extend(Workflow._validate_route_count(workflow, operation).err() or [])
+            # validate_workflow_call checks the continuation with the child's output declarations.
+            if not isinstance(operation.meta, WorkflowCallMeta):
+                errors.extend(validate_operation_transitions(artifact, operation).err() or [])
 
         if errors:
             return Err(errors)
-
         return Ok(None)

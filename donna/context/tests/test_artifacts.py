@@ -8,6 +8,7 @@ from donna.context.artifacts import ArtifactsCache
 from donna.context.tests import make
 from donna.domain.artifact_ids import ArtifactId
 from donna.machine import ArtifactRenderContext
+from donna.machine.errors import ArtifactSectionNotFound
 from donna.machine.templates import RENDER_CONTEXT_VIEW, RenderMode
 from donna.machine.tests import make as machine_make
 from donna.workspaces import errors as workspace_errors
@@ -88,6 +89,44 @@ class TestArtifactsCache:
         error = result.unwrap_err()[0]
         assert isinstance(error, workspace_errors.ArtifactNotFound)
         assert error.artifact_id == machine_make.ARTIFACT_ID
+
+    def test_load_section_for_view__resolves_non_primary_section_from_cached_view(
+        self, mocker: MockerFixture, tmp_path: pathlib.Path
+    ) -> None:
+        primary = machine_make.artifact_section(primary=True)
+        section = machine_make.artifact_section(id=machine_make.SECONDARY_SECTION_ID)
+        artifact = machine_make.artifact([primary, section])
+        path = _write_artifact_file(tmp_path, "workflow.donna.md", "# Workflow")
+        raw_artifact = make.FakeRawArtifact(path, artifact)
+        fetch = mocker.patch("donna.workspaces.artifacts.fetch_raw_artifact", return_value=Ok(raw_artifact))
+        mocker.patch(
+            "donna.workspaces.artifacts.artifact_fingerprint", return_value=Ok(FileFingerprint.from_path(path))
+        )
+        cache = ArtifactsCache()
+        assert cache.load_for_view(artifact.id).unwrap() == artifact
+
+        assert cache.load_section_for_view(machine_make.SECONDARY_OPERATION_ID).unwrap() == section
+        fetch.assert_called_once_with(artifact.id)
+        assert raw_artifact.render_modes == [RenderMode.view]
+
+    def test_load_section_for_view__reports_missing_section(
+        self, mocker: MockerFixture, tmp_path: pathlib.Path
+    ) -> None:
+        path = _write_artifact_file(tmp_path, "workflow.donna.md", "# Workflow")
+        raw_artifact = make.FakeRawArtifact(path, machine_make.artifact())
+        mocker.patch("donna.workspaces.artifacts.fetch_raw_artifact", return_value=Ok(raw_artifact))
+
+        result = ArtifactsCache().load_section_for_view(machine_make.SECONDARY_OPERATION_ID)
+
+        assert result.unwrap_err() == [
+            ArtifactSectionNotFound(artifact_id=machine_make.ARTIFACT_ID, section_id=machine_make.SECONDARY_SECTION_ID)
+        ]
+
+    def test_load_section_for_view__propagates_artifact_lookup_failure(self, mocker: MockerFixture) -> None:
+        failure = FilesUnreadable(path="/project/workflow.donna.md", reason="cannot read file")
+        mocker.patch("donna.workspaces.artifacts.fetch_raw_artifact", return_value=Err([failure]))
+
+        assert ArtifactsCache().load_section_for_view(machine_make.PRIMARY_OPERATION_ID).unwrap_err() == [failure]
 
     def test_invalidate__removes_cached_rendered_artifact(self, mocker: MockerFixture, tmp_path: pathlib.Path) -> None:
         path = _write_artifact_file(tmp_path, "workflow.donna.md", "# Workflow")

@@ -4,7 +4,7 @@
 
 The configuration file has three main parts:
 
-- Top-level workspace settings configure schema version, session storage, artifact discovery, and template lookup.
+- Top-level workspace settings configure schema version, session storage, workflow depth, artifact discovery, and template lookup.
 - `defaults` configures fallback config for Markdown artifact sections. Most projects can omit this section.
 - `journal` configures optional forwarding of Donna journal records to an external command.
 
@@ -12,25 +12,25 @@ The directory containing the active configuration file is the project root.
 
 ## Configuration version
 
-Donna supports configuration format version `1`. The `donna -p llm version` command reports the installed Donna release, which is versioned separately.
+Donna supports configuration format version `2`. The `donna -p llm version` command reports the installed Donna release, which is versioned separately.
 Before upgrading an existing configuration, run `donna -p llm skill migrations`.
 
 A minimal TOML file can specify just the version.
 
 ```toml
-version = 1
+version = 2
 ```
-
-If `version` is omitted, Donna treats the configuration as schema version `1`.
 
 ## Starter configuration
 
 `donna init` writes these settings along with commented examples of optional settings.
 
 ```toml
-version = 1
+version = 2
 
 session_dir = ".session/donna"
+
+# max_workflow_depth = 32
 
 workflow_dirs = [
     "./workflows",
@@ -42,8 +42,9 @@ workflow_dirs = [
 
 Top-level fields:
 
-- `version`: optional integer, currently `1`.
+- `version` is required and must be the integer `2`.
 - `session_dir`: optional relative path to Donna's session directory.
+- `max_workflow_depth` limits unfinished workflows per session. Use a positive integer (default `32`).
 - `workflow_dirs`: optional list of relative directories scanned for `.donna.md` workflow artifacts.
 - `template_dirs` sets the optional search path for Jinja templates.
 - `defaults`: optional fallback config for Markdown artifact sections.
@@ -124,6 +125,7 @@ Primitive is a Python object that is used to interpret the content of an artifac
 Read `donna -p llm skill workflows` for a deeper explanation.
 
 Explicit section config always wins over these defaults.
+The section kind must support its heading level.
 
 Most projects should not change `defaults`. Change these fields only when a project intentionally uses custom Donna primitives or a different artifact convention.
 
@@ -153,7 +155,7 @@ Common whole-argument placeholders:
 - `{timestamp}`: ISO-8601 record timestamp.
 - `{actor_id}`: actor that created the record.
 - `{message}`: journal message.
-- `{current_task_id}`: current task id, if any.
+- `{current_task_id}` identifies the task for the event. For action completion, this is the task that issued the request.
 - `{current_work_unit_id}`: current work unit id, if any.
 - `{current_operation_id}`: current operation artifact section id, if any.
 

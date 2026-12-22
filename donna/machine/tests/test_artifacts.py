@@ -1,10 +1,14 @@
 import pytest
+from llm_tool_cli.core.errors import FieldValidationError
 from llm_tool_cli.core.result import Err, Result
 from llm_tool_cli.protocol.logic_cells import EnvironmentErrorCell
+from pydantic import ValidationError
 
-from donna.domain.ids import SectionId
+from donna.domain.entities import VariableTypeName
+from donna.domain.ids import SectionId, VariableName
+from donna.domain.variable_types import BUILTIN_TYPES
 from donna.machine import errors as machine_errors
-from donna.machine.artifacts import Artifact
+from donna.machine.artifacts import Artifact, ArtifactSectionMeta, InputContractConfig, VariableConfig
 from donna.machine.primitives import Primitive
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, services_scope
@@ -16,7 +20,66 @@ class _RejectingPrimitive(Primitive):
         return Err([machine_errors.PrimitiveInvalidImportPath(import_path="bad")])
 
 
+class TestVariableConfig:
+    @pytest.mark.parametrize("name", ["string", "integer", "float", "decimal", "date", "datetime"])
+    def test_resolve_type__selects_registered_instance(self, name: str) -> None:
+        declaration = VariableConfig.model_validate({"type": name})
+
+        assert declaration.type is BUILTIN_TYPES[VariableTypeName(name)]
+        assert declaration.default is None
+
+    @pytest.mark.parametrize("config", [{}, {"default": "text"}])
+    def test_model_validate__requires_explicit_type(self, config: dict[str, object]) -> None:
+        with pytest.raises(ValidationError) as caught:
+            VariableConfig.model_validate(config)
+
+        [error] = caught.value.errors()
+        assert error["loc"] == ("type",)
+        assert error["type"] == "missing"
+
+
+class TestInputContractConfig:
+    def test_model_validate__reports_each_repeated_name_at_its_index(self) -> None:
+        with pytest.raises(ValidationError) as caught:
+            InputContractConfig.model_validate({"inputs": ["source", "Source", "source", "source"]})
+
+        errors = caught.value.errors()
+        assert [error["loc"] for error in errors] == [("inputs", 2), ("inputs", 3)]
+        for error in errors:
+            failure = error["ctx"]["error"]
+            assert isinstance(failure, FieldValidationError)
+            assert isinstance(failure.diagnostic, machine_errors.DuplicateVariableReference)
+            assert failure.diagnostic.variable_name == VariableName("source")
+
+
+class TestArtifactSectionMeta:
+    def test_validate_visit__requires_no_values_by_default(self) -> None:
+        assert ArtifactSectionMeta().validate_visit(make.task(), make.work_unit().visit).is_ok()
+
+
 class TestArtifact:
+    def test_model_validate__rejects_the_first_repeated_section_id(self) -> None:
+        names = ("alpha", "review", "note", "review", "alpha")
+        sections = [make.artifact_section(id=SectionId(name)) for name in names]
+
+        with pytest.raises(ValidationError) as caught:
+            Artifact(id=make.ARTIFACT_ID, sections=[make.artifact_section(primary=True), *sections])
+
+        [error] = caught.value.errors()
+        failure = error["ctx"]["error"]
+        assert isinstance(failure, FieldValidationError)
+        assert isinstance(failure.diagnostic, machine_errors.DuplicateSectionId)
+        assert failure.diagnostic.artifact_id == make.ARTIFACT_ID
+        assert failure.diagnostic.section_id == SectionId("review")
+
+    def test_model_validate__section_ids_are_case_sensitive(self) -> None:
+        first = make.artifact_section(id=SectionId("review"), primary=True)
+        second = make.artifact_section(id=SectionId("Review"))
+
+        artifact = Artifact(id=make.ARTIFACT_ID, sections=[first, second])
+
+        assert artifact.get_section(second.id).unwrap() == second
+
     def test_primary_section__returns_single_primary_section(self) -> None:
         primary = make.artifact_section(primary=True)
         secondary = make.artifact_section(id=make.SECONDARY_SECTION_ID)

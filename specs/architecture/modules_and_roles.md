@@ -40,6 +40,16 @@ The following modules are its direct children.
 - `donna.cli` owns application startup, argument parsing and runtime invocation.
   It integrates shared project setup, output delivery and error handling.
 
+### Entity references
+
+Code SHOULD pass and store references to entities by ID whenever possible.
+
+The session state owns its tasks and stores them directly.
+A change that sets a task variable stores the task ID so the machine can find the task in the current session state.
+
+A validator can accept a rendered section directly when it needs to check that exact rendering.
+Looking up the section by ID could return a different rendering.
+
 ## Roles
 
 Paths are relative to the owning module’s package directory.
@@ -108,6 +118,10 @@ Tach MUST enforce the declared production dependencies and preserve the order of
 It MAY impose a finer order within a kind.
 Agents MUST NOT relax the dependency rules to silence a finding.
 
+As an exception to the module order, `donna.machine` MAY import `config` from `donna.workspaces.config` only inside the function that reads the active configuration.
+Tach MUST place `donna.machine` and `donna.workspaces` in the same layer.
+Only the resulting cycle between these modules MAY violate the acyclicity rule in `specs/programming/modules_and_roles.md`.
+
 ### Role dependencies
 
 Within a module, production roles MAY import one another subject to their responsibilities.
@@ -135,7 +149,7 @@ The following interfaces are also public for permitted callers.
 
 - A module’s `errors` submodule exposes its errors.
 - The cache implementation submodules of `donna.context` expose cache construction for command setup.
-- `donna.machine` exposes its cache binding, journal cell factory and directive context type alias through their defining submodules.
+- `donna.machine` exposes its cache binding, journal cell factory and directive context through their defining submodules.
 - `donna.lib` exposes the configured names of its primitive instances.
 
 Named imports MUST follow `specs/python/language.md`.

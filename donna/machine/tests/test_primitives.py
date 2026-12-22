@@ -25,7 +25,7 @@ class TestPrimitive:
 
     def test_apply_directive__raises_unsupported_method(self) -> None:
         with pytest.raises(machine_errors.PrimitiveMethodUnsupported) as exception_info:
-            sample_primitive.apply_directive({})
+            sample_primitive.apply_directive(make.directive_context())
 
         error = exception_info.value
         assert error.details == {"primitive_name": "Primitive", "method_name": "apply_directive()"}

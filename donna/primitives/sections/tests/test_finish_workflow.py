@@ -45,7 +45,7 @@ class TestFinishWorkflow:
         meta = result.unwrap()
         assert isinstance(meta, OperationMeta)
         assert meta.fsm_mode == FsmMode.final
-        assert meta.allowed_transitions == set()
+        assert meta.allowed_transitions == []
 
     def test_execute_section__emits_message_and_finishes_task(self) -> None:
         emitter = FakeOutputEmitter()
@@ -55,7 +55,7 @@ class TestFinishWorkflow:
                     id=make.section_id("done"),
                     kind=make.primitive_kind("donna.primitives.sections.finish_workflow.FinishWorkflow"),
                     description="Finished",
-                    meta=OperationMeta(fsm_mode=FsmMode.final, allowed_transitions=set()),
+                    meta=OperationMeta(fsm_mode=FsmMode.final, allowed_transitions=[]),
                 )
             ]
         )

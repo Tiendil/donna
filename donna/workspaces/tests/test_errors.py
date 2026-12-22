@@ -37,7 +37,7 @@ class TestArtifactMultipleFiles(_EnvironmentErrorCase):
 
 class TestMarkdownUnsupportedCodeFormat(_EnvironmentErrorCase):
     def error(self) -> workspace_errors.EnvironmentError:
-        return workspace_errors.MarkdownUnsupportedCodeFormat(format="ini")
+        return workspace_errors.MarkdownUnsupportedCodeFormat(section_title="Section", format="ini")
 
 
 class TestMarkdownMultipleH1Sections(_EnvironmentErrorCase):

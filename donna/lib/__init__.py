@@ -2,7 +2,7 @@
 
 from donna.primitives.artifacts import Workflow
 from donna.primitives.directives import GoTo, Include, Path, TaskVariable
-from donna.primitives.sections import FinishWorkflow, Output, RequestAction, RunScript, Text
+from donna.primitives.sections import FinishWorkflow, Output, RequestAction, RunScript, RunWorkflow, Text
 
 workflow = Workflow()
 text = Text()
@@ -10,6 +10,7 @@ request_action = RequestAction()
 finish = FinishWorkflow()
 output = Output()
 run_script = RunScript()
+run_workflow = RunWorkflow()
 
 goto = GoTo(analyze_id="goto")
 include = Include(analyze_id="include")

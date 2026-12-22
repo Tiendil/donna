@@ -17,7 +17,6 @@ from donna.domain.artifact_ids import (
     artifact_section_id,
     validate_artifact_id,
 )
-from donna.domain.ids import SectionId
 
 
 def normalize_project_path(
@@ -68,7 +67,7 @@ def normalize_artifact_section_id(
         return Err([domain_errors.InvalidIdFormat(id_type=f"{ArtifactSectionId.__name__} format", value=value)])
 
     normalized = normalize_project_path(artifact_part, root, cwd=cwd, relative_to=relative_to).unwrap()
-    if not validate_artifact_id(normalized) or not SectionId.validate(local_part):
+    try:
+        return Ok(artifact_section_id(ArtifactId(normalized), local_part))
+    except ValueError:
         return Err([domain_errors.InvalidIdFormat(id_type=f"{ArtifactSectionId.__name__} format", value=value)])
-
-    return Ok(artifact_section_id(ArtifactId(normalized), SectionId(local_part)))

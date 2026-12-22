@@ -1,7 +1,8 @@
 source_roots = ["."]
 root_module = "ignore"
 ignore_type_checking_imports = false
-forbid_circular_dependencies = true
+# Only machine and workspaces share a production layer, for access to the active configuration.
+forbid_circular_dependencies = false
 layers_explicit_depends_on = true
 
 exclude = [
@@ -23,8 +24,7 @@ layers = [
   "lib",
   "primitives",
   "context",
-  "workspace",
-  "machine",
+  "execution",
   "protocol",
   "domain",
   "support",
@@ -110,7 +110,7 @@ depends_on = [
   "donna.machine",
   "donna.protocol",
 ]
-layer = "workspace"
+layer = "execution"
 
 [[modules]]
 path = "donna.protocol"
@@ -126,8 +126,9 @@ depends_on = [
   "donna.core",
   "donna.domain",
   "donna.protocol",
+  "donna.workspaces",
 ]
-layer = "machine"
+layer = "execution"
 
 [[modules]]
 path = "donna.domain"

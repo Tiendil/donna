@@ -42,14 +42,15 @@ Donna MUST support the following command forms.
 
 - `init` — Starter configuration.
 - `list` — Discover workflows.
+- `describe WORKFLOW` — Show inputs, outputs and the run command.
 - `render [OPTIONS] ARTIFACT` — Render an artifact.
 - `validate [OPTIONS] [ARTIFACT...]` — Validate selected/all artifacts.
 - `new-session` — Fresh session.
-- `continue` — Advance queued work.
+- `continue [--var NAME=VALUE]...` — Advance queued work or retry a failed operation.
 - `status` — Concise session status.
 - `details` — Detailed session state.
 - `run WORKFLOW` — Start a workflow.
-- `complete-action-request ACTION_REQUEST_ID NEXT_OPERATION` — Complete a request and continue.
+- `complete-action-request ACTION_REQUEST_ID NEXT_OPERATION [--var NAME=VALUE]...` — Complete a request and queue the next operation.
 - `skill [DOCUMENT]` — Built-in documentation.
 - `version` — Tool version.
 - `--help` — Root help.
@@ -114,6 +115,8 @@ Warnings MUST wait for command finalization.
 The following cells MUST remain ordinary output and MUST NOT be forwarded as journal events.
 
 - artifact-status cells.
+- workflow-description cells.
+- workflow-result cells.
 - rendered-artifact cells.
 - action-request cells.
 - session-state cells.
@@ -123,11 +126,47 @@ Journaling MUST use explicit events.
 Commands MAY emit multiple cells.
 Consumers MUST NOT treat generated ids as deterministic.
 
+### Workflow results
+
+`finish` MUST check all declared outputs, including those of child workflows.
+If any outputs are missing or have the wrong type, Donna MUST list them, withhold the result and keep `finish` queued for [retry](#donna-continue-command).
+
+The command that finishes a workflow MUST emit one `workflow_result` cell if the workflow was started with `run` and declares outputs.
+It MUST omit this cell for all other workflows.
+If several workflows finish in one command, Donna MUST emit their results in the order they finish.
+
+Human and LLM output MUST show each name, type and final value in `contract.outputs` order.
+Automation output MUST set `type` to `workflow_result` and list names in that order in the `output_order` array.
+`outputs` MUST map each name to its declared `type` and final `value` as text.
+
+### Variable descriptions
+
+`describe` and action requests MUST list variables in the order they appear in `contract.inputs` or `contract.outputs`.
+Each entry MUST include the variable's `name`, `type` and any `description`.
+
+In human and LLM output, each suggested command MUST include one shell-quoted `--var` assignment per input.
+The placeholder for each value MUST show its type, as in `--var 'limit=<integer>'`.
+Donna MUST enclose optional arguments in square brackets.
+
+For each optional input, automation output MUST include `default`, the text Donna uses when the caller omits that input.
+It MUST omit `default` for required inputs and outputs.
+
+### Action requests
+
+Action requests MUST show the saved instructions and list each destination once, in order of its first `goto`.
+`goto` MUST display the local id in view and execution modes.
+Donna MUST use each destination's current input declarations and the issuing workflow's values.
+
+Human and LLM output MUST group completion commands in one block after the instructions and distinguish current workflow values from local defaults.
+Each command MUST include the request id and full destination id.
+Automation output MUST list each destination's full `next_operation` id and `inputs` array in a `transitions` array.
+
 ### Human cell example
 
 Human output SHOULD follow this shape:
 
 ```text
+can_continue: False
 pending_action_requests: 0
 queued_work_units: 0
 tasks: 0
@@ -144,6 +183,7 @@ LLM output SHOULD follow this shape:
 --DONNA-CELL <cell-id> BEGIN--
 kind=session_state_status
 media_type=text/markdown
+can_continue=False
 pending_action_requests=0
 queued_work_units=0
 tasks=0
@@ -157,7 +197,7 @@ The session is IDLE.
 Automation output SHOULD follow this shape:
 
 ```json
-{"content":"The session is IDLE.","id":"<cell-id>","pending_action_requests":0,"queued_work_units":0,"tasks":0}
+{"can_continue":false,"content":"The session is IDLE.","id":"<cell-id>","pending_action_requests":0,"queued_work_units":0,"tasks":0}
 ```
 
 ## Global options
@@ -185,6 +225,18 @@ Init MUST follow the *Initialization command* contract in `specs/behavior/cli.md
 
 List MUST load the workspace configuration and emit one status cell per distinct artifact id in [discovery order](config.md#workflow-directories), keeping the first occurrence across overlapping directories.
 Artifact/session arguments MUST NOT be accepted.
+List MUST omit generated commands and variable descriptions.
+
+## `donna describe` command
+
+Describe MUST load one visible workflow in view mode and reject non-workflow artifacts.
+It MUST NOT start a workflow or create or change a session.
+It MUST emit one `workflow_description` cell with `artifact_id`, `artifact_kind`, `artifact_title` and the rendered summary.
+
+Describe MUST list only the workflow's [declared inputs and outputs](#variable-descriptions).
+For each input, it MUST show the default value or mark the input as required.
+Human and LLM output MUST include a `donna run` command with the selected protocol, configuration path and normalized workflow id.
+Automation output MUST include the summary in `content` and both `inputs` and `outputs` arrays, even when empty.
 
 ## `donna render` command
 
@@ -195,6 +247,7 @@ It MUST emit one `rendered_artifact` cell with `text/markdown`, `type = rendered
 
 Validate MUST require exactly one of explicit artifact arguments or `--all`, rejecting their combination or absence.
 Explicit inputs MUST each normalize/validate; `--all` MUST validate every discovered artifact.
+Validation MUST check every `donna.lib.run_workflow` call and its target, including recursive calls.
 Success MUST emit a success cell.
 
 ## `donna new-session` command
@@ -204,6 +257,10 @@ New-session MUST create fresh state and emit resulting session cells.
 ## `donna status` command
 
 Status MUST report concise session state, including idle versus pending action requests.
+`queued_work_units` MUST count queued work across all workflows.
+`can_continue` MUST indicate whether the active workflow has queued work.
+If the active workflow awaits a retry, the summary MUST show the full artifact section id in `failed_operation_id` and direct the caller to `donna continue`.
+Otherwise it MUST omit `failed_operation_id`.
 
 ## `donna details` command
 
@@ -211,11 +268,29 @@ Details MUST emit the session summary followed by one action request cell for ea
 
 ## `donna continue` command
 
-Continue MUST advance queued work until finish, failure, or an agent action request, and emit resulting cells.
+Continue MUST advance queued work for the active workflow until finish, failure, or an agent action request, and emit the resulting cells.
+A failed operation MUST stay queued with its saved values until the caller runs `continue` while that workflow is active.
+
+Callers MAY use `--var` only when retrying a failed operation.
+They MAY set any variable declared by the workflow or the failed operation, even if it is not listed in `contract.inputs`.
+If `failed_operation_id` identifies the workflow section (H1), only workflow variables are in scope.
+
+Each assignment MUST use `NAME=VALUE` with a variable in scope and a value of its declared type.
+Callers MUST NOT assign the same variable twice in one command.
+Donna MUST reject invalid assignments without changing the session or running an operation.
+
+Before retrying, Donna MUST save all assignments together and keep the saved values of variables the caller omitted.
+Donna MUST retry the failed operation without repeating the call that supplied its inputs.
+The assignments MUST persist even if the retry fails.
 
 ## `donna run` command
 
 Run MUST normalize/load `WORKFLOW` before starting it in the current session and execute until finish, failure, or an agent action request.
+Run MUST [validate](#donna-validate-command) the workflow before starting it.
+
+Each unfinished workflow in the session MUST count toward the [depth limit](config.md#workflow-depth), including repeated runs of the same artifact.
+If starting a workflow would exceed the limit, Donna MUST report both the attempted depth and the limit.
+It MUST NOT log a workflow start or change the session.
 
 ## `donna complete-action-request` command
 
@@ -225,13 +300,17 @@ The command MUST:
 - normalize `NEXT_OPERATION` as an artifact-section id.
 - verify that `NEXT_OPERATION` belongs to the same artifact as the operation that issued the request.
 - verify that the issuing operation allows the transition to the selected section.
+- validate assignments against the selected operation's input names and types.
 - complete the request.
-- queue the selected operation.
-- immediately continue until finish, failure, or another action request.
+- queue the selected operation and its inputs for the workflow that issued the request.
+- if that workflow is active, immediately continue until finish, failure, or another action request.
 
-If Donna rejects the transition, the action request MUST remain pending and unchanged.
+For a suspended workflow, Donna MUST return session details without running any operation.
+The queued operation MUST run when that workflow resumes.
+
+If Donna rejects the transition or any input, the action request MUST remain pending and the session MUST remain unchanged.
 If a subsequent operation fails, the action request MUST remain completed.
-The failed operation MUST remain queued for `donna continue`.
+The failed operation MUST remain queued with its inputs for `donna continue`.
 
 ## `donna skill` command
 
@@ -241,6 +320,7 @@ The command MUST follow the Skill command contract in `specs/behavior/cli.md` in
 - `configuration`: configuration.
 - `initialization`: project initialization.
 - `migrations` — Configuration version identification and migration guidance.
+- `migration-1-to-2` — Migration from configuration version 1 to 2.
 - `workflows`: authoring/execution.
 - `templates` — Reusable workflow template libraries.
 

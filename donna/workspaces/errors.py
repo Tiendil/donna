@@ -56,6 +56,16 @@ class TemplateDirectiveError(EnvironmentError):
     artifact_id: ArtifactId | None = None
 
 
+class DirectiveContextMissing(TemplateDirectiveError):
+    code: str = "donna.workspaces.directive_context_missing"
+    message: str = "Directive `{error.directive_path}` needs the calling workflow's render context."
+    ways_to_fix: list[str] = [
+        "Add `with context` to imports of macros that call directives.",
+        "Remove `without context` from includes that call directives.",
+    ]
+    directive_path: str
+
+
 class DirectivePathIncomplete(TemplateDirectiveError):
     code: str = "donna.workspaces.directive_path_incomplete"
     message: str = "Directive path must include module and directive parts, got `{error.path}`."
@@ -109,10 +119,11 @@ class DirectiveUnexpectedError(TemplateDirectiveError):
 
 class MarkdownUnsupportedCodeFormat(MarkdownError):
     code: str = "donna.workspaces.markdown_unsupported_code_format"
-    message: str = "Unsupported code block format `{error.format}`"
+    message: str = "Unsupported config format `{error.format}` in section `{error.section_title}`."
     ways_to_fix: list[str] = [
-        "Use one of the supported formats: json, yaml, yml, toml.",
+        "Convert the block to TOML and mark it `toml donna` or `toml donna config`.",
     ]
+    section_title: str
     format: str
 
 
@@ -139,9 +150,7 @@ class MarkdownArtifactWithoutSections(MarkdownError):
 
 class MarkdownInvalidSectionConfig(MarkdownError):
     code: str = "donna.workspaces.markdown_invalid_section_config"
-    message: str = (
-        "Invalid `{error.field}` in section `{error.section_title}` of `{error.artifact_id}`. {error.reason}"
-    )
+    message: str = "Invalid `{error.field}`. {error.reason}"
     section_title: str
     field: str
     reason: str
@@ -151,7 +160,7 @@ class MarkdownMultipleConfigBlocksInSection(MarkdownError):
     code: str = "donna.workspaces.markdown_multiple_config_blocks_in_section"
     message: str = "Section `{error.section_title}` has multiple `donna config` blocks."
     ways_to_fix: list[str] = [
-        "Keep only one config block (`donna` or `donna config`) per section.",
+        "Keep only one config block (`toml donna` or `toml donna config`) per section.",
     ]
     section_title: str
 

@@ -1,17 +1,17 @@
+from __future__ import annotations
+
 import enum
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, ClassVar, TypeAlias
+from typing import TYPE_CHECKING, TypeAlias, assert_never
 
 from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.core.result import Ok, Result
 
-from donna.machine import errors as machine_errors
 from donna.machine.primitives import Primitive
 from donna.machine.tasks import Task, WorkUnit
-from donna.machine.templates_context import DirectiveContext
 
 if TYPE_CHECKING:
-    pass
+    from donna.machine.templates_context import DirectiveContext
 
 PreparedDirectiveArguments: TypeAlias = tuple[object, ...]
 PreparedDirectiveResult: TypeAlias = Result[PreparedDirectiveArguments]
@@ -37,6 +37,12 @@ class RenderMode(enum.StrEnum):
     analysis = "analysis"
 
 
+class VariablePlaceholder(str):
+    """Keep the text of an unresolved task variable intact through filter chains."""
+
+    __slots__ = ()
+
+
 class ArtifactRenderContext(BaseEntity):
     primary_mode: RenderMode
     current_task: Task | None = None
@@ -44,10 +50,6 @@ class ArtifactRenderContext(BaseEntity):
 
 
 RENDER_CONTEXT_VIEW = ArtifactRenderContext(primary_mode=RenderMode.view)
-
-
-class DirectiveUnsupportedRenderMode(machine_errors.InternalError):
-    message_template: ClassVar[str] = "Render mode {render_mode} not implemented in directive {directive_name}."
 
 
 class Directive(Primitive, ABC):
@@ -59,7 +61,7 @@ class Directive(Primitive, ABC):
         *argv: object,
         **kwargs: object,
     ) -> Result[object]:
-        render_mode = context["render_mode"]
+        render_mode = context.render_context.primary_mode
         arguments_result = self._prepare_arguments(context, *argv, **kwargs)
         if arguments_result.is_err():
             return arguments_result
@@ -74,9 +76,7 @@ class Directive(Primitive, ABC):
             case RenderMode.analysis:
                 return self.render_analyze(context, *argv)
             case _:
-                raise DirectiveUnsupportedRenderMode(
-                    details={"render_mode": render_mode, "directive_name": self.__class__.__name__}
-                )
+                assert_never(render_mode)
 
     def _prepare_arguments(
         self,

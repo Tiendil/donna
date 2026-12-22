@@ -159,6 +159,10 @@ You MUST ask an explicit question to the developer when:
 - You are choosing between multiple options with significant consequences and have no instructions on fully autonomous decision-making.
 - You encounter / discover a fact that critically changes the context/requirements/outcome of your current task.
 
+When choosing between approaches, you MUST evaluate their merits independently of whether a restricted operation requires permission.
+If your preferred approach requires a restricted operation that the developer has not authorized, you MUST ask for permission before choosing an alternative.
+You MUST NOT choose an inferior approach solely to avoid asking for permission.
+
 When you are asking the developer, you MUST provide:
 
 - A clear description of the operation you want to perform.
@@ -367,12 +371,14 @@ If the working-tree CLI fails, do not switch to a snapshot or an installed relea
 Run workflows only when explicitly instructed by the developer, these project instructions, or Donna itself. You MUST run them in those cases.
 Donna controls the workflow state and execution order. Follow its instructions and report each action request's result to Donna.
 When Donna prints a command starting with `donna`, replace that executable with `mise run donna:cli --`.
-Replace `<action-request-id>` with the current request’s `action_request_id`. Keep the other arguments unchanged.
+For an action request, choose one command from the completion block. Keep its request id and destination unchanged.
+For both startup and completion, replace typed placeholders with values. Omit unused optional arguments and remove square brackets around the ones you supply.
 Donna logs significant workflow events to Taskwarrior.
 
-Read `mise run donna:cli -- -p llm skill usage` before listing or running workflows for the first time in a session, creating or modifying a workflow, or performing an unfamiliar operation.
+Read `mise run donna:cli -- -p llm skill usage` before listing, describing or running workflows for the first time in a session, creating or modifying a workflow, or performing an unfamiliar operation.
 Use `mise run donna:cli -- -p llm list` to discover the workflows available in the current checkout and session.
 Check `mise run donna:cli -- -p llm status` before starting a workflow.
+Before starting the selected workflow, use `mise run donna:cli -- -p llm describe WORKFLOW` to check its inputs, declared outputs and run command.
 Run `mise run donna:cli -- -p llm new-session` only when the developer explicitly requests a new Donna session.
 
 After adding, editing, moving, or deleting a Donna workflow, run `mise run harness:generate` and review the regenerated `AGENTS.md`.
@@ -706,6 +712,13 @@ Callers MUST NOT rely on behavior outside the interface’s contract, including 
 
 A module MAY expose a public interface before it has production callers if a current requirement calls for the capability and direct tests verify the interface’s documented contract.
 
+### Default values
+
+Function parameters, method parameters and data fields SHOULD require explicit values.
+A default SHOULD be provided only when omission has a defined meaning in the interface's contract.
+Defaults SHOULD NOT be introduced solely to simplify construction, shorten calls or reduce changes to existing callers.
+When several layers pass the same value, the default SHOULD be defined only at the boundary that owns its meaning.
+
 ### Visibility
 
 A code element's visibility MUST follow its intended interface contract.
@@ -764,6 +777,8 @@ Functions and methods that receive the constructed typed value MUST assume those
 
 Validation functions and methods MUST only verify invariants.
 They MUST return no data on success, apart from any validation status required by their contract, and MUST signal failure through the error mechanism defined by their contract.
+
+Validation SHOULD stop at the first failure unless the operation's contract requires further checks.
 
 Each validation function, method, or hook SHOULD enforce one cohesive invariant or one closely related family of constraints.
 Independent concerns SHOULD use separate validators.
@@ -874,6 +889,16 @@ The following modules are its direct children.
 - `donna.cli` owns application startup, argument parsing and runtime invocation.
   It integrates shared project setup, output delivery and error handling.
 
+### Entity references
+
+Code SHOULD pass and store references to entities by ID whenever possible.
+
+The session state owns its tasks and stores them directly.
+A change that sets a task variable stores the task ID so the machine can find the task in the current session state.
+
+A validator can accept a rendered section directly when it needs to check that exact rendering.
+Looking up the section by ID could return a different rendering.
+
 ## Roles
 
 Paths are relative to the owning module’s package directory.
@@ -942,6 +967,10 @@ Tach MUST enforce the declared production dependencies and preserve the order of
 It MAY impose a finer order within a kind.
 Agents MUST NOT relax the dependency rules to silence a finding.
 
+As an exception to the module order, `donna.machine` MAY import `config` from `donna.workspaces.config` only inside the function that reads the active configuration.
+Tach MUST place `donna.machine` and `donna.workspaces` in the same layer.
+Only the resulting cycle between these modules MAY violate the acyclicity rule in `specs/programming/modules_and_roles.md`.
+
 ### Role dependencies
 
 Within a module, production roles MAY import one another subject to their responsibilities.
@@ -969,7 +998,7 @@ The following interfaces are also public for permitted callers.
 
 - A module’s `errors` submodule exposes its errors.
 - The cache implementation submodules of `donna.context` expose cache construction for command setup.
-- `donna.machine` exposes its cache binding, journal cell factory and directive context type alias through their defining submodules.
+- `donna.machine` exposes its cache binding, journal cell factory and directive context through their defining submodules.
 - `donna.lib` exposes the configured names of its primitive instances.
 
 Named imports MUST follow `specs/python/language.md`.

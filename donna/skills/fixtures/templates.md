@@ -7,7 +7,7 @@ Donna renders workflow Markdown with Jinja before it parses sections and transit
 Set `template_dirs` in `donna.toml`. Each directory is relative to the Donna project root, which is the directory containing the active configuration file.
 
 ```toml
-version = 1
+version = 2
 template_dirs = ["./templates/project", "./templates/shared"]
 ```
 
@@ -55,7 +55,7 @@ Save the calling workflow in `workflows/review.donna.md`.
 # Review a Change
 
 ```toml donna
-start_operation_id = "review"
+start = "review()"
 ```
 
 {% import "review/steps.jinja" as review with context %}
@@ -72,9 +72,27 @@ kind = "donna.lib.finish"
 Report the review results.
 ````
 
-`import` makes the library's macros available under a name such as `review`. To call one macro by name, use `{% from "review/steps.jinja" import request_review with context %}`. Use `with context` when an imported macro calls a Donna directive or reads caller variables. In this example, `goto` needs the calling workflow's identity and render mode.
+`import` makes the library's macros available under a name such as `review`. To call one macro by name, use `{% from "review/steps.jinja" import request_review with context %}`. Use `with context` when an imported macro calls a Donna directive or reads caller variables.
 
 Place calls that generate operations at the top Markdown level after the workflow's H1. Give each call a distinct ID. Keep generated headings, IDs, kinds, and transitions consistent across view, execute, and analysis renders. Use runtime values for operation text that can vary during execution.
+
+## Format Values With Filters
+
+Filters run left to right and leave saved values unchanged. This expression displays a JSON report as a YAML code block.
+
+```jinja
+{{ donna.lib.task_variable("report") | parse("json") | render("yaml") | quote("md_fence", "yaml") }}
+```
+
+- `parse(format)` reads text and `render(format)` writes it. Both support `"json"`, `"yaml"` and `"toml"`. TOML needs a mapping with string keys and cannot represent `null`.
+- `quote("shell")` produces one POSIX shell argument. `quote("toml")` produces a TOML string.
+- `quote("md_code")` and `quote("md_fence", "text")` choose backticks for inline code and code blocks. The fence language is optional.
+- `escape("regex")`, `escape("markdown")` and `escape("html")` escape literal text for each format.
+- `strftime("%Y-%m-%d")` formats a date or datetime.
+- `encode(format)` and `decode(format)` convert UTF-8 text to and from `"base64"`, `"hex"` or a single `"url"` component.
+
+Donna renders the whole workflow on each visit. Pass JSON to a local `report` input on success and give error text a different name.
+For passing values to scripts through `arguments` or `env`, see `donna -p llm skill workflows`.
 
 ## Organize Template Libraries
 

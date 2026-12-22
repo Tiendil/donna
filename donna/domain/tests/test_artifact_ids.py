@@ -1,6 +1,5 @@
 import pytest
 
-from donna.domain import errors
 from donna.domain.artifact_ids import (
     ArtifactId,
     ArtifactSectionId,
@@ -59,6 +58,7 @@ class TestValidateArtifactSectionId:
             "@/workflows/polish.donna.md",
             "@/workflows/polish.donna.md:",
             "@/workflows/polish.donna.md:---",
+            "@/workflows/polish.donna.md:1-review",
             "@/workflows//polish.donna.md:section",
             None,
         ],
@@ -115,7 +115,7 @@ class TestArtifactSectionId:
             artifact_section_id(ArtifactId("workflows/polish.donna.md"), "start")
 
     def test_invalid_local_section_id(self) -> None:
-        with pytest.raises(errors.InvalidIdentifier):
+        with pytest.raises(ValueError):
             artifact_section_id(ArtifactId("@/workflows/polish.donna.md"), "///")
 
 

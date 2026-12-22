@@ -17,9 +17,10 @@ from donna.workspaces.files import FileFingerprint
 
 @contextmanager
 def _session_globals(tmp_path: pathlib.Path) -> Iterator[None]:
+    config = Config(version=2, session_dir=RelativeProjectPath(pathlib.Path(".session/donna")))
     with (
         project_config.scope(ProjectConfig(config_path=ProjectConfigPath(tmp_path / "donna.toml"))),
-        workspace_config.config.scope(Config(session_dir=RelativeProjectPath(pathlib.Path(".session/donna")))),
+        workspace_config.config.scope(config),
     ):
         yield
 
@@ -49,6 +50,7 @@ class TestStatePath:
         with _session_globals(tmp_path):
 
             assert sessions._state_path() == tmp_path / ".session" / "donna" / STATE_FILE_NAME
+            assert not (tmp_path / ".session" / "donna").exists()
 
 
 class TestEnsureDir:
@@ -82,6 +84,7 @@ class TestReadState:
         with _session_globals(tmp_path):
 
             assert sessions.read_state() is None
+            assert not (tmp_path / ".session" / "donna").exists()
 
     def test_read_state__returns_state_bytes(self, mocker: MockerFixture, tmp_path: pathlib.Path) -> None:
         with _session_globals(tmp_path):
@@ -91,10 +94,8 @@ class TestReadState:
 
 
 class TestWriteState:
-    def test_write_state__writes_state_bytes(self, mocker: MockerFixture, tmp_path: pathlib.Path) -> None:
+    def test_write_state__creates_session_directory_and_writes_state_bytes(self, tmp_path: pathlib.Path) -> None:
         with _session_globals(tmp_path):
-            sessions.dir()
-
             sessions.write_state(b"state")
 
             assert (tmp_path / ".session" / "donna" / STATE_FILE_NAME).read_bytes() == b"state"
@@ -107,6 +108,7 @@ class TestStateFingerprint:
         with _session_globals(tmp_path):
 
             assert sessions.state_fingerprint() is None
+            assert not (tmp_path / ".session" / "donna").exists()
 
     def test_state_fingerprint__returns_fingerprint_for_state_file(
         self, mocker: MockerFixture, tmp_path: pathlib.Path

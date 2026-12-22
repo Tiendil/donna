@@ -14,7 +14,7 @@ def _path() -> ResolvedProjectPath:
 
 
 def _state_path() -> ResolvedProjectPath:
-    return ResolvedProjectPath(dir() / STATE_FILE_NAME)
+    return ResolvedProjectPath(_path() / STATE_FILE_NAME)
 
 
 def dir() -> ResolvedProjectPath:
@@ -48,5 +48,6 @@ def state_fingerprint() -> FileFingerprint | None:
 
 
 def write_state(content: bytes) -> None:
+    ensure_dir()
     path = _state_path()
     path.write_bytes(content)

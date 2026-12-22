@@ -18,7 +18,7 @@ class TestJournalCell:
             (Protocol.human, "10:30:45 [42] <agent> Completed step\n"),
             (
                 Protocol.llm,
-                "2026-05-18T10:30:45+00:00 [task-42-Q] <agent> [work-unit-7-h] "
+                "2026-05-18T10:30:45+00:00 [T-42-Q] <agent> [WU-7-h] "
                 "[@/workflow.donna.md:operation] Completed step\n",
             ),
         ],
@@ -67,8 +67,8 @@ class TestJournalCell:
             "timestamp": "2026-05-18T10:30:45Z",
             "actor_id": "agent",
             "message": "Completed step",
-            "current_task_id": "task-42-Q",
-            "current_work_unit_id": "work-unit-7-h",
+            "current_task_id": "T-42-Q",
+            "current_work_unit_id": "WU-7-h",
             "current_operation_id": "@/workflow.donna.md:operation",
         }
 
@@ -91,8 +91,8 @@ class TestJournalCell:
             [
                 "tool",
                 "2026-05-18T10:30:45+00:00",
-                "task-42-Q",
-                "work-unit-7-h",
+                "T-42-Q",
+                "WU-7-h",
                 "@/workflow.donna.md:operation",
                 "  first\nsecond\n  ",
             ],

@@ -24,8 +24,8 @@ def journal_record(**kwargs: object) -> JournalCell:
         "timestamp": datetime.datetime(2026, 5, 18, 10, 30, 45, tzinfo=datetime.UTC),
         "actor_id": "agent",
         "message": "Completed step",
-        "current_task_id": TaskId.build("task", 42),
-        "current_work_unit_id": WorkUnitId.build("work-unit", 7),
+        "current_task_id": TaskId.build(42),
+        "current_work_unit_id": WorkUnitId.build(7),
         "current_operation_id": artifact_section_id(ArtifactId("@/workflow.donna.md"), SectionId("operation")),
     }
     values.update(kwargs)

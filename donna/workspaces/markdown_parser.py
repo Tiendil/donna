@@ -1,9 +1,9 @@
 import uuid
-from typing import ClassVar, Protocol, cast
+from typing import ClassVar, Never, Protocol, cast
 
-import pydantic
-from llm_tool_cli.core.errors import EnvironmentErrors
+from llm_tool_cli.core.errors import EnvironmentErrors, error_scope
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
+from llm_tool_cli.core.validation import validate_model
 
 from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import SectionId
@@ -47,7 +47,7 @@ class MarkdownSectionMixin:
         section_config: ArtifactSectionConfig,
         primary: bool = False,
     ) -> str:
-        return source.as_original_markdown(with_title=False)
+        return source.as_markdown(with_title=False)
 
     def markdown_construct_meta(
         self,
@@ -60,27 +60,23 @@ class MarkdownSectionMixin:
         return Ok(ArtifactSectionMeta())
 
     @unwrap_to_error
-    def markdown_construct_section(  # noqa: CCR001
+    def markdown_construct_section(
         self,
         artifact_id: ArtifactId,
         source: markdown.SectionSource,
         config: dict[str, object],
         primary: bool = False,
     ) -> Result[ArtifactSection]:
-        try:
-            section_config = self.config_class.model_validate(config)
-        except pydantic.ValidationError as exc:
-            return Err(
-                [
-                    world_errors.MarkdownInvalidSectionConfig(
-                        artifact_id=artifact_id,
-                        section_title=source.title or "<untitled>",
-                        field=".".join(map(str, error["loc"])) or "config",
-                        reason=error["msg"],
-                    )
-                    for error in exc.errors()
-                ]
-            )
+        section_title = source.title or "<untitled>"
+        with error_scope(artifact_id, environment=True), error_scope(section_title, environment=True):
+            section_config = validate_model(
+                self.config_class,
+                config,
+                root_field="config",
+                fallback=lambda field, reason: world_errors.MarkdownInvalidSectionConfig(
+                    artifact_id=artifact_id, section_title=section_title, field=field, reason=reason
+                ),
+            ).unwrap()
 
         title = self.markdown_build_title(
             artifact_id=artifact_id,
@@ -144,10 +140,18 @@ def parse_artifact_content(
         # return Environment errors
         return Err([world_errors.MarkdownArtifactWithoutSections(artifact_id=artifact_id)])
 
-    for original, analyzed in zip(original_sections, analyzed_sections):
-        original.analysis_tokens.extend(analyzed.original_tokens)
-
-    return Ok(original_sections)
+    return Ok(
+        [
+            markdown.SectionSource(
+                level=original.level,
+                title=original.title,
+                configs=original.configs,
+                tokens=original.tokens,
+                analysis_source=analyzed,
+            )
+            for original, analyzed in zip(original_sections, analyzed_sections, strict=True)
+        ]
+    )
 
 
 def construct_artifact_from_bytes(
@@ -207,8 +211,17 @@ def construct_artifact_from_markdown_source(  # noqa: CCR001
         sections=original_sections[1:],
         default_section_kind=default_section_kind,
     ).unwrap()
-    sections = [primary_section, *sections]
-    return Ok(Artifact(id=artifact_id, sections=sections))
+
+    def unexpected_artifact_error(field: str, reason: str) -> Never:
+        # The artifact ID and individual sections have already passed validation.
+        raise world_errors.InternalError(f"Invalid `{field}` while assembling `{artifact_id}`. {reason}")
+
+    return validate_model(
+        Artifact,
+        {"id": artifact_id, "sections": [primary_section, *sections]},
+        root_field="sections",
+        fallback=unexpected_artifact_error,
+    )
 
 
 @unwrap_to_error

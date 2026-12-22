@@ -49,7 +49,7 @@ def artifact_section_id(artifact_id: ArtifactId, local_id: SectionId | str) -> A
     local_id = SectionId(local_id)
     section_id = f"{artifact_id}{ARTIFACT_SECTION_DELIMITER}{local_id}"
 
-    if not validate_artifact_section_id(section_id):
+    if not validate_artifact_id(artifact_id):
         raise ValueError(f"Invalid ArtifactSectionId: {section_id}")
 
     return ArtifactSectionId(section_id)
@@ -61,10 +61,11 @@ def split_artifact_section_id(value: object) -> ArtifactSectionParts | None:
 
     try:
         artifact_part, local_part = value.rsplit(ARTIFACT_SECTION_DELIMITER, maxsplit=1)
+        section_id = SectionId(local_part)
     except ValueError:
         return None
 
-    if not validate_artifact_id(artifact_part) or not SectionId.validate(local_part):
+    if not validate_artifact_id(artifact_part):
         return None
 
     full_id = ArtifactSectionId(value)
@@ -73,5 +74,5 @@ def split_artifact_section_id(value: object) -> ArtifactSectionParts | None:
     return ArtifactSectionParts(
         full_id=full_id,
         artifact_id=artifact_id,
-        section_id=SectionId(local_part),
+        section_id=section_id,
     )

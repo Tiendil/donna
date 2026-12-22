@@ -45,7 +45,7 @@ A `NotImplementedError` used as a temporary implementation placeholder SHOULD be
 
 Callers MUST handle or propagate failed results according to their interface contracts.
 When propagation contracts are compatible, code SHOULD preserve the original failed result or its error payload without unnecessary wrapping.
-Independent validation failures SHOULD be collected in one result when they can be checked together and the failure representation supports it.
+A single result MAY report multiple validation failures.
 Code SHOULD NOT duplicate operations solely to provide different failure-handling mechanisms.
 
 Code MAY use technical propagation exceptions to carry expected error values through result composition or the ordinary-value interfaces defined above.

@@ -5,16 +5,28 @@ __all__ = [
     "errors",
     "journal",
     "JournalCell",
+    "ActionInput",
     "ActionRequestCell",
+    "ActionTransition",
     "ArtifactStatusCell",
+    "InputDescription",
     "RenderedArtifactCell",
     "SessionStateCell",
+    "VariableDescription",
+    "WorkflowDescriptionCell",
+    "WorkflowResultCell",
 ]
 
 from donna.protocol.journal import JournalCell
 from donna.protocol.logic_cells import (
+    ActionInput,
     ActionRequestCell,
+    ActionTransition,
     ArtifactStatusCell,
+    InputDescription,
     RenderedArtifactCell,
     SessionStateCell,
+    VariableDescription,
+    WorkflowDescriptionCell,
+    WorkflowResultCell,
 )

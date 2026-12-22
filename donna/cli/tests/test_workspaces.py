@@ -1,4 +1,5 @@
 import pathlib
+import tomllib
 
 import pytest
 from llm_tool_cli.config.project import project_config
@@ -14,7 +15,7 @@ class TestInit:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, explicit: bool, command: str
     ) -> None:
         target = tmp_path / "target.toml"
-        target.write_text("version = 1", encoding="utf-8")
+        target.write_text("version = 2", encoding="utf-8")
         config_path = tmp_path / "donna.toml"
         config_path.symlink_to(target)
         monkeypatch.chdir(tmp_path)
@@ -29,11 +30,14 @@ class TestInit:
         assert not result.stderr
         assert not project_config.is_set()
         assert config_path.is_symlink()
-        assert target.read_text(encoding="utf-8") == "version = 1"
+        assert target.read_text(encoding="utf-8") == "version = 2"
 
     @pytest.mark.parametrize(
         "text, code",
-        [("version =", "config_invalid_toml"), ('session_dir = "../outside"', "config_validation_failed")],
+        [
+            ("version =", "config_invalid_toml"),
+            ('version = 2\nsession_dir = "../outside"', "config_validation_failed"),
+        ],
     )
     def test_invalid_starter__is_not_published_as_a_project(
         self, mocker: MockerFixture, tmp_path: pathlib.Path, text: str, code: str
@@ -55,7 +59,7 @@ class TestInit:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
     ) -> None:
         parent_config = tmp_path / "donna.toml"
-        parent_config.write_text("version = 2", encoding="utf-8")
+        parent_config.write_text("version = 1", encoding="utf-8")
         project = tmp_path / "project"
         project.mkdir()
         monkeypatch.chdir(project)
@@ -64,7 +68,7 @@ class TestInit:
 
         assert result.exit_code == 0
         assert (project / "donna.toml").is_file()
-        assert parent_config.read_text(encoding="utf-8") == "version = 2"
+        assert parent_config.read_text(encoding="utf-8") == "version = 1"
         assert helpers.json_lines(result.stdout)[0]["type"] == "operation_succeeded"
         assert helpers.json_lines(result.stdout)[0]["path"] == str(project / "donna.toml")
         assert not result.stderr
@@ -147,6 +151,7 @@ class TestInit:
         assert result.exit_code == 0
         assert (tmp_path / "donna.toml").is_file()
         text = (tmp_path / "donna.toml").read_text(encoding="utf-8")
+        assert tomllib.loads(text)["version"] == 2
         assert 'session_dir = ".session/donna"' in text
         assert '"./workflows"' in text
         assert '"./.session/donna"' in text

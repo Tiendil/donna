@@ -1,7 +1,10 @@
-version = 1
+version = 2
 
 # Directory where Donna will keep its state.
 session_dir = ".session/donna"
+
+# Maximum workflow depth, counting the first workflow as 1.
+# max_workflow_depth = 32
 
 # Defaults to simplify initialization of a workflow.
 # Most likely you don't need to change these unless you implement a custom operation or workflow.

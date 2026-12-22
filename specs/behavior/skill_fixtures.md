@@ -80,9 +80,12 @@ The `migrations` fixture MUST direct agents to `donna -p llm skill configuration
 It MUST explain how Donna interprets an omitted `version` under the [configuration contract](config.md#toml-structure).
 It MUST distinguish an omitted version from an invalid value whose meaning needs confirmation.
 It MUST list available migration steps in version order or state that none are available.
+It MUST give the command to read each step.
 It MUST tell agents to stop if a required step is missing or the file uses a newer format.
 For a newer format, it MUST direct agents to use a Donna release that supports the file.
 It MUST explain how to check workflow discovery and validate workflows after editing the configuration.
+
+Each migration step MUST have its own fixture available through `donna skill`.
 
 ## Workflows fixture
 
@@ -95,6 +98,7 @@ Workflows MUST describe:
 
   - `request_action`.
   - `run_script`.
+  - `run_workflow`.
   - `output`.
   - `finish`.
 
