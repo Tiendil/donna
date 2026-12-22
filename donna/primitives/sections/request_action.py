@@ -1,50 +1,43 @@
-import re
-from typing import TYPE_CHECKING, ClassVar, Self, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 import pydantic
-from llm_tool_cli.core.result import Ok, Result, unwrap_to_error
-from markdown_it.token import Token
+from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
+from llm_tool_cli.protocol.logic_cells.base import LogicCell
 
 from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import SectionId
+from donna.domain.internal_ids import ActionRequestId
 from donna.machine.action_requests import ActionRequest
-from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta
-from donna.machine.operations import FsmMode, OperationConfig, OperationKind, OperationMeta, Transition
-from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector, analysis_texts
+from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig, ArtifactSectionMeta
+from donna.machine.caches import caches
+from donna.machine.operations import (
+    FsmMode,
+    OperationConfig,
+    OperationKind,
+    OperationMeta,
+    Transition,
+    get_workflow_meta,
+)
+from donna.machine.tasks import Task, VariableValues, WorkUnit
+from donna.machine.templates import ArtifactRenderContext, RenderMode
+from donna.primitives.sections.hint import (
+    HintMeta,
+    HintReferences,
+    UnassignedHintVariable,
+    UniqueHintIds,
+    resolve_hint_references,
+)
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
+from donna.protocol import HintCell
 from donna.workspaces import markdown
 
 if TYPE_CHECKING:
     from donna.machine.changes import Change
-    from donna.machine.tasks import Task, WorkUnit
-
-
-class TransitionCollector:
-    """Collect distinct local destinations in order of first goto in the analyzed request body."""
-
-    __slots__ = ("_destinations",)
-
-    def __init__(self) -> None:
-        self._destinations: dict[SectionId, None] = {}
-
-    @classmethod
-    def from_tokens(cls, *values: Token) -> Self:
-        collector = cls()
-        collector.push_tokens(*values)
-        return collector
-
-    def push_tokens(self, *values: Token) -> None:
-        self.push_texts(*analysis_texts(*values))
-
-    def push_texts(self, *values: str) -> None:
-        for text in values:
-            for name in re.findall(r"\$\$donna\s+goto\s+([a-zA-Z0-9_\-./:]+)\s+donna\$\$", text):
-                self._destinations[SectionId(name)] = None
-
-    def destinations(self) -> list[SectionId]:
-        return list(self._destinations)
 
 
 class RequestActionConfig(OperationConfig):
+    hints: UniqueHintIds = pydantic.Field(default_factory=list)
+
     @pydantic.field_validator("fsm_mode", mode="after")
     @classmethod
     def validate_fsm_mode(cls, v: FsmMode) -> FsmMode:
@@ -52,6 +45,31 @@ class RequestActionConfig(OperationConfig):
             raise ValueError("RequestAction operation cannot have 'final' fsm_mode")
 
         return v
+
+
+class RequestActionMeta(OperationMeta, HintReferences):
+    """Hints selected by this operation supplement the workflow's hints."""
+
+
+@unwrap_to_error
+def resolve_action_hints(
+    artifact: Artifact, operation: ArtifactSection, values: VariableValues
+) -> Result[list[ArtifactSection]]:
+    """Check selected hints before issuing a request and again when redisplaying it."""
+    primary = artifact.primary_section().unwrap()
+    workflow = get_workflow_meta(primary).unwrap()
+    hints = resolve_hint_references(artifact, primary, operation).unwrap()
+
+    for hint in hints:
+        assert isinstance(hint.meta, HintMeta)
+        hint.meta.validate_declarations(artifact.id, hint.id, workflow.vars).unwrap()
+        for name in hint.meta.referenced_variables:
+            if name not in values:
+                error = UnassignedHintVariable(
+                    artifact_id=artifact.id, section_id=operation.id, hint_id=hint.id, variable_name=name
+                )
+                return Err([error])
+    return Ok(hints)
 
 
 class RequestAction(MarkdownTailSectionMixin, OperationKind):
@@ -66,28 +84,62 @@ class RequestAction(MarkdownTailSectionMixin, OperationKind):
         primary: bool = False,
     ) -> Result[ArtifactSectionMeta]:
         request_config = cast(RequestActionConfig, section_config)
-        tokens = source.analysis_source.tokens
+        destinations = dict.fromkeys(
+            destination for analysis in source.analysis.body for destination in analysis.transitions
+        )
 
         return Ok(
-            OperationMeta(
+            RequestActionMeta(
+                hints=frozenset(request_config.hints),
                 fsm_mode=request_config.fsm_mode,
                 vars=request_config.vars,
                 inputs=request_config.contract.inputs,
-                referenced_variables=TaskVariableCollector.from_tokens(*tokens).names(),
+                referenced_variables=markdown.variable_references(*source.analysis.body),
                 allowed_transitions=[
-                    Transition(destination_id=destination, field="goto", inputs_from=None)
-                    for destination in TransitionCollector.from_tokens(*tokens).destinations()
+                    Transition(destination_id=destination, field="transitions", inputs_from=None)
+                    for destination in destinations
                 ],
             )
         )
 
     @unwrap_to_error
+    def validate_section(self, artifact: Artifact, section_id: SectionId) -> Result[None]:
+        resolve_hint_references(artifact, artifact.get_section(section_id).unwrap()).unwrap()
+        return Ok(None)
+
+    @unwrap_to_error
+    def supplementary_action_request_cells(
+        self, task: Task, artifact: Artifact, section_id: SectionId, request_id: ActionRequestId
+    ) -> Result[list[LogicCell]]:
+        """Refresh hints using the issuing task's workflow values after the visit has ended."""
+        # A template can select different hints once it has the issuing task.
+        if any(isinstance(section.meta, HintMeta) for section in artifact.sections):
+            context = ArtifactRenderContext(primary_mode=RenderMode.execute, current_task=task)
+            artifact = caches.get().artifacts.load(artifact.id, context).unwrap()
+
+        operation = artifact.get_section(section_id).unwrap()
+        hints = resolve_action_hints(artifact, operation, task.variables).unwrap()
+        return Ok(
+            [
+                HintCell(
+                    artifact_id=artifact.id,
+                    hint_id=hint.id,
+                    action_request_ids=(request_id,),
+                    title=hint.title,
+                    content=hint.description,
+                )
+                for hint in hints
+            ]
+        )
+
+    @unwrap_to_error
     def execute_section(
-        self, task: "Task", unit: "WorkUnit", artifact: Artifact, section_id: SectionId
+        self, task: Task, unit: WorkUnit, artifact: Artifact, section_id: SectionId
     ) -> Result[list["Change"]]:
         from donna.machine.changes import ChangeAddActionRequest
 
         operation = artifact.get_section(section_id).unwrap()
+        resolve_action_hints(artifact, operation, task.variables).unwrap()
         request = ActionRequest.build(
             title=operation.title, request=operation.description, operation_id=unit.visit.operation_id, task_id=task.id
         )

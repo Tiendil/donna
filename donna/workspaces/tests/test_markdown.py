@@ -1,6 +1,9 @@
 import pytest
+from llm_tool_cli.paths import ProjectPathId
 from markdown_it import MarkdownIt
 
+from donna.domain.ids import SectionId, VariableName
+from donna.machine.templates import DirectiveAnalysis
 from donna.workspaces import errors as workspace_errors
 from donna.workspaces import markdown
 from donna.workspaces.markdown import SectionLevel
@@ -88,6 +91,136 @@ class TestParsedSection:
 
         assert result.is_err()
         assert isinstance(result.unwrap_err()[0], workspace_errors.MarkdownMultipleScriptBlocksInSection)
+
+
+class TestMaskAnalysis:
+    def test_equal_markers_still_match_in_reference_labels_and_definitions(self) -> None:
+        marker = '$$donna {"variable_references":["topic"]} donna$$'
+        source = f"[see][{marker}]\n\n[{marker}]: https://example.com"
+
+        masked, markers = markdown.mask_analysis(source, artifact_id=make.ARTIFACT_ID).unwrap()
+
+        [key] = markers
+        assert masked == f"[see][{key}]\n\n[{key}]: https://example.com"
+        assert markers[key] == DirectiveAnalysis(variable_references=[VariableName("topic")])
+
+    def test_decodes_escaped_path_data_as_a_single_marker(self) -> None:
+        source = r'$$donna {"resolved_path":"@/\u0024\u0024donna {}\nnotes"} donna$$'
+
+        masked, markers = markdown.mask_analysis(source, artifact_id=make.ARTIFACT_ID).unwrap()
+
+        assert markers == {masked: DirectiveAnalysis(resolved_path="@/$$donna {}\nnotes")}
+
+    @pytest.mark.parametrize("payload", ["{bad}", '{"transitions":["folder/next"]}', '{"variable_references":[42]}'])
+    def test_reports_malformed_json_or_invalid_identifiers(self, payload: str) -> None:
+        source = f"$$donna {payload} donna$$"
+
+        [error] = markdown.mask_analysis(source, artifact_id=make.ARTIFACT_ID).unwrap_err()
+
+        assert isinstance(error, workspace_errors.MarkdownInvalidDirectiveAnalysis)
+        assert error.artifact_id == make.ARTIFACT_ID
+        assert error.reason
+
+
+class TestSectionAnalysis:
+    def test_all_directives__preserves_order_and_repetitions_within_and_across_parts(self) -> None:
+        title = DirectiveAnalysis(variable_references=[VariableName("topic")])
+        body = DirectiveAnalysis(transitions=[SectionId("done")])
+        script = DirectiveAnalysis(resolved_path="@/script.sh")
+        config = DirectiveAnalysis(included_path=ProjectPathId("@/defaults.toml"))
+        analysis = markdown.SectionAnalysis(title=[title], body=[body, title, body], script=[script], config=[config])
+
+        assert list(analysis.all_directives()) == [title, body, title, body, script, config]
+
+    def test_all_directives__empty_parts_yield_no_directives(self) -> None:
+        analysis = markdown.SectionAnalysis(title=[], body=[], script=[], config=[])
+
+        assert list(analysis.all_directives()) == []
+
+
+class TestSectionSource:
+    def test_from_sections__keeps_original_text_and_separates_analysis_by_section_part(self) -> None:
+        [original] = markdown.parse("# Note\n\nBody\n\n```sh donna script\necho test\n```").unwrap()
+        text = """# $$donna {"variable_references":["__title__"]} donna$$
+
+```toml donna
+# $$donna {"variable_references":["config"]} donna$$
+```
+
+$$donna:0$$ $$donna {"transitions":["done"]} donna$$
+
+```sh donna script
+echo $$donna {"variable_references":["script"]} donna$$
+```"""
+        masked, markers = markdown.mask_analysis(text, artifact_id=make.ARTIFACT_ID).unwrap()
+        [analyzed] = markdown.parse(masked).unwrap()
+
+        source = markdown.SectionSource.from_sections(original, analyzed, markers)
+
+        assert source.title == "Note"
+        assert source.as_markdown(with_title=False) == "Body\n"
+        assert source.script().unwrap() == "echo test\n"
+        assert source.analysis.title == [DirectiveAnalysis(variable_references=[VariableName("__title__")])]
+        assert source.analysis.body == [DirectiveAnalysis(transitions=[SectionId("done")])]
+        assert source.analysis.script == [DirectiveAnalysis(variable_references=[VariableName("script")])]
+        assert source.analysis.config == [DirectiveAnalysis(variable_references=[VariableName("config")])]
+
+    @pytest.mark.parametrize("prefix", ["", "!"], ids=["link", "image"])
+    def test_from_sections__reads_reference_label_url_and_title_in_reading_order(self, prefix: str) -> None:
+        source = make.section_source_from_markdown(
+            '# Workflow\n\n$$donna {"transitions":["___before___"]} donna$$,\n'
+            + prefix
+            + '[$$donna {"transitions":["label"]} donna$$][route] or  \n'
+            '$$donna {"transitions":["_after"]} donna$$.\n\n'
+            '[route]: <https://example.com/$$donna {"transitions":["from_url"]} donna$$> '
+            '"Choose $$donna {"transitions":["from_title"]} donna$$"'
+        )
+
+        assert source.analysis.body == [
+            DirectiveAnalysis(transitions=[SectionId(name)])
+            for name in ("___before___", "label", "from_url", "from_title", "_after")
+        ]
+
+
+class TestInlineAnalysisTexts:
+    @pytest.mark.parametrize(
+        "body",
+        [
+            '![See [If approved][yes]](badge.png)\n\n[yes]: /review "Approve"',
+            '[<https://guide.test>](https://other.test "Approve")',
+        ],
+        ids=["link-in-image", "autolink-in-link"],
+    )
+    def test_preserves_link_titles_in_nested_labels(self, body: str) -> None:
+        [inline] = [token for token in MarkdownIt("commonmark").parse(body) if token.type == "inline"]
+        assert inline.children is not None
+
+        assert "Approve" in list(markdown._inline_analysis_texts(inline.children))
+
+
+class TestAnalysisTexts:
+    def test_no_tokens_yield_no_text(self) -> None:
+        assert list(markdown._analysis_texts()) == []
+
+    def test_reads_fence_info_before_the_code(self) -> None:
+        tokens = MarkdownIt("commonmark").parse("```text first\nlast\n```")
+
+        assert list(markdown._analysis_texts(*tokens)) == ["text first", "last\n"]
+
+
+class TestVariableReferences:
+    def test_keeps_distinct_names_in_first_use_order(self) -> None:
+        first, second, last = map(VariableName, ("_first", "a.b-2", "last_"))
+        analyses = [
+            DirectiveAnalysis(variable_references=[first, second]),
+            DirectiveAnalysis(transitions=[SectionId("next")]),
+            DirectiveAnalysis(variable_references=[second, last, first]),
+        ]
+
+        assert markdown.variable_references(*analyses) == [first, second, last]
+
+    def test_accepts_no_directives(self) -> None:
+        assert markdown.variable_references() == []
 
 
 class TestRenderBack:

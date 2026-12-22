@@ -161,7 +161,11 @@ Pass only startup inputs to `run`.
 If startup validation fails, correct the inputs or workflow and repeat `run`.
 Once started, Donna runs until it finishes, fails or requests an action. Some operations may take time because they run scripts, validators, formatters, tests, or other tools. Wait for the command to finish and read all emitted cells before deciding what to do next.
 
-When Donna requests an action, do the work and choose the completion command that matches the result.
+When Donna needs you to act, it prints an `action_request` with instructions and a choice of completion commands.
+Before the request, you may see a `hint` with extra guidance, such as project conventions.
+Read every hint that lists the request's `action_request_id` in `action_request_ids`.
+
+Do the work and choose one completion command for the request. Hints need no reply.
 Keep the request id and destination as printed. This example passes the summary to `finish`.
 
 ```bash
@@ -204,7 +208,8 @@ If a request asks you to start a child with `run`, keep the parent request id. R
 ### Automation Fields
 
 - `describe` returns the summary in `content` and ordered `inputs` and `outputs` arrays.
-- For an action request, choose an entry in `transitions`. Use the request's `action_request_id` and the entry's `next_operation` and `inputs`. The record's `id` identifies the cell.
+- A record with `type = "hint"` contains `hint_id`, `title` and Markdown `content`. Its `action_request_ids` array identifies the requests it applies to.
+- To complete a request, choose an entry in `transitions`. Use the request's `action_request_id` and the entry's `next_operation` and `inputs`. The record's `id` identifies the cell.
 - Each variable has a `name`, `type` and optional `description`. Only optional inputs have a `default`, the text used on omission.
 - For `workflow_result`, read names from `output_order` and look up each `type` and text `value` in `outputs`.
 
@@ -268,11 +273,9 @@ Donna saves all valid assignments together before retrying and keeps them even i
 
 Strictly follow every instruction Donna gives you after that. If Donna finishes the workflow or tells you to report back, do so before doing anything else.
 
-### Creating New Workflow
+### Create or Edit a Workflow
 
-A developer or an active Donna workflow asks you to create or modify a workflow.
-
-Read the workflow creation instructions if you have not already:
+When a developer or an active workflow asks you to write a workflow, first read the authoring guide.
 
 ```bash
 donna -p llm skill workflows
@@ -284,6 +287,9 @@ Create or edit the workflow source file directly. Choose the target location by 
 2. For a temporary workflow, use a directory configured for temporary files or session artifacts.
 3. For a temporary workflow if no directory for temporary files or session artifacts is configured, use the donna session directory, you can find it in `donna.toml`.
 4. For a permanent workflow, use one of the directories where project-owned workflows are stored. Check `donna.toml` when the project-owned workflow directories are not obvious.
+
+Write each action request's instructions in its body, even when you include them from a file.
+Use a hint for guidance that several requests share or that should stay up to date while a request is pending.
 
 Validate the workflow:
 
@@ -317,11 +323,15 @@ Show concise session status, including whether Donna is idle, has queued work un
 donna -p llm status
 ```
 
-Show pending requests with their original instructions and current completion commands.
+Show pending requests, including those from suspended workflows.
 
 ```bash
 donna -p llm details
 ```
+
+Donna keeps the original instructions and refreshes hints and completion commands.
+If several requests share a hint, Donna shows it once before the first of them and lists all their IDs.
+If the hint's title or text differs between requests, Donna shows each version separately.
 
 Continue queued workflow execution and emit the next action request if a workflow reaches one:
 

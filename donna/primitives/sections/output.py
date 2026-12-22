@@ -17,7 +17,7 @@ from donna.machine.operations import (
     validate_operation_transitions,
 )
 from donna.machine.state_transitions import prepare_transition
-from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
 from donna.workspaces import markdown
 
 if TYPE_CHECKING:
@@ -57,7 +57,7 @@ class Output(MarkdownTailSectionMixin, OperationKind):
                 fsm_mode=output_config.fsm_mode,
                 vars=output_config.vars,
                 inputs=output_config.contract.inputs,
-                referenced_variables=TaskVariableCollector.from_tokens(*source.analysis_source.tokens).names(),
+                referenced_variables=markdown.variable_references(*source.analysis.body),
                 allowed_transitions=[Transition.automatic("next", output_config.next)],
             )
         )

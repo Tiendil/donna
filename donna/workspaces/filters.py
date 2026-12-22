@@ -19,11 +19,13 @@ import yaml  # type: ignore[import-untyped]  # PyYAML 6 does not provide type an
 from jinja2.exceptions import TemplateRuntimeError
 
 from donna.domain.variable_types import IntegerType
-from donna.machine.templates import VariablePlaceholder
+from donna.machine.templates import DirectivePlaceholder
 
 
 def finalize(value: object) -> object:
-    """Use Donna's integer formatter before Jinja or a text filter calls str()."""
+    """Render analysis markers and format integers before Jinja calls str()."""
+    if isinstance(value, DirectivePlaceholder) and value.analysis_marker is not None:
+        return DirectivePlaceholder(value.analysis_marker)
     if type(value) is int:
         return IntegerType().format_text(value)
     return value
@@ -107,7 +109,7 @@ def quote(value: object, format: str, language: str = "") -> str:
         raise TemplateRuntimeError("Only quote('md_fence') accepts a language")
     if not isinstance(language, str) or re.search(r"[`\s]", language):
         raise TemplateRuntimeError("Use a code fence language without backticks or whitespace")
-    if isinstance(value, VariablePlaceholder):
+    if isinstance(value, DirectivePlaceholder):
         return value
 
     text = str(finalize(value))
@@ -126,7 +128,7 @@ def quote(value: object, format: str, language: str = "") -> str:
 @_jinja_filter
 def escape(escape_html: Callable[[object], str], value: object, format: str = EscapeFormat.html) -> str:
     kind = _parse_format("escape", EscapeFormat, format)
-    if isinstance(value, VariablePlaceholder):
+    if isinstance(value, DirectivePlaceholder):
         return value
 
     value = finalize(value)
@@ -147,7 +149,7 @@ _MARKDOWN_ESCAPES = str.maketrans({ch: "\\" + ch for ch in string.punctuation})
 @_jinja_filter
 def parse(value: object, format: str) -> object:
     kind = _parse_format("parse", DocumentFormat, format)
-    if isinstance(value, VariablePlaceholder):
+    if isinstance(value, DirectivePlaceholder):
         return value
     if not isinstance(value, str):
         raise TemplateRuntimeError(f"parse({kind.value!r}) requires text")
@@ -173,7 +175,7 @@ def parse(value: object, format: str) -> object:
 @_jinja_filter
 def render(value: object, format: str) -> str:
     kind = _parse_format("render", DocumentFormat, format)
-    if isinstance(value, VariablePlaceholder):
+    if isinstance(value, DirectivePlaceholder):
         return value
 
     try:
@@ -204,7 +206,7 @@ def render(value: object, format: str) -> str:
 def strftime(value: object, format: str) -> str:
     if not isinstance(format, str):
         raise TemplateRuntimeError("strftime requires a format string")
-    if isinstance(value, VariablePlaceholder):
+    if isinstance(value, DirectivePlaceholder):
         return value
     if not isinstance(value, date):
         raise TemplateRuntimeError("strftime requires a date or datetime")
@@ -217,7 +219,7 @@ def strftime(value: object, format: str) -> str:
 @_jinja_filter
 def encode(value: object, format: str) -> str:
     kind = _parse_format("encode", Encoding, format)
-    if isinstance(value, VariablePlaceholder):
+    if isinstance(value, DirectivePlaceholder):
         return value
     if not isinstance(value, str):
         raise TemplateRuntimeError(f"encode({kind.value!r}) requires text")
@@ -236,7 +238,7 @@ def encode(value: object, format: str) -> str:
 @_jinja_filter
 def decode(value: object, format: str) -> str:
     kind = _parse_format("decode", Encoding, format)
-    if isinstance(value, VariablePlaceholder):
+    if isinstance(value, DirectivePlaceholder):
         return value
     if not isinstance(value, str):
         raise TemplateRuntimeError(f"decode({kind.value!r}) requires text")

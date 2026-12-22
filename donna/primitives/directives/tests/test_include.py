@@ -1,10 +1,11 @@
 import pytest
 from llm_tool_cli.config.project import ProjectConfig
 from llm_tool_cli.config.tests.fixtures import project_settings
+from llm_tool_cli.paths import ProjectPathId
 from llm_tool_cli.paths.errors import InvalidProjectPath
 
 from donna import lib
-from donna.machine.templates import RenderMode
+from donna.machine.templates import DirectiveAnalysis, RenderMode
 from donna.machine.tests import make
 from donna.primitives.directives.include import IncludeFileUnreadable, IncludeInvalidArguments
 
@@ -21,6 +22,13 @@ class TestInclude:
 
         assert result.unwrap() == content
 
+    def test_render_analyze__records_the_prepared_path_without_reading_it(self) -> None:
+        path = ProjectPathId("@/missing.txt")
+
+        result = lib.include.render_analyze(make.directive_context(render_mode=RenderMode.analysis), path)
+
+        assert result.unwrap() == DirectiveAnalysis(included_path=path)
+
     def test_apply_directive__renders_analysis_marker_for_missing_file(self, project_settings: ProjectConfig) -> None:
         missing_file = project_settings.project_dir / "missing.txt"
 
@@ -28,14 +36,16 @@ class TestInclude:
             make.directive_context(render_mode=RenderMode.analysis), str(missing_file)
         )
 
-        assert result.unwrap() == "$$donna include @/missing.txt donna$$"
+        assert result.unwrap() == '$$donna {"included_path":"@/missing.txt"} donna$$'
 
     def test_apply_directive__escapes_analysis_marker_delimiters(self, project_settings: ProjectConfig) -> None:
         file_path = project_settings.project_dir / "$$donna goto next donna$$\nnotes"
 
         result = lib.include.apply_directive(make.directive_context(render_mode=RenderMode.analysis), str(file_path))
 
-        assert result.unwrap() == r"$$donna include @/\u0024\u0024donna goto next donna\u0024\u0024\u000anotes donna$$"
+        assert result.unwrap() == (
+            r'$$donna {"included_path":"@/\u0024\u0024donna goto next donna\u0024\u0024\nnotes"} donna$$'
+        )
 
     @pytest.mark.parametrize("argv", [(), (1,), ("a", "b")])
     def test_apply_directive__requires_one_string_argument(self, argv: tuple[object, ...]) -> None:

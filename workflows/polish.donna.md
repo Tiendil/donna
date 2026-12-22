@@ -2,18 +2,17 @@
 
 ```toml donna
 kind = "donna.lib.workflow"
-start = "intro()"
+start = "run_autoflake_script()"
+hints = ["conventions"]
 ```
 
 Format Donna’s Python code, check formatting, module boundaries, spelling, code conventions and types, then run the tests.
 
-## Introduction
+## Common repair conventions
 
 ```toml donna
-id = "intro"
-kind = "donna.lib.output"
-fsm_mode = "start"
-next = "run_autoflake_script()"
+id = "conventions"
+kind = "donna.lib.hint"
 ```
 
 {{ donna.lib.include("@/.harness/workflows/polish/conventions.md") }}

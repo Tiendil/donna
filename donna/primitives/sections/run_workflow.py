@@ -23,7 +23,7 @@ from donna.machine.operations import (
 )
 from donna.machine.state_transitions import prepare_return_to_caller, prepare_workflow_start
 from donna.machine.tasks import Task, VariableValues, WorkUnit
-from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
 from donna.workspaces import markdown
 from donna.workspaces.paths import normalize_artifact_id
 
@@ -57,7 +57,7 @@ class RunWorkflow(MarkdownTailSectionMixin, OperationKind):
                 fsm_mode=config.fsm_mode,
                 vars=config.vars,
                 inputs=config.contract.inputs,
-                referenced_variables=TaskVariableCollector.from_tokens(*source.analysis_source.tokens).names(),
+                referenced_variables=markdown.variable_references(*source.analysis.body),
                 allowed_transitions=[Transition.automatic("next", config.next)],
                 workflow_id=workflow_id,
                 inputs_from=config.child.inputs_from,

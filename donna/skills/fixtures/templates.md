@@ -29,9 +29,25 @@ For a checklist embedded in an operation, use body text or an H3 heading. An H2 
 
 For inserting file text with `donna.lib.include`, see `donna -p llm skill workflows`.
 
+## Reuse Text Within a Workflow
+
+A Jinja macro lets you reuse instructions with different arguments.
+For example, two steps might review different parts of a change against the same design.
+Define the macro below the workflow's H1, before either step.
+
+```jinja
+{% macro review_rules(subject) %}
+Check {{ subject }} against the approved design and explain any differences.
+{% endmacro %}
+```
+
+Call `{{ review_rules("the implementation") }}` in the first step and `{{ review_rules("the documentation") }}` in the second.
+Donna saves the expanded text with each action request. For guidance that should update while a request is pending, see “Action request hints” in `donna -p llm skill workflows`.
+
 ## Generate an Operation With a Macro
 
-A Jinja macro renders text from arguments. A macro can emit a complete Donna operation, including its H2 heading, configuration, and instructions. The workflow supplies the operation ID and the local ID of its successor.
+A macro can also generate a complete operation, including its H2 heading, configuration and instructions.
+In this example, the workflow supplies the operation's ID, title and next operation.
 
 Save the macro in `templates/shared/review/steps.jinja`.
 
@@ -168,4 +184,12 @@ donna -p llm render @/workflows/review.donna.md --mode view
 donna -p llm validate @/workflows/review.donna.md
 ```
 
-Use `--mode analysis` with `render` to inspect the transition markers Donna reads during analysis. Read `donna -p llm skill workflows` for workflow structure and `donna -p llm skill configuration` for project settings.
+If the preview fails, check the variable names. Donna reports an error when a template prints, loops over or tests an undefined value.
+For an optional value, use `{% if note is defined %}{{ note }}{% endif %}` or supply a fallback with `{{ note | default("No notes") }}`.
+
+To check which transitions and variables Donna detects, run `render` with `--mode analysis`.
+In this mode, directives produce JSON markers that Donna reads during validation.
+For example, `{{ donna.lib.goto("finish") }}` produces `$$donna {"transitions":["finish"]} donna$$`.
+Call the directive in your template. A copied marker would also count as a transition during validation.
+
+Read `donna -p llm skill workflows` for workflow structure and `donna -p llm skill configuration` for project settings.

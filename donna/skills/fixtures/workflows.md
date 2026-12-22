@@ -26,7 +26,7 @@ Relative and absolute paths are accepted by Donna CLI commands when they resolve
 
 Use one H1 section to define the workflow's properties.
 The heading gives the workflow its title. The body can include a summary and a configuration block.
-Give each operation or note its own H2 section.
+Use H2 sections for operations, notes and [hints for the agent](#action-request-hints).
 
 ## IDs
 
@@ -207,6 +207,7 @@ Fields:
 - `id`: optional, defaults to `primary`.
 - `kind`: optional, defaults to `donna.lib.workflow`.
 - `start` calls an H2 operation. Omit it to call the first H2 without arguments.
+- `hints` lists the IDs of [hints](#action-request-hints) to show with every `donna.lib.request_action` in this workflow.
 - `vars` declares workflow variables.
 - `contract` lists the inputs callers can supply and the outputs they receive.
 
@@ -312,9 +313,9 @@ Each `goto` declares an allowed transition from the current request action to th
 
 Rules:
 
-- Every `request_action` needs at least one `goto`.
+- Every `request_action` needs at least one transition in its body.
 - `request_action` cannot use `fsm_mode = "final"`.
-- The next operation passed to `complete-action-request` must be one of the operation's declared `goto` targets.
+- The next operation passed to `complete-action-request` must be one of the declared destinations.
 - Use explicit result-based choices in the text so the agent knows which transition to select.
 
 To collect a value from the agent, declare it as an input of the destination.
@@ -335,6 +336,39 @@ Summary ready.
 ````
 
 Donna includes `--var 'summary=<string>'` in the completion command. See `donna -p llm skill usage` for how to fill it in.
+
+### Action request hints
+
+A hint is a separate block of guidance that Donna shows before an action request.
+In the [tea workflow](#minimal-workflow), the same kitchen hours apply to `ask_about_tea` and `turn_on_kettle`.
+Define the rule once at the end of the workflow.
+
+````markdown
+## Kitchen hours
+
+```toml donna
+id = "hours"
+kind = "donna.lib.hint"
+```
+
+Use the kettle only between 08:00 and 18:00.
+````
+
+Choose which requests show the hint.
+
+- **All requests** — Add `hints = ["hours"]` to the H1 config before `[vars.current_time]`.
+- **Selected requests** — Add `hints = ["hours"]` to each `donna.lib.request_action` that needs it.
+
+Both lists default to `[]`. Use each ID once per list.
+Donna combines the workflow and operation lists and shows each hint once, in H2 order.
+Child workflows use their own hints. Custom operations decide which hints to show.
+
+Keep instructions specific to one request in its body, including text from `donna.lib.include`.
+Use a hint even for one request if the text should stay current. When you run `donna -p llm details`, Donna shows the original request body and renders the hints again.
+
+A hint can read workflow variables that have a value when Donna displays the request.
+Keep operation-local variables and directives that declare transitions, such as `goto`, in the request body.
+A hint cannot be a transition target. If the first H2 is a hint, set `start` to an operation.
 
 ### `run_script`
 
@@ -507,7 +541,7 @@ Every non-final operation must lead to at least one H2 operation in the same wor
 
 Each operation declares its destinations as follows.
 
-- `request_action`: every `{{ donna.lib.goto("...") }}` in the analyzed request body.
+- `request_action` uses transitions reported by directives in its body, such as `{{ donna.lib.goto("finish") }}`.
 - `run_script` uses `on_success`, `on_failure` and any `on_exit.CODE` overrides.
 - `output` and `run_workflow` use `next`.
 - `finish`: no transitions.
@@ -590,7 +624,14 @@ Directives have two author-facing uses:
 - Structural directives define workflow structure that is not convenient to express with static config alone.
 - Informational directives insert meaningful runtime information into text shown to the agent.
 
-Donna uses `view` mode for previews, where runtime values such as task variables appear as placeholders. During workflow execution it uses `execute` mode with the current task and work unit. `analysis` mode exposes directive markers for transition discovery and validation.
+Donna uses three render modes.
+
+- `view` previews the workflow with placeholders for runtime values.
+- `execute` supplies the current task and work unit while an operation runs. The standalone `render --mode execute` command supplies neither.
+- `analysis` replaces directive output with markers so Donna can find transitions and variable references. A variable used only in a Jinja condition leaves no marker.
+
+When Donna refreshes hints, it renders the whole workflow again in `execute` mode. It has the current task, but no operation is running.
+If your template uses `current_work_unit`, guard that code with `{% if current_work_unit is defined %}`.
 
 Workflow authors may use regular Jinja2 constructs such as variables, conditionals, loops, and macros to produce complex agent-facing text.
 

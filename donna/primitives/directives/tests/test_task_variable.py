@@ -1,7 +1,8 @@
 import pytest
 from llm_tool_cli.core.errors import InvalidIdentifierFormat
 
-from donna.machine.templates import RenderMode
+from donna.domain.ids import VariableName
+from donna.machine.templates import DirectiveAnalysis, RenderMode
 from donna.machine.tests import make
 from donna.primitives.directives.task_variable import (
     TaskVariable,
@@ -13,7 +14,7 @@ from donna.primitives.directives.task_variable import (
 
 class TestTaskVariable:
     def test_prepare_arguments__requires_one_argument(self) -> None:
-        result = TaskVariable(analyze_id="task_variable")._prepare_arguments(make.directive_context())
+        result = TaskVariable()._prepare_arguments(make.directive_context())
 
         assert result.is_err()
         error = result.unwrap_err()[0]
@@ -21,7 +22,7 @@ class TestTaskVariable:
         assert error.provided_count == 0
 
     def test_prepare_arguments__rejects_extra_keyword_argument(self) -> None:
-        directive = TaskVariable(analyze_id="task_variable")
+        directive = TaskVariable()
 
         result = directive._prepare_arguments(make.directive_context(), "answer", extra="other")
 
@@ -31,7 +32,7 @@ class TestTaskVariable:
         assert error.provided_count == 2
 
     def test_prepare_arguments__rejects_non_string_variable_name(self) -> None:
-        result = TaskVariable(analyze_id="task_variable")._prepare_arguments(make.directive_context(), 42)
+        result = TaskVariable()._prepare_arguments(make.directive_context(), 42)
 
         assert result.is_err()
         [error] = result.unwrap_err()
@@ -39,16 +40,14 @@ class TestTaskVariable:
         assert error.actual_type == "int"
 
     def test_prepare_arguments__accepts_valid_variable_name(self) -> None:
-        result = TaskVariable(analyze_id="task_variable")._prepare_arguments(
-            make.directive_context(), "_review_1-v2.0"
-        )
+        result = TaskVariable()._prepare_arguments(make.directive_context(), "_review_1-v2.0")
 
         assert result.is_ok()
         assert result.unwrap() == ("_review_1-v2.0",)
 
     @pytest.mark.parametrize("name", [" answer ", "42"])
     def test_prepare_arguments__rejects_invalid_variable_name(self, name: str) -> None:
-        result = TaskVariable(analyze_id="task_variable")._prepare_arguments(make.directive_context(), name)
+        result = TaskVariable()._prepare_arguments(make.directive_context(), name)
 
         assert result.is_err()
         [error] = result.unwrap_err()
@@ -56,8 +55,15 @@ class TestTaskVariable:
         assert error.id_type == "VariableName"
         assert error.value == name
 
+    def test_render_analyze__records_the_reference_without_a_task(self) -> None:
+        name = VariableName("_review_1-v2.0")
+
+        result = TaskVariable().render_analyze(make.directive_context(render_mode=RenderMode.analysis), name)
+
+        assert result.unwrap() == DirectiveAnalysis(variable_references=[name])
+
     def test_render_view__describes_deferred_variable_substitution(self) -> None:
-        result = TaskVariable(analyze_id="task_variable").render_view(make.directive_context(), "answer")
+        result = TaskVariable().render_view(make.directive_context(), "answer")
 
         assert result.is_ok()
         content = result.unwrap()
@@ -68,7 +74,7 @@ class TestTaskVariable:
     def test_render_execute__preserves_whitespace_in_values(self) -> None:
         task = make.task().replace(variables=make.variables(answer="other", Answer="  yes\n"))
         context = make.directive_context(render_mode=RenderMode.execute, current_task=task)
-        directive = TaskVariable(analyze_id="task_variable")
+        directive = TaskVariable()
 
         args = directive._prepare_arguments(context, "Answer").unwrap()
 
@@ -77,7 +83,7 @@ class TestTaskVariable:
     def test_render_execute__returns_native_value_from_current_task(self) -> None:
         current_task = make.task().replace(variables=make.variables(answer=42))
 
-        result = TaskVariable(analyze_id="task_variable").render_execute(
+        result = TaskVariable().render_execute(
             make.directive_context(render_mode=RenderMode.execute, current_task=current_task),
             "answer",
         )
@@ -89,7 +95,7 @@ class TestTaskVariable:
         task = make.task().replace(variables=make.variables(repository="team/project"))
         unit = make.work_unit(variables=make.variables(message="  fix this\n", empty=""))
         context = make.directive_context(render_mode=RenderMode.execute, current_task=task, current_work_unit=unit)
-        directive = TaskVariable(analyze_id="task_variable")
+        directive = TaskVariable()
 
         assert directive.render_execute(context, "message").unwrap() == "  fix this\n"
         assert directive.render_execute(context, "empty").unwrap() == ""
@@ -101,7 +107,7 @@ class TestTaskVariable:
             current_work_unit=make.work_unit(variables=make.variables(message="")),
             current_task=make.task().replace(variables=make.variables(message="old", answer=0)),
         )
-        directive = TaskVariable(analyze_id="task_variable")
+        directive = TaskVariable()
 
         assert directive.render_execute(context, "message").unwrap() == ""
         assert directive.render_execute(context, "answer").unwrap() == 0
@@ -111,7 +117,7 @@ class TestTaskVariable:
         context = make.directive_context(
             render_mode=RenderMode.execute, current_work_unit=make.work_unit(variables=make.variables(message="hello"))
         )
-        directive = TaskVariable(analyze_id="task_variable")
+        directive = TaskVariable()
 
         assert directive.render_execute(context, "message").unwrap() == "hello"
         [error] = directive.render_execute(context, "answer").unwrap_err()
@@ -119,13 +125,13 @@ class TestTaskVariable:
 
     def test_render_execute__reports_missing_task_context(self) -> None:
         context = make.directive_context(render_mode=RenderMode.execute)
-        result = TaskVariable(analyze_id="task_variable").render_execute(context, "answer")
+        result = TaskVariable().render_execute(context, "answer")
 
         assert result.is_err()
         assert isinstance(result.unwrap_err()[0], TaskVariableTaskContextMissing)
 
     def test_render_execute__renders_warning_for_missing_variable(self) -> None:
-        result = TaskVariable(analyze_id="task_variable").render_execute(
+        result = TaskVariable().render_execute(
             make.directive_context(render_mode=RenderMode.execute, current_task=make.task()),
             "answer",
         )

@@ -1,5 +1,6 @@
 from donna.protocol.logic_cells.action_request import ActionInput, ActionRequestCell, ActionTransition
 from donna.protocol.logic_cells.artifact_status import ArtifactStatusCell
+from donna.protocol.logic_cells.hint import HintCell
 from donna.protocol.logic_cells.rendered_artifact import RenderedArtifactCell
 from donna.protocol.logic_cells.session_state import SessionStateCell
 from donna.protocol.logic_cells.variables import InputDescription, VariableDescription
@@ -11,6 +12,7 @@ __all__ = [
     "ActionRequestCell",
     "ActionTransition",
     "ArtifactStatusCell",
+    "HintCell",
     "InputDescription",
     "RenderedArtifactCell",
     "SessionStateCell",

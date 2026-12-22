@@ -5,7 +5,7 @@ from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.paths import PathInput, resolve_project_path
 
 from donna.core import errors as core_errors
-from donna.machine.templates import Directive, PreparedDirectiveResult
+from donna.machine.templates import Directive, DirectiveAnalysis, PreparedDirectiveResult
 from donna.machine.templates_context import DirectiveContext
 from donna.workspaces.paths import normalize_project_path
 
@@ -81,5 +81,7 @@ class Path(Directive):
 
         return Ok(str(absolute))
 
-    def render_analyze(self, context: DirectiveContext, *argv: object) -> Result[object]:
-        return self.render_view(context, *argv)
+    @unwrap_to_error
+    def render_analyze(self, context: DirectiveContext, *argv: object) -> Result[DirectiveAnalysis]:
+        path = self.render_view(context, *argv).unwrap()
+        return Ok(DirectiveAnalysis(resolved_path=str(path)))

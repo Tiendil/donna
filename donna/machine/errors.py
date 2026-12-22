@@ -286,7 +286,7 @@ class UndeclaredOperationInput(ArtifactValidationError):
 class UndeclaredTaskVariable(ArtifactValidationError):
     code: str = "donna.workflows.undeclared_task_variable"
     message: str = (
-        'Operation `{error.artifact_id}:{error.section_id}` uses `task_variable("{error.variable_name}")`, '
+        "Operation `{error.artifact_id}:{error.section_id}` uses variable `{error.variable_name}`, "
         "but neither this operation nor its workflow declares the variable."
     )
     ways_to_fix: list[str] = [
@@ -300,10 +300,7 @@ class UndeclaredTaskVariable(ArtifactValidationError):
 
 class UnassignedTaskVariable(EnvironmentError):
     code: str = "donna.workflows.unassigned_task_variable"
-    message: str = (
-        'Operation `{error.operation_id}` cannot run because `task_variable("{error.variable_name}")` '
-        "refers to a variable with no value."
-    )
+    message: str = "Operation `{error.operation_id}` cannot run because variable `{error.variable_name}` has no value."
     ways_to_fix: list[str] = [
         "Retry the operation with `donna continue --var '{error.variable_name}=VALUE'` using the same global options."
     ]

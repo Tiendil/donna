@@ -13,23 +13,14 @@ def text_kind() -> PythonPath:
     return PythonPath(NormalizedRawIdPath("donna.primitives.sections.text.Text"))
 
 
-def _with_same_analysis(section: ParsedSection) -> SectionSource:
-    return SectionSource(
-        level=section.level,
-        title=section.title,
-        configs=section.configs,
-        tokens=section.tokens,
-        analysis_source=section,
-    )
-
-
 def section_source(
     *,
     level: SectionLevel = SectionLevel.h2,
     title: str | None = "Section",
     configs: list[CodeSource] | None = None,
 ) -> SectionSource:
-    return _with_same_analysis(ParsedSection(level=level, title=title, configs=configs or [], tokens=[]))
+    section = ParsedSection(level=level, title=title, configs=configs or [], tokens=[])
+    return SectionSource.from_sections(section, section, {})
 
 
 def code_source(format: str = "toml", content: str = "", **properties: str | bool) -> CodeSource:
@@ -37,8 +28,10 @@ def code_source(format: str = "toml", content: str = "", **properties: str | boo
 
 
 def section_source_from_markdown(text: str, section_index: int = 0) -> SectionSource:
-    source = markdown.parse(text, artifact_id=ARTIFACT_ID).unwrap()[section_index]
-    return _with_same_analysis(source)
+    original = markdown.parse(text, artifact_id=ARTIFACT_ID).unwrap()[section_index]
+    masked, markers = markdown.mask_analysis(text, artifact_id=ARTIFACT_ID).unwrap()
+    analyzed = markdown.parse(masked, artifact_id=ARTIFACT_ID).unwrap()[section_index]
+    return SectionSource.from_sections(original, analyzed, markers)
 
 
 def section_config(

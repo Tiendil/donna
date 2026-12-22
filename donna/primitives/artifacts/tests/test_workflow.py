@@ -24,6 +24,7 @@ from donna.machine.errors import (
 from donna.machine.operations import FsmMode, OperationMeta, Transition, WorkflowMeta
 from donna.machine.tests import make as machine_make
 from donna.primitives.artifacts.workflow import (
+    BuiltinWorkflowMeta,
     FinalOperationHasTransitions,
     NoOutgoingTransitions,
     StartOperationMissing,
@@ -31,6 +32,7 @@ from donna.primitives.artifacts.workflow import (
     Workflow,
     WorkflowOutsideH1,
 )
+from donna.primitives.sections.hint import InvalidHintReference
 from donna.primitives.tests import make
 from donna.workspaces.errors import MarkdownInvalidSectionConfig
 from donna.workspaces.markdown import SectionSource
@@ -82,6 +84,12 @@ def operation_section(
 
 
 class TestWorkflowConfig:
+    def test_model_validate__requires_local_hint_ids(self) -> None:
+        [error] = construct_workflow('hints = ["common", "@/other.donna.md:review"]').unwrap_err()
+
+        assert isinstance(error, InvalidIdentifierFormat)
+        assert error.scope == (machine_make.ARTIFACT_ID, "Review", "hints.1")
+
     @pytest.mark.parametrize(("field", "other"), [("inputs", "outputs"), ("outputs", "inputs")])
     def test_model_validate__duplicate_defers_visibility_checks_for_both_lists(self, field: str, other: str) -> None:
         result = construct_workflow(
@@ -289,6 +297,7 @@ class TestWorkflow:
             ('[vars.count]\ntype = "integer"\nextra = 1', "vars.count.extra"),
             ("inputs = []", "inputs"),
             ("outputs = []", "outputs"),
+            ('hints = "common"', "hints"),
             ("[[contract]]", "contract"),
             ("[contract]\nextra = []", "contract.extra"),
             ('[contract]\ninputs = "count"', "contract.inputs"),
@@ -426,13 +435,29 @@ class TestWorkflow:
         assert error.field == "start"
         assert error.input_name == VariableName("label")
 
-    def test_validate_variables__allows_workflow_inputs_and_reused_local_inputs(self) -> None:
+    @pytest.mark.parametrize("config", ["", 'hints = ["rules", "checks"]'])
+    def test_markdown_construct_meta__collects_the_selected_hint_ids(self, config: str) -> None:
+        meta = construct_workflow(config).unwrap().meta
+
+        assert isinstance(meta, BuiltinWorkflowMeta)
+        assert meta.hints == (frozenset({SectionId("rules"), SectionId("checks")}) if config else frozenset())
+
+    def test_validate_section__rejects_an_invalid_workflow_hint(self) -> None:
+        header = construct_workflow('hints = ["missing"]').unwrap()
+        start = operation_section(id=SectionId("start"), fsm_mode=FsmMode.final)
+        artifact = machine_make.artifact([header, start])
+
+        assert Workflow().validate_section(artifact, header.id).unwrap_err() == [
+            InvalidHintReference(artifact_id=artifact.id, section_id=header.id, hint_id=SectionId("missing"))
+        ]
+
+    def test_validate_references__allows_workflow_inputs_and_reused_local_inputs(self) -> None:
         header = construct_workflow('[vars.Result]\ntype = "string"').unwrap()
         contract = '[contract]\ninputs = ["result", "Result"]'
         sources = [
             operation_source(
                 f'id = "ask"\nkind = "donna.lib.request_action"\n{contract}\n[vars.result]\ntype = "string"',
-                "$$donna goto show donna$$",
+                '$$donna {"transitions":["show"]} donna$$',
             ),
             operation_source(
                 'id = "show"\nkind = "donna.lib.output"\nnext = "run()"\n'
@@ -451,7 +476,7 @@ class TestWorkflow:
         artifact = machine_make.artifact([header, *operations])
 
         assert isinstance(header.meta, WorkflowMeta)
-        assert Workflow._validate_variables(artifact, header.meta).is_ok()
+        assert Workflow._validate_references(artifact, header.meta).is_ok()
         assert header.meta.inputs == []
         expected = [
             (StringType.name, None),
@@ -469,7 +494,7 @@ class TestWorkflow:
             assert declaration.default == default
 
     @pytest.mark.parametrize("name", ["target", "source", "unknown"])
-    def test_validate_variables__stops_at_first_out_of_scope_input(self, name: str) -> None:
+    def test_validate_references__stops_at_first_out_of_scope_input(self, name: str) -> None:
         header = construct_workflow('[vars.Target]\ntype = "string"').unwrap()
         sources = [
             operation_source('id = "start"\n[vars.source]\ntype = "string"'),
@@ -481,7 +506,7 @@ class TestWorkflow:
         artifact = machine_make.artifact([header, *operations])
 
         assert isinstance(header.meta, WorkflowMeta)
-        [error] = Workflow._validate_variables(artifact, header.meta).unwrap_err()
+        [error] = Workflow._validate_references(artifact, header.meta).unwrap_err()
 
         assert isinstance(error, UndeclaredOperationInput)
         assert error.artifact_id == artifact.id
@@ -616,11 +641,12 @@ class TestWorkflow:
     @pytest.mark.parametrize("target", ["missing", "note", "review"])
     def test_validate_section__reports_invalid_goto_even_in_unreachable_actions(self, entry: str, target: str) -> None:
         header = construct_workflow(f'start = "{entry}()"').unwrap()
-        invalid_goto = f"$$donna goto {target} donna$$"
+        invalid_goto = f'$$donna {{"transitions":["{target}"]}} donna$$'
         sources = [
             operation_source('id = "start"\nkind = "donna.lib.output"\nnext = "verify()"'),
             operation_source(
-                'id = "verify"\nkind = "donna.lib.request_action"', f"$$donna goto done donna$$ or {invalid_goto}"
+                'id = "verify"\nkind = "donna.lib.request_action"',
+                '$$donna {"transitions":["done"]} donna$$ or ' + invalid_goto,
             ),
             operation_source('id = "done"\nkind = "donna.lib.finish"'),
             operation_source('id = "note"'),
@@ -635,13 +661,16 @@ class TestWorkflow:
         assert isinstance(error, InvalidTransitionDestination)
         assert error.artifact_id == artifact.id
         assert error.section_id == SectionId("verify")
-        assert error.field == "goto"
+        assert error.field == "transitions"
         assert error.destination_id == SectionId(target)
 
     def test_validate_section__allows_action_inputs_to_be_supplied_at_completion(self) -> None:
         header = construct_workflow("").unwrap()
         sources = [
-            operation_source('id = "ask"\nkind = "donna.lib.request_action"', "$$donna goto done donna$$"),
+            operation_source(
+                'id = "ask"\nkind = "donna.lib.request_action"',
+                '$$donna {"transitions":["done"]} donna$$',
+            ),
             operation_source(
                 'id = "done"\nkind = "donna.lib.finish"\n'
                 '[vars.answer]\ntype = "string"\n[contract]\ninputs = ["answer"]'

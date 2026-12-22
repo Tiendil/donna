@@ -11,6 +11,13 @@ sample_non_primitive = object()
 
 
 class TestPrimitive:
+    def test_supplementary_action_request_cells__defaults_to_no_extra_cells(self) -> None:
+        result = sample_primitive.supplementary_action_request_cells(
+            make.task(), make.artifact(), make.PRIMARY_SECTION_ID, make.ACTION_REQUEST_ID
+        )
+
+        assert result.unwrap() == []
+
     def test_validate_section__allows_section_by_default(self) -> None:
         result = sample_primitive.validate_section(make.artifact(), make.PRIMARY_SECTION_ID)
 

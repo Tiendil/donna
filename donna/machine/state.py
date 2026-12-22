@@ -58,7 +58,10 @@ class BaseState(BaseEntity):
 
         Bind the machine caches and project configuration when requests are pending.
         """
-        return Ok([self.status_cell(), *(request.to_cell().unwrap() for request in self.action_requests)])
+        cells: list[LogicCell] = [self.status_cell()]
+        for request in self.action_requests:
+            cells.extend(request.to_cells().unwrap())
+        return Ok(cells)
 
     ###########
     # Accessors

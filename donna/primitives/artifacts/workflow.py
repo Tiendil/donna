@@ -31,6 +31,7 @@ from donna.machine.operations import (
 )
 from donna.machine.primitives import Primitive
 from donna.machine.state_transitions import prepare_transition
+from donna.primitives.sections.hint import HintReferences, UniqueHintIds, resolve_hint_references
 from donna.workspaces import markdown
 from donna.workspaces.markdown_parser import MarkdownSectionMixin
 
@@ -97,6 +98,7 @@ class WorkflowContractConfig(InputContractConfig):
 
 class WorkflowConfig(ArtifactSectionConfig):
     start: QuotedOperationCall | None = None
+    hints: UniqueHintIds = pydantic.Field(default_factory=list)
     vars: dict[VariableName, VariableConfig] = pydantic.Field(default_factory=dict)
     contract: WorkflowContractConfig = pydantic.Field(default_factory=WorkflowContractConfig)
 
@@ -134,6 +136,10 @@ class WorkflowConfig(ArtifactSectionConfig):
         return errors
 
 
+class BuiltinWorkflowMeta(WorkflowMeta, HintReferences):
+    """The built-in workflow adds shared hints to the machine's workflow contract."""
+
+
 class Workflow(MarkdownSectionMixin, Primitive):
     config_class: ClassVar[type[WorkflowConfig]] = WorkflowConfig
 
@@ -159,8 +165,9 @@ class Workflow(MarkdownSectionMixin, Primitive):
     ) -> Result[ArtifactSectionMeta]:
         workflow_config = cast(WorkflowConfig, section_config)
         return Ok(
-            WorkflowMeta(
+            BuiltinWorkflowMeta(
                 start=workflow_config.start,
+                hints=frozenset(workflow_config.hints),
                 vars=workflow_config.vars,
                 inputs=workflow_config.contract.inputs,
                 outputs=workflow_config.contract.outputs,
@@ -195,16 +202,18 @@ class Workflow(MarkdownSectionMixin, Primitive):
         transition = self._resolve_start_transition(artifact, section).unwrap()
 
         workflow_meta = cast(WorkflowMeta, section.meta)
-        self._validate_variables(artifact, workflow_meta).unwrap()
+        resolve_hint_references(artifact, section).unwrap()
+        self._validate_references(artifact, workflow_meta).unwrap()
         return self._validate_transitions(artifact, section, transition)
 
     @staticmethod
     @unwrap_to_error
-    def _validate_variables(artifact: Artifact, workflow_meta: WorkflowMeta) -> Result[None]:
-        for operation in artifact.sections:
-            if isinstance(operation.meta, OperationMeta):
-                operation.meta.validate_variables(artifact.id, operation.id, workflow_meta.vars).unwrap()
-                operation.meta.validate_body_references(artifact.id, operation.id, workflow_meta.vars).unwrap()
+    def _validate_references(artifact: Artifact, workflow_meta: WorkflowMeta) -> Result[None]:
+        for section in artifact.sections:
+            meta = section.meta
+            if isinstance(meta, OperationMeta):
+                meta.validate_variables(artifact.id, section.id, workflow_meta.vars).unwrap()
+                meta.validate_body_references(artifact.id, section.id, workflow_meta.vars).unwrap()
         return Ok(None)
 
     @staticmethod

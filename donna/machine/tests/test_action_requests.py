@@ -1,22 +1,48 @@
 from pathlib import Path
 
 from llm_tool_cli.config.project import ProjectConfig, project_config
+from llm_tool_cli.core.errors import EnvironmentError
+from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.paths import ProjectConfigPath
+from llm_tool_cli.protocol.logic_cells.base import LogicCell
 
 from donna.domain.artifact_ids import artifact_section_id
+from donna.domain.id_paths import NormalizedRawIdPath
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.internal_ids import ActionRequestId, TaskId
+from donna.domain.python_path import PythonPath
 from donna.domain.variable_types import DecimalType, IntegerType, StringType
 from donna.machine.action_requests import ActionRequest, _describe_operation_inputs, validate_pending_requests
-from donna.machine.artifacts import VariableConfig
+from donna.machine.artifacts import Artifact, VariableConfig
 from donna.machine.errors import NoActionDestinations, SessionStateChangedExternally, UndeclaredOperationInput
-from donna.machine.operations import OperationMeta, WorkflowMeta
+from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
+from donna.machine.tasks import Task
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, services_scope
-from donna.protocol import ActionInput, ActionRequestCell, ActionTransition
+from donna.protocol import ActionInput, ActionRequestCell, ActionTransition, RenderedArtifactCell
 from donna.runtime.tests.make import FakeStateStore
 
 CONFIG_PATH = ProjectConfigPath(Path("/project/donna.toml"))
+
+
+class _Review(OperationKind):
+    def supplementary_action_request_cells(
+        self, task: Task, artifact: Artifact, section_id: SectionId, request_id: ActionRequestId
+    ) -> Result[list[LogicCell]]:
+        section = artifact.get_section(section_id).unwrap()
+        return Ok(
+            [
+                RenderedArtifactCell(artifact_id=artifact.id, content=f"{task.id} / {request_id}"),
+                RenderedArtifactCell(artifact_id=artifact.id, content=section.description),
+            ]
+        )
+
+
+class _UnavailableReview(OperationKind):
+    def supplementary_action_request_cells(
+        self, task: Task, artifact: Artifact, section_id: SectionId, request_id: ActionRequestId
+    ) -> Result[list[LogicCell]]:
+        return Err([EnvironmentError(code="review.unavailable", message="Review unavailable")])
 
 
 class TestActionRequest:
@@ -34,7 +60,7 @@ class TestActionRequest:
         assert request.request == "Choose next step"
         assert request.operation_id == make.PRIMARY_OPERATION_ID
 
-    def test_to_cell__preserves_destination_order_and_the_issuing_tasks_current_value(self) -> None:
+    def test_to_cells__preserves_destination_order_and_the_issuing_tasks_current_value(self) -> None:
         x = VariableName("x")
         primary = make.artifact_section(
             primary=True, meta=WorkflowMeta(vars={x: make.string_config(default="initial")})
@@ -53,10 +79,10 @@ class TestActionRequest:
         active = make.task(id=TaskId("T-2-c")).replace(variables=make.variables(x="active"))
         state = make.mutable_state(tasks=[issuer, active], action_requests=[request]).freeze()
         artifact = make.artifact([primary, source, done, destination])
-        services = MachineServices(artifact=artifact, state=state)
+        services = MachineServices(artifact=artifact, state=state, primitive=OperationKind())
 
         with services_scope(services), project_config.scope(ProjectConfig(config_path=CONFIG_PATH)):
-            cell = request.to_cell().unwrap()
+            [cell] = request.to_cells().unwrap()
 
         assert artifact.id in services.artifacts.viewed
         assert isinstance(cell, ActionRequestCell)
@@ -71,18 +97,40 @@ class TestActionRequest:
             ActionTransition(next_operation=artifact_section_id(artifact.id, done.id), inputs=[]),
         ]
 
-    def test_to_cell__propagates_session_state_changes(self) -> None:
+    def test_to_cells__prepends_the_issuing_operations_cells_to_the_saved_request(self) -> None:
+        primary, source, destination = make.transition_artifact().sections
+        kind = PythonPath(NormalizedRawIdPath("project.operations.review"))
+        source = source.replace(kind=kind, description="Current description")
+        artifact = make.artifact([primary, source, destination])
+        request = make.action_request(operation_id=artifact_section_id(artifact.id, source.id), request="Saved text")
+        issuer = make.task()
+        active = make.task(id=TaskId("T-2-c"))
+        state = make.mutable_state(tasks=[issuer, active], action_requests=[request]).freeze()
+        services = MachineServices(artifact=artifact, state=state, primitive=_Review())
+
+        with services_scope(services), project_config.scope(ProjectConfig(config_path=CONFIG_PATH)):
+            owner, description, cell = request.to_cells().unwrap()
+
+        assert services.primitives.resolved == [kind]
+        assert owner == RenderedArtifactCell(artifact_id=artifact.id, content=f"{issuer.id} / {request.id}")
+        assert description == RenderedArtifactCell(artifact_id=artifact.id, content="Current description")
+        assert isinstance(cell, ActionRequestCell)
+        assert cell.action_request_id == request.id
+        assert cell.request == "Saved text"
+        assert not services.state.saved
+
+    def test_to_cells__propagates_session_state_changes(self) -> None:
         request = make.action_request()
         services = MachineServices()
         assert isinstance(services.caches.state, FakeStateStore)
         services.caches.state.errors = [SessionStateChangedExternally()]
 
         with services_scope(services), project_config.scope(ProjectConfig(config_path=CONFIG_PATH)):
-            [error] = request.to_cell().unwrap_err()
+            [error] = request.to_cells().unwrap_err()
 
         assert isinstance(error, SessionStateChangedExternally)
 
-    def test_to_cell__propagates_the_last_destinations_input_error(self) -> None:
+    def test_to_cells__propagates_the_last_destinations_input_error(self) -> None:
         primary = make.artifact_section(primary=True, meta=WorkflowMeta())
         first = make.artifact_section(id=SectionId("done"), meta=OperationMeta(allowed_transitions=[]))
         source = make.artifact_section(
@@ -94,14 +142,35 @@ class TestActionRequest:
         artifact = make.artifact([primary, source, first, last])
         request = make.action_request(operation_id=artifact_section_id(make.ARTIFACT_ID, source.id))
         state = make.mutable_state(tasks=[make.task()], action_requests=[request]).freeze()
-        services = MachineServices(artifact=artifact, state=state)
+        services = MachineServices(artifact=artifact, state=state, primitive=OperationKind())
 
         with services_scope(services), project_config.scope(ProjectConfig(config_path=CONFIG_PATH)):
-            [error] = request.to_cell().unwrap_err()
+            [error] = request.to_cells().unwrap_err()
 
         assert isinstance(error, UndeclaredOperationInput)
         assert error.variable_name == VariableName("x")
         assert error.section_id == last.id
+
+    def test_to_cells__propagates_primitive_resolution_failures(self) -> None:
+        request = make.action_request(operation_id=make.section_parts("start").full_id)
+        state = make.mutable_state(tasks=[make.task()], action_requests=[request]).freeze()
+        error = EnvironmentError(code="operation.unavailable", message="Operation unavailable")
+        services = MachineServices(artifact=make.transition_artifact(), state=state, primitive_error=[error])
+
+        with services_scope(services), project_config.scope(ProjectConfig(config_path=CONFIG_PATH)):
+            assert request.to_cells().unwrap_err() == [error]
+
+    def test_to_cells__propagates_supplementary_cell_errors_without_a_partial_request(self) -> None:
+        request = make.action_request(operation_id=make.section_parts("start").full_id)
+        state = make.mutable_state(tasks=[make.task()], action_requests=[request]).freeze()
+        services = MachineServices(artifact=make.transition_artifact(), state=state, primitive=_UnavailableReview())
+
+        with services_scope(services), project_config.scope(ProjectConfig(config_path=CONFIG_PATH)):
+            [error] = request.to_cells().unwrap_err()
+
+        assert error.code == "review.unavailable"
+        assert error.scope == (f"Pending action request {request.id}",)
+        assert not services.state.saved
 
 
 class TestValidatePendingRequests:

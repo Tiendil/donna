@@ -13,6 +13,9 @@
 - Added `donna.lib.run_workflow` to call a child workflow and use its outputs.
 - Added `max_workflow_depth` to limit the number of unfinished workflows in a session.
 - Added Jinja filters for quoting, escaping, dates, data formats and text encoding.
+- Added `donna.lib.hint` sections for guidance shared by all or selected action requests.
+- Changed Jinja rendering to report undefined values as errors.
+- Changed `render --mode analysis` to show one compact JSON object per directive.
 - Added `can_continue` and `failed_operation_id` to session summaries.
 - Stopped retrying failed operations automatically when a child workflow finishes. Use `donna continue` to retry the failed operation in the parent workflow.
 - Limited section configuration in Markdown files to TOML.
@@ -22,4 +25,4 @@
 - Fixed error reporting for malformed section configuration. Donna now identifies the workflow file, section and reason.
 - Fixed `donna.lib.finish` rejecting an explicit `fsm_mode = "final"`.
 - Improved validation, error reporting and workflow execution.
-- Updated `llm-tool-cli` to 0.3.14.
+- Updated `llm-tool-cli` to 0.3.15.

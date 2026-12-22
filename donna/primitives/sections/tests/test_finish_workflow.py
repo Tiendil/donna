@@ -13,6 +13,13 @@ from donna.workspaces.tests import make as workspace_make
 
 
 class TestFinishWorkflowConfig:
+    def test_model_validate__rejects_action_hints(self) -> None:
+        with pytest.raises(ValidationError) as caught:
+            FinishWorkflowConfig.model_validate({"id": "done", "kind": "donna.lib.finish", "hints": ["rules"]})
+
+        [error] = caught.value.errors()
+        assert error["loc"] == ("hints",)
+
     @pytest.mark.parametrize("options", [{}, {"fsm_mode": "final"}])
     def test_model_validate__returns_typed_final_mode(self, options: dict[str, str]) -> None:
         config = FinishWorkflowConfig.model_validate({"id": "done", "kind": "donna.lib.finish", **options})

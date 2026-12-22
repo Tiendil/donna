@@ -2,6 +2,9 @@ from typing import ClassVar
 
 from donna.core import errors as core_errors
 from donna.domain.artifact_ids import ArtifactId
+from donna.domain.python_path import PythonPath
+from donna.machine.errors import ArtifactValidationError
+from donna.machine.templates import DirectiveEffect
 
 
 class InternalError(core_errors.InternalError):
@@ -50,6 +53,24 @@ class TemplateRenderFailed(ArtifactError):
 
 class MarkdownError(EnvironmentError):
     artifact_id: ArtifactId | None = None
+
+
+class MarkdownInvalidDirectiveAnalysis(MarkdownError):
+    code: str = "donna.workspaces.markdown_invalid_directive_analysis"
+    message: str = "Invalid directive analysis in `{error.artifact_id}`. {error.reason}"
+    ways_to_fix: list[str] = ["Use a directive call in the template and leave its analysis marker unchanged."]
+    reason: str
+
+
+class ForbiddenDirectiveEffect(ArtifactValidationError):
+    code: str = "donna.workspaces.forbidden_directive_effect"
+    message: str = (
+        "Section `{error.section_id}` of kind `{error.section_kind}` does not allow "
+        "directives with the `{error.effect}` effect."
+    )
+    ways_to_fix: list[str] = ["Move transition directives to the body of a `donna.lib.request_action` section."]
+    section_kind: PythonPath
+    effect: DirectiveEffect
 
 
 class TemplateDirectiveError(EnvironmentError):
