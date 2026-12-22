@@ -22,4 +22,4 @@
 - Fixed error reporting for malformed section configuration. Donna now identifies the workflow file, section and reason.
 - Fixed `donna.lib.finish` rejecting an explicit `fsm_mode = "final"`.
 - Improved validation, error reporting and workflow execution.
-- Updated `llm-tool-cli` to 0.3.12.
+- Updated `llm-tool-cli` to 0.3.13.

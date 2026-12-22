@@ -279,7 +279,7 @@ kind = "donna.lib.request_action"
                 assert workspace_config.config.get() == previous
 
     @pytest.mark.parametrize("protocol", ["human", "llm", "automation"])
-    @pytest.mark.parametrize("command, code", [("list", "config_unreadable"), ("init", "config_already_exists")])
+    @pytest.mark.parametrize("command, code", [("list", "config_not_found"), ("init", "config_already_exists")])
     def test_config_path__directory_is_checked_by_configuration_operation(
         self, tmp_path: pathlib.Path, protocol: str, command: str, code: str
     ) -> None:
@@ -327,14 +327,14 @@ kind = "donna.lib.request_action"
             assert result.exit_code == 2
             assert not result.stderr
             record = helpers.json_lines(result.stdout)[0]
-            assert record["code"] == "config_unreadable"
+            assert record["code"] == "config_not_found"
             assert record["path"] == str(tmp_path / name)
 
         result = helpers.invoke(["list"])
 
         assert result.exit_code == 0
         assert not result.stderr
-        assert "config_unreadable" not in result.stdout
+        assert "config_not_found" not in result.stdout
 
     def test_protocol_defaults__are_selected_for_each_invocation(self) -> None:
         invocations = [
@@ -385,7 +385,7 @@ kind = "donna.lib.request_action"
             (b"version = ", "config_invalid_toml"),
             (b"\xff", "config_invalid_encoding"),
             (b"version = 2\nunknown = true", "config_validation_failed"),
-            (None, "config_unreadable"),
+            (None, "config_not_found"),
         ],
     )
     def test_shared_config_errors__emit_shared_automation_records(
@@ -398,6 +398,7 @@ kind = "donna.lib.request_action"
         result = helpers.invoke(["--config", str(config_path), "-p", "automation", "list"])
 
         assert result.exit_code == 2
+        assert not project_config.is_set()
         assert not result.stderr
         records = helpers.json_lines(result.stdout)
         assert len(records) == 1
