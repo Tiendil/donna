@@ -42,7 +42,13 @@ The following modules are its direct children.
 
 ### Entity references
 
-To avoid stale references, code SHOULD store the ID of an independently managed entity for later lookup.
+Code SHOULD pass and store references to entities by ID whenever possible.
+
+The session state owns its tasks and stores them directly.
+A change that sets a task variable stores the task ID so the machine can find the task in the current session state.
+
+A validator can accept a rendered section directly when it needs to check that exact rendering.
+Looking up the section by ID could return a different rendering.
 
 ## Roles
 

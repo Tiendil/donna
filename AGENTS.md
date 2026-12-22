@@ -714,8 +714,10 @@ A module MAY expose a public interface before it has production callers if a cur
 
 ### Default values
 
-Parameters and fields SHOULD require explicit values unless the contract defines what omission means.
-Only the layer that defines that meaning SHOULD supply the default.
+Function parameters, method parameters and data fields SHOULD require explicit values.
+A default SHOULD be provided only when omission has a defined meaning in the interface's contract.
+Defaults SHOULD NOT be introduced solely to simplify construction, shorten calls or reduce changes to existing callers.
+When several layers pass the same value, the default SHOULD be defined only at the boundary that owns its meaning.
 
 ### Visibility
 
@@ -889,7 +891,13 @@ The following modules are its direct children.
 
 ### Entity references
 
-To avoid stale references, code SHOULD store the ID of an independently managed entity for later lookup.
+Code SHOULD pass and store references to entities by ID whenever possible.
+
+The session state owns its tasks and stores them directly.
+A change that sets a task variable stores the task ID so the machine can find the task in the current session state.
+
+A validator can accept a rendered section directly when it needs to check that exact rendering.
+Looking up the section by ID could return a different rendering.
 
 ## Roles
 
