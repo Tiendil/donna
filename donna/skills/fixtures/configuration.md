@@ -46,7 +46,7 @@ Top-level fields:
 
 - `version`: optional integer, currently `1`.
 - `session_dir`: optional relative path to Donna's session directory.
-- `max_workflow_depth` limits the number of unfinished workflows in a session.
+- `max_workflow_depth` limits unfinished workflows per session. Use a positive integer (default `32`).
 - `workflow_dirs`: optional list of relative directories scanned for `.donna.md` workflow artifacts.
 - `template_dirs` sets the optional search path for Jinja templates.
 - `defaults`: optional fallback config for Markdown artifact sections.
@@ -69,17 +69,6 @@ Fields:
 The path is resolved from the Donna project root.
 
 Use a directory ignored by version control unless the project intentionally tracks session artifacts.
-
-## Workflow Depth
-
-Set `max_workflow_depth` to a positive integer at the top level of `donna.toml`. The default is `32`.
-
-```toml
-max_workflow_depth = 2
-```
-
-This allows a parent and one child. The limit applies to both `run` and `donna.lib.run_workflow`, even when they start the same workflow file again.
-Lowering the limit to `1` still lets the child and parent finish.
 
 ## Workflow Directories
 
@@ -138,7 +127,7 @@ Primitive is a Python object that is used to interpret the content of an artifac
 Read `donna -p llm skill workflows` for a deeper explanation.
 
 Explicit section config always wins over these defaults.
-Both explicit and inherited kinds must support the section's heading level.
+The section kind must support its heading level.
 
 Most projects should not change `defaults`. Change these fields only when a project intentionally uses custom Donna primitives or a different artifact convention.
 
@@ -168,7 +157,7 @@ Common whole-argument placeholders:
 - `{timestamp}`: ISO-8601 record timestamp.
 - `{actor_id}`: actor that created the record.
 - `{message}`: journal message.
-- `{current_task_id}` identifies the task for this event, if any. For action completion, Donna uses the task that issued the request, even when that task is suspended.
+- `{current_task_id}` identifies the task for the event. For action completion, this is the task that issued the request.
 - `{current_work_unit_id}`: current work unit id, if any.
 - `{current_operation_id}`: current operation artifact section id, if any.
 

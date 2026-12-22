@@ -108,154 +108,104 @@ donna -p llm complete-action-request AR-12-m @/.session/donna/workflow.donna.md:
 
 ### Workflow Execution
 
-Before starting a workflow, use `describe` to check its startup inputs, declared outputs and run command.
-This reads the selected workflow without starting it or changing the session.
+Use `describe` to see the workflow's inputs, outputs and run command without changing the session.
 
 ```bash
-donna -p llm describe @/workflows/inputs.donna.md
+donna -p llm --config /project/donna.toml describe @/workflows/summarize.donna.md
 ```
 
-Human and LLM output includes a `run` command even for a workflow with no inputs.
-For example, a workflow with a required string `x`, an optional integer `y` and a declared output `z` could show this command.
+This is the full LLM output for the example in `donna -p llm skill workflows`. The timestamp and cell id vary.
+
+````text
+2026-12-22T10:50:47.868771+00:00 [-] <agent> [-] [-] Describe workflow `@/workflows/summarize.donna.md`
+--DONNA-CELL R3jffrjTTT2IG2K7vFMSXA BEGIN--
+kind=workflow_description
+media_type=text/markdown
+artifact_id=@/workflows/summarize.donna.md
+artifact_kind=donna.lib.workflow
+artifact_title=Summarize
+
+## Run command
+
+Replace each typed placeholder with a value. Keep each assignment as one shell argument.
+Remove the brackets around optional arguments you supply. Omit unused arguments and any trailing backslash.
 
 ```text
-donna -p llm --config /project/donna.toml run @/workflows/inputs.donna.md \
-    --var 'x=<string>' \
-    [--var 'y=<integer>']
+donna -p llm --config /project/donna.toml run @/workflows/summarize.donna.md \
+    --var 'draft=<string>' \
+    [--var 'limit=<integer>']
 
 # Inputs
-#   x  <string>   [required]
-#       Text to check.
-#   y  <integer>  [default: 1]
-#       Number of attempts.
+#   draft  <string>   [required]
+#       Text to summarize.
+#   limit  <integer>  [default: 50]
+#       Maximum words in the summary.
 
 # Outputs
-#   z  <string>
-#       Check summary.
+#   summary  <string>
+#       The agent's summary.
 ```
+--DONNA-CELL R3jffrjTTT2IG2K7vFMSXA END--
+````
 
-In both startup and action completion commands, replace each typed placeholder with a value.
-Keep each `NAME=VALUE` assignment as one shell argument.
-Supply every input marked `[required]`. Remove the brackets around optional arguments you supply.
-To keep a default, omit the entire bracketed argument and remove any trailing backslash.
-
-For example, this command supplies both inputs.
+Follow the same instructions for `run` and `complete-action-request`. Here the caller supplies the required draft and lowers the word limit to 10.
 
 ```bash
-donna -p llm --config /project/donna.toml run @/workflows/inputs.donna.md --var 'x=one = two' --var y=42
+donna -p llm --config /project/donna.toml run @/workflows/summarize.donna.md --var 'draft=The tests passed.' --var limit=10
 ```
 
-Donna splits at the first `=`, so `x` receives `one = two`. Use `--var x=` for an empty string.
-
-In automation output, `describe` keeps the workflow summary in `content`. The `inputs` and `outputs` arrays follow the order of the corresponding lists in the workflow contract.
-Each entry gives its `name`, `type` and any declared `description`. Only optional inputs have a `default`, expressed as text.
+Omitting an optional input uses the value marked `[default: …]` or keeps the workflow value marked `[current: …]`.
+Passing `--var draft=` sets an empty string. Donna splits the assignment at the first `=`.
 Pass only startup inputs to `run`.
 
-`run` validates the workflow, the workflows it calls and all supplied inputs before starting it in the current session.
-If startup validation fails, Donna leaves existing work unchanged. Correct the workflow or the assignments and retry `run`.
-`continue` advances work that was already queued.
+If startup validation fails, correct the inputs or workflow and repeat `run`.
+Once started, Donna runs until it finishes, fails or requests an action. Some operations may take time because they run scripts, validators, formatters, tests, or other tools. Wait for the command to finish and read all emitted cells before deciding what to do next.
 
-Once the workflow starts, Donna executes operations until it needs agent work, finishes, or reports an error. Some operations may take time because they run scripts, validators, formatters, tests, or other tools. Wait for the command to finish and read all emitted cells before deciding what to do next.
-
-When Donna emits an action request, perform the requested work. Choose one destination that matches the result.
-In human and LLM output, the completion block gives one command for each destination. Each command already includes the request id and the full destination id.
-For example, a destination with a required string `x` and an optional integer `y` might have this template.
-
-```text
-### next_step
-
-donna -p llm --config /project/donna.toml complete-action-request AR-12-m @/workflows/example.donna.md:next_step \
-    --var 'x=<string>' \
-    [--var 'y=<integer>']
-
-# Inputs
-#   x  <string>   [required]
-#       Explain the result.
-#   y  <integer>  [default: 1]
-#       Number of attempts.
-```
-
-Fill in the command for the chosen destination just as you would for `run`.
+When Donna requests an action, do the work and choose the completion command that matches the result.
+Keep the request id and destination as printed. This example passes the summary to `finish`.
 
 ```bash
-donna -p llm --config /project/donna.toml complete-action-request AR-12-m @/workflows/example.donna.md:next_step --var 'x=one = two' --var y=42
+donna -p llm --config /project/donna.toml complete-action-request AR-12-m @/workflows/summarize.donna.md:finish --var 'summary=Tests passed.'
 ```
 
-`[current: VALUE]` means omission keeps the workflow's current value. `[default: VALUE]` means omission uses the local default for this visit.
-If Donna rejects the assignments, correct them and retry the same request id.
-
-In automation output, read the request's `transitions` array in order. Each entry gives the full `next_operation` and its `inputs`.
-Pass `action_request_id` and the selected `next_operation` to `complete-action-request`. The record's `id` identifies the output cell.
-Each input gives its `name`, `type` and any declared `description`. An optional input also includes `default`, the text Donna uses on omission. An empty string counts as a value.
-
-On acceptance, `complete-action-request` removes the request and queues the selected operation with its inputs for the workflow that issued it.
-If that workflow is active, Donna continues immediately. It may finish the workflow, emit another action request, or run more deterministic operations before returning.
-If the operation fails, use `donna -p llm continue` to retry it with the saved values. The request remains complete.
+If Donna rejects the inputs, correct them and resubmit the same request.
+Once Donna accepts the request, it queues the chosen operation and continues if the workflow is active. It may finish the workflow, emit another action request, or run more deterministic operations before returning.
+If that operation fails, [retry it with `continue`](#continue-workflow).
 
 ### Workflow Results
 
-Read the output of the command that finishes the workflow. It can be `run`, `complete-action-request` or `continue`.
-If you started the workflow with `run` and `describe` listed outputs, Donna returns their final values in a separate `workflow_result` cell after the finish message.
-For example, the workflow above could return `z (string) = "All checks passed"`.
-Donna quotes strings so you can see empty strings, surrounding spaces and line breaks.
+If `describe` lists outputs, the command that finishes the workflow started with `run` returns them in a `workflow_result` cell.
+In this example, the result is `summary (string) = "Tests passed."`.
 
-In automation output, look for `"type":"workflow_result"`. Read the names in `output_order` and look up each name in `outputs`.
-For example, `outputs.z` could be `{"type":"string","value":"All checks passed"}`. The `value` field is text even for numbers.
-
-If an output is missing or has the wrong type, Donna keeps `finish` queued and returns no partial result.
-Retry with the same global options. For example, this command supplies `z` without repeating earlier operations in that workflow or reopening a completed request.
+Check for remaining tasks after the workflow finishes.
 
 ```bash
-donna -p llm --config /project/donna.toml continue --var 'z=All checks passed'
+donna -p llm status
 ```
 
-Workflows without declared outputs finish with a message alone. Use `donna -p llm status` to check for remaining tasks.
 When the workflow is finished, report the result to the developer before starting unrelated work.
 
 ### Nested Workflows
 
-Only one workflow runs at a time. Starting a child workflow suspends its parent until the child finishes.
-The `tasks` count in `status` includes the active workflow and all suspended parents.
+Starting a child suspends its parent. Only the newest unfinished workflow is active.
+`status` counts both active and suspended workflows in `tasks`.
 
 #### Automatic calls
 
-`donna.lib.run_workflow` starts the child automatically with the parent's selected values and the child's remaining defaults.
-If the call fails because a source has no value, the parent stays active. Retry with the parent's variable name.
-For example, if the parent supplies a string `y` to child input `x`, use `donna -p llm continue --var y=draft`.
-
-Once the child starts, handle any action requests from the child as usual.
-Donna queues the parent's next operation only after the child finishes successfully.
-While the child waits for an action, `status` can show `tasks=2`, `queued_work_units=0` and `pending_action_requests=1`.
-Donna shows the child's messages and checks its declared outputs without emitting a `workflow_result` cell for the child.
-When the child finishes, Donna copies the outputs selected by the parent and runs the parent's next operation in the same command.
-If the child's `finish` fails, the parent keeps its previous values.
-To [retry a missing output](#workflow-results), use the child's output name in `donna -p llm continue --var NAME=VALUE`.
-If the parent's next operation fails, `continue` retries that operation with the returned values and skips the completed child.
-If the call exceeds the project's depth limit, the parent stays at `run_workflow`. Once the limit permits the call, retry with `donna -p llm continue`.
+`donna.lib.run_workflow` starts a child automatically. Handle its requests as usual. Donna passes the selected outputs directly to the parent and resumes it without a separate child result cell.
 
 #### Starting a child with `run`
 
-Keep the parent's request id when starting a child, especially when both runs use the same workflow file.
-`donna -p llm details` lists pending requests from oldest to newest.
-When the active workflow is waiting for an action, its request appears last. Earlier requests belong to suspended parents.
-When `failed_operation_id` is present, all pending requests belong to suspended parents.
+If a request asks you to start a child with `run`, keep the parent request id. Record the child's result before completing the parent request. The parent's variables stay unchanged until you assign them.
 
-If another `run` would exceed the project's depth limit, Donna rejects it and leaves the session unchanged.
-Once the limit allows the requested workflow, repeat the original `run` command. The rejected start queues no work for `continue`.
+`donna -p llm details` lists pending requests oldest first. Completing a suspended parent's request queues its next operation until the child finishes. A previously failed parent operation still needs a separate `continue` once the parent is active.
 
-If you have finished the work for a suspended request, you can report completion while the child is active.
-Donna applies the assignments to the parent, saves its next operation and returns the session details without running any operation or retrying a failed child script.
-When the child finishes, Donna automatically runs the operation you selected for the parent. This can run a script.
+### Automation Fields
 
-If you started the child after a parent operation failed, finishing the child leaves that operation waiting.
-Even if `continue` finished the child, retrying the parent requires a separate `donna -p llm continue` with the parent active.
-
-If you need the child's result, leave the parent request pending until you have recorded that result.
-If a queued parent operation fails in the same command that finishes the child, Donna discards the buffered child result. The child stays finished.
-For example, if the parent asks you to run a check in a child workflow, start the child with `donna -p llm run ...`.
-When the child finishes, record its result and use it to choose the parent's next operation.
-If both workflows return outputs in the same command, the child's result comes first.
-Starting a child with `run` leaves the parent's variables unchanged.
+- `describe` returns the summary in `content` and ordered `inputs` and `outputs` arrays.
+- For an action request, choose an entry in `transitions`. Use the request's `action_request_id` and the entry's `next_operation` and `inputs`. The record's `id` identifies the cell.
+- Each variable has a `name`, `type` and optional `description`. Only optional inputs have a `default`, the text used on omission.
+- For `workflow_result`, read names from `output_order` and look up each `type` and text `value` in `outputs`.
 
 ### Start Workflow
 
@@ -281,13 +231,13 @@ List available workflows if you have not been given a specific workflow to run:
 donna -p llm list
 ```
 
-Inspect the selected workflow, even when you already know its id.
+Inspect the selected workflow.
 
 ```bash
-donna -p llm describe @/workflows/example.donna.md
+donna -p llm describe @/workflows/summarize.donna.md
 ```
 
-Fill in the printed `run` command and follow the [workflow execution instructions](#workflow-execution).
+Fill in the printed `run` command as shown in [Workflow Execution](#workflow-execution).
 
 ### Continue Workflow
 
@@ -299,27 +249,21 @@ Inspect the current session:
 donna -p llm status
 ```
 
-Check `can_continue` before using `continue`. The `queued_work_units` count includes operations queued on suspended workflows.
-When `can_continue=False`, `continue` has no work to run. If `pending_action_requests` is greater than zero, use `donna -p llm details` to see the requests.
-When `can_continue=True`, `donna -p llm continue` runs the active workflow's queued work.
-If `status` or `details` shows `failed_operation_id`, `continue` retries that operation with its saved values.
-Check what a failed script already did before retrying it. Running it again can repeat its external effects.
+If `can_continue=False`, check pending requests with `donna -p llm details`. Queued work may belong to a suspended workflow.
+If `can_continue=True`, advance the active workflow.
 
 ```bash
 donna -p llm continue
 ```
 
-Use `continue --var` only when `failed_operation_id` is present.
-Check the workflow's H1 and the failed operation's H2 for `[vars.NAME]` declarations.
-You can set any of those variables, including ones outside `contract.inputs`. At workflow entry, only H1 variables are available.
-For example, if the workflow declares an integer `x` and the failed operation declares a string `y`, you can retry with both values.
+When `failed_operation_id` appears, `continue` retries that operation with its saved values. Check for side effects before repeating a script.
+Only on retry can you change variables declared by the workflow or failed operation, including those outside `contract.inputs`.
 
 ```bash
-donna -p llm continue --var x=42 --var 'y=ready for review'
+donna -p llm continue --var limit=20
 ```
 
-Donna checks each name and type before saving any changes. If it rejects an assignment, it skips the retry and leaves the session unchanged.
-Omitted variables stay unchanged. If execution fails again, Donna keeps the accepted values and waits for another `continue`.
+Donna saves all valid assignments together before retrying and keeps them even if the retry fails. If any assignment is invalid, nothing changes.
 
 Strictly follow every instruction Donna gives you after that. If Donna finishes the workflow or tells you to report back, do so before doing anything else.
 
@@ -358,11 +302,6 @@ All workflow execution happens in the active session. Session state and session-
 
 Donna automatically creates empty session state when a session-aware command needs it and no session state exists.
 
-When loading a session, `status`, `details`, `run`, `continue` and `complete-action-request` check every pending action request against its workflow.
-All destinations must be valid, even when you choose a different one.
-If a workflow, operation or destination is missing, Donna reports the first affected request before changing the session or running operations.
-Restore or fix the workflow, then use `donna -p llm details` to check the pending requests.
-
 Create a fresh session:
 
 ```bash
@@ -377,7 +316,7 @@ Show concise session status, including whether Donna is idle, has queued work un
 donna -p llm status
 ```
 
-Show detailed session state and pending action requests. Donna preserves the original instructions and reads the current workflow to describe each request's choices.
+Show pending requests with their original instructions and current completion commands.
 
 ```bash
 donna -p llm details
@@ -402,7 +341,7 @@ donna -p llm complete-action-request AR-12-m @/.session/donna/workflow.donna.md:
 ```
 
 The first argument is the action request id. The second argument is an artifact section id in `artifact:section` form.
-Use the command for your chosen transition and fill in its inputs as described in [Workflow Execution](#workflow-execution).
+Fill in the inputs as shown in [Workflow Execution](#workflow-execution).
 
 ## Workflow Commands
 
@@ -414,7 +353,7 @@ List available workflows and their summaries:
 donna -p llm list
 ```
 
-Check the selected workflow's startup inputs, declared outputs and run command.
+Inspect a workflow's inputs, outputs and run command.
 
 ```bash
 donna -p llm describe @/workflows/polish.donna.md
@@ -476,6 +415,5 @@ Donna writes results, journal records, errors and warnings to stdout. Warnings a
 
 In LLM and automation output, error cells contain `type = error`, a diagnostic `code`, context fields, and the formatted message in `content`. Human output shows the message and corrective guidance first, followed by diagnostic fields. Read the message and any corrective guidance before continuing.
 
-Success exits with `0`. Explicit invalid arguments, such as malformed or duplicate `--var` assignments, use `1`.
-Configuration errors use `2`. Other environment errors use `3`, including workflow validation failures and missing, unexpected or incorrectly typed workflow or operation inputs.
+Success exits with `0`. Invalid arguments such as duplicate `--var` names use `1`, configuration errors use `2` and other environment errors, including invalid workflow inputs, use `3`.
 When several errors occur, the highest status wins. Framework argument-parsing errors retain status `2` and may use plain-text stderr diagnostics.

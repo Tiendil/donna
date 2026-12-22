@@ -130,13 +130,13 @@ The workflow is complete. You are a good butler.
 
 How to read workflow's source:
 
-- The H1 section declares `current_time` and supplies the title and summary for `donna list`.
+- The H1 declares `current_time` and gives `donna list` the workflow title and summary.
 - Each H2 section is an operation section. Donna runs operations in the order selected by the workflow state machine.
 - `toml donna` blocks configure section id, type and behavior. Here, the operation types are `donna.lib.run_script`, `donna.lib.request_action`, and `donna.lib.finish`.
-- `Get Current Time` saves the script's standard output in `current_time`. Donna calls `ask_about_tea()` on success or `finish()` on failure.
+- `Get Current Time` saves stdout in `current_time` and calls `ask_about_tea()` on success or `finish()` on failure.
 - `Ask About Tea` is a `request_action` operation. The agent will see a request for action with the rendered current time, the question, and the two allowed transitions: `turn_on_kettle` or `finish`.
 - `donna.lib.task_variable("current_time")` is rendered as the value captured from the script output.
-- `donna.lib.goto(...)` shows the operation id. Donna lists the completion commands below the instructions.
+- `donna.lib.goto(...)` shows the operation id. Completion commands follow the instructions.
 - `Turn On Kettle` is another `request_action` operation. The agent will see the instruction to turn on the kettle and then complete the action request with the `finish` transition.
 - `Finish` is a `finish` operation. The agent will see the final workflow message, and Donna will complete the workflow task.
 
@@ -266,8 +266,6 @@ A coding agent can help create or adapt workflow files after the project layout 
 
 The session directory stores Donna runtime state. Workflow directories are scanned recursively for `.donna.md` files; missing workflow directories are ignored.
 
-`max_workflow_depth` limits the number of unfinished workflows per session. The default is 32.
-
 Detailed configuration behavior is specified in [./specs/behavior/config.md](./specs/behavior/config.md). Command behavior is specified in [./specs/behavior/cli.md](./specs/behavior/cli.md).
 
 Project agent instructions can include a short Donna rule like this:
@@ -298,7 +296,7 @@ List discovered workflow artifacts:
 donna list
 ```
 
-Check a workflow's inputs, outputs and run command without starting it.
+Inspect a workflow's inputs, outputs and run command.
 
 ```bash
 donna describe @/workflows/polish.donna.md
@@ -332,8 +330,7 @@ Start a workflow in the current session:
 donna run @/workflows/polish.donna.md
 ```
 
-Pass each input with `--var NAME=VALUE`. You can omit inputs that have defaults.
-The command that finishes the workflow returns its declared outputs.
+Pass inputs with `--var NAME=VALUE`. Donna returns declared outputs when the workflow finishes.
 
 Inspect the current session:
 
@@ -347,8 +344,8 @@ Continue queued workflow execution:
 donna continue
 ```
 
-If `donna status` shows `failed_operation_id`, `donna continue` retries that operation with its saved values. Use `donna continue --var NAME=VALUE` to correct a value.
-Check what a failed script already did before running it again.
+If `donna status` shows `failed_operation_id`, `donna continue` retries that operation. Use `--var NAME=VALUE` to correct a value.
+Check for side effects before retrying a script.
 
 Complete an action request with the id and next operation printed by Donna:
 
@@ -356,8 +353,7 @@ Complete an action request with the id and next operation printed by Donna:
 donna complete-action-request AR-11-l @/workflows/examples/time_to_drink_tea.donna.md:finish
 ```
 
-Use `donna details` to see pending requests and their completion commands.
-Replace input placeholders with values. Omit optional arguments or remove their square brackets.
+Use `donna details` to see pending requests. Choose one completion command and fill in its inputs.
 
 Read the built-in usage documentation:
 
@@ -404,9 +400,9 @@ Common built-in operation kinds:
 - `donna.lib.output` prints information and continues.
 - `donna.lib.finish` finishes the workflow task.
 
-Automatic transitions use quoted calls. For example, `on_failure = "fix(problem=stderr)"` passes the script's error output to the `problem` input of `fix`.
+Automatic calls can pass values. For example, `on_failure = "fix(problem=stderr)"` sends script errors to the `problem` input of `fix`.
 
-In workflow text, use `donna.lib.goto(...)` for action choices, `donna.lib.task_variable(...)` for workflow or local values, and `donna.lib.path(...)` for project paths.
+Use `donna.lib.goto(...)` for action choices, `donna.lib.task_variable(...)` for values and `donna.lib.path(...)` for project paths.
 See `donna skill templates` for Jinja filters and reusable templates.
 
 ## Specifications

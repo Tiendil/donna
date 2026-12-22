@@ -72,38 +72,27 @@ kind = "donna.lib.finish"
 Report the review results.
 ````
 
-`import` makes the library's macros available under a name such as `review`. To call one macro by name, use `{% from "review/steps.jinja" import request_review with context %}`. Use `with context` when an imported macro calls a Donna directive or reads caller variables. In this example, `goto` renders the local id `finish` in the instructions and a transition marker during analysis.
+`import` makes the library's macros available under a name such as `review`. To call one macro by name, use `{% from "review/steps.jinja" import request_review with context %}`. Use `with context` when an imported macro calls a Donna directive or reads caller variables.
 
 Place calls that generate operations at the top Markdown level after the workflow's H1. Give each call a distinct ID. Keep generated headings, IDs, kinds, and transitions consistent across view, execute, and analysis renders. Use runtime values for operation text that can vary during execution.
 
 ## Format Values With Filters
 
-Use Jinja filters to format values without changing the saved variables. For example, if a script saved JSON text in `report`, put this expression on its own line to show the report as a YAML code block.
+Filters run left to right and leave saved values unchanged. This expression displays a JSON report as a YAML code block.
 
 ```jinja
 {{ donna.lib.task_variable("report") | parse("json") | render("yaml") | quote("md_fence", "yaml") }}
 ```
 
-Donna checks the format names during preview and validation. These filters pass a `task_variable` placeholder through the chain unchanged so Donna can identify the reference. Other Jinja expressions, such as indexing a parsed value, can lose the placeholder.
+- `parse(format)` reads text and `render(format)` writes it. Both support `"json"`, `"yaml"` and `"toml"`. TOML needs a mapping with string keys and cannot represent `null`.
+- `quote("shell")` produces one POSIX shell argument. `quote("toml")` produces a TOML string.
+- `quote("md_code")` and `quote("md_fence", "text")` choose backticks for inline code and code blocks. The fence language is optional.
+- `escape("regex")`, `escape("markdown")` and `escape("html")` escape literal text for each format.
+- `strftime("%Y-%m-%d")` formats a date or datetime.
+- `encode(format)` and `decode(format)` convert UTF-8 text to and from `"base64"`, `"hex"` or a single `"url"` component.
 
-Donna renders the whole workflow on each visit. Filters run left to right on available values, even in other operations. Use distinct local names for values that need incompatible formats. If only successful runs produce JSON, use `on_success = "show_report(report=stdout)"` on the script and declare `report` as a local string input of `show_report`.
-
-- Use `quote("shell")` for one POSIX shell argument or `quote("toml")` for a TOML string literal. Both supply their own quoting.
-- Use `quote("md_code")` for inline code or `quote("md_fence")` for a code block. Both choose delimiters that accommodate backticks in the text. A fence accepts an optional language such as `"yaml"`.
-- Use `escape("regex")` for literal text in a regular expression, `escape("markdown")` to backslash-escape Markdown punctuation, or `escape("html")` for HTML. Bare `escape` and `e` keep Jinja's HTML escaping.
-- Use `parse(format)` to read text into a Jinja value and `render(format)` to write a value as text. Both accept `"json"`, `"yaml"` and `"toml"`. TOML output requires a mapping with string keys and cannot represent JSON `null`.
-- Use `strftime("%Y-%m-%d")` to format a `date` or `datetime` with a Python date format.
-- Use `encode(format)` and `decode(format)` for UTF-8 text with `"base64"`, `"hex"` or `"url"`. URL encoding treats the value as one component. For example, `a b/+` becomes `a%20b%2F%2B`. Decoding leaves a literal `+` unchanged.
-
-This command passes a label containing spaces as one argument.
-
-```jinja
-printf '%s\n' {{ donna.lib.task_variable("label") | quote("shell") }}
-```
-
-In a `run_script` operation, Donna checks direct `task_variable` references in the `donna script` block just as it does in the surrounding text.
-If `label` is declared but has no value, Donna stops before launching the script. Use `donna -p llm continue --var 'label=ready for review'` to retry.
-These checks exclude configuration blocks. To pass values without inserting them into script source, use `arguments` or `env = { LABEL = "label" }`. See `donna -p llm skill workflows`.
+Donna renders the whole workflow on each visit. Pass JSON to a local `report` input on success and give error text a different name.
+For passing values to scripts through `arguments` or `env`, see `donna -p llm skill workflows`.
 
 ## Organize Template Libraries
 
