@@ -44,7 +44,6 @@ from donna.primitives.sections.run_script import (
     RunScriptReservedStreamName,
     RunScriptUnassignedInput,
     RunScriptUndeclaredInput,
-    ScriptArgument,
     ScriptStream,
 )
 from donna.primitives.tests import make
@@ -194,22 +193,18 @@ def execute_transfer(
         return RunScript().execute_section(task, unit, artifact, script.id)
 
 
-class TestScriptArgument:
-    @pytest.mark.parametrize("option", ["label", "-", "--", "---label", "-a ", "--a\tb", "--a=b", "--a\0b"])
-    def test_validate_option__rejects_invalid_option(self, option: str) -> None:
-        with pytest.raises(pydantic.ValidationError) as raised:
-            ScriptArgument(variable_name=VariableName("x"), option=option)
-
-        assert raised.value.errors()[0]["loc"] == ("option",)
-
-
-class TestExpandArgument:
-    @pytest.mark.parametrize("argument", [42, {}, {"-a": "x"}, "x -> label", "x -> --a -> --b", "-> --a", "x ->"])
+class TestParseArgument:
+    @pytest.mark.parametrize(
+        "argument",
+        [42, {"-a": "x"}, "bad\0value", "$", "$1", "$bad name", "$ x", "$x ", "$$x", "${x}", "$x -> --label"],
+    )
     def test_rejects_malformed_argument_at_its_index(self, argument: object) -> None:
         with pytest.raises(pydantic.ValidationError) as raised:
-            RunScriptConfig.model_validate({"id": "start", "kind": "donna.lib.run_script", "arguments": [argument]})
+            RunScriptConfig.model_validate(
+                {"id": "start", "kind": "donna.lib.run_script", "arguments": ["--label", argument]}
+            )
 
-        assert raised.value.errors()[0]["loc"][:2] == ("arguments", 0)
+        assert raised.value.errors()[0]["loc"] == ("arguments", 1)
 
 
 class TestValidateEnvironmentName:
@@ -240,20 +235,19 @@ class TestRunScriptConfig:
             script_transition("on_exit.-2", "interrupted"),
         ]
 
-    @pytest.mark.parametrize(
-        ("field", "bindings"),
-        [("arguments", ["bad name"]), ("arguments", ["a b -> -a"]), ("env", {"A": "bad name"})],
-    )
-    def test_model_validate__rejects_invalid_source_names(self, field: str, bindings: object) -> None:
+    @pytest.mark.parametrize("source", ["bad name", "$x"])
+    def test_model_validate__requires_bare_variable_names_in_env(self, source: str) -> None:
         with pytest.raises(pydantic.ValidationError) as raised:
-            RunScriptConfig.model_validate({"id": "start", "kind": "donna.lib.run_script", field: bindings})
+            RunScriptConfig.model_validate({"id": "start", "kind": "donna.lib.run_script", "env": {"A": source}})
 
-        assert raised.value.errors()[0]["loc"][0] == field
+        assert raised.value.errors()[0]["loc"] == ("env", "A")
 
 
 class TestRunScriptMeta:
-    def test_bind_inputs__preserves_order_and_reuses_sources_across_options_and_environment(self) -> None:
-        artifact = input_artifact(arguments=["x", "empty -> --label", "x -> --label"], env={"LABEL": "x", "COPY": "x"})
+    def test_bind_inputs__preserves_order_and_reuses_sources_across_arguments_and_environment(self) -> None:
+        artifact = input_artifact(
+            arguments=["$x", "--label", "$empty", "--label", "$x"], env={"LABEL": "x", "COPY": "x"}
+        )
         meta = artifact.get_section(make.section_id("start")).unwrap().meta
         assert isinstance(meta, RunScriptMeta)
 
@@ -264,13 +258,13 @@ class TestRunScriptMeta:
 
     def test_input_sources__keeps_locations_for_repeated_sources(self) -> None:
         name = VariableName("x")
-        artifact = input_artifact(arguments=["x -> -x", "x"], env={"X": "x"})
+        artifact = input_artifact(arguments=["x", "$x", "-x", "$x"], env={"X": "x"})
         meta = artifact.get_section(make.section_id("start")).unwrap().meta
         assert isinstance(meta, RunScriptMeta)
 
         assert list(meta.input_sources()) == [
-            ("arguments[0]", name),
             ("arguments[1]", name),
+            ("arguments[3]", name),
             ("env.X", name),
         ]
 
@@ -309,20 +303,20 @@ class TestRunScriptMeta:
 
 class TestScriptInputs:
     def test_uses_current_values_only_for_bound_variables(self) -> None:
-        artifact = input_artifact(arguments=["empty"], env={"LABEL": "empty"})
+        artifact = input_artifact(arguments=["x", "$empty"], env={"LABEL": "empty"})
         section = artifact.get_section(make.section_id("start")).unwrap()
 
         result = run_script._script_inputs(section, machine_make.variables(empty="replacement", x="unused\0"))
 
-        assert result.unwrap() == (["replacement"], {"LABEL": "replacement"})
+        assert result.unwrap() == (["x", "replacement"], {"LABEL": "replacement"})
 
 
 class TestRunScript:
     @pytest.mark.parametrize(
         ("bindings", "field", "name"),
         [
-            ({"arguments": ["x", "missing"]}, "arguments[1]", "missing"),
-            ({"arguments": ["stdout -> --text"]}, "arguments[0]", "stdout"),
+            ({"arguments": ["$x", "--label", "$missing-1.0"]}, "arguments[2]", "missing-1.0"),
+            ({"arguments": ["--text", "$stdout"]}, "arguments[1]", "stdout"),
             ({"env": {"LABEL": "stderr"}}, "env.LABEL", "stderr"),
         ],
     )
@@ -344,9 +338,10 @@ class TestRunScript:
     ) -> None:
         mocker.patch.dict(os.environ, {"INHERIT": "unchanged", "LABEL": "parent", "EMPTY": "parent"})
         text = " a b '\" $HOME $(echo value) * \n"
+        literals = ["x", " $x ", "x -> --label", "--text=$x", r"\$x", "", "--"]
         task = machine_make.task().replace(variables=machine_make.variables(x=text))
         artifact = input_artifact(
-            arguments=["x", "when -> --label", "empty", "x -> --label", "when -> -t"],
+            arguments=["$x", "--label", "$when", *literals, "$empty", "--label", "$x", "-t", "$when"],
             env={"LABEL": "x", "EMPTY": "empty"},
         )
 
@@ -354,7 +349,7 @@ class TestRunScript:
 
         when = "1970-01-01T00:00:00.500000+00:00"
         assert json.loads((tmp_path / "received").read_bytes()) == [
-            [text, "--label", when, "", "--label", text, "-t", when],
+            [text, "--label", when, *literals, "", "--label", text, "-t", when],
             "unchanged",
             text,
             "",
@@ -364,7 +359,7 @@ class TestRunScript:
     @pytest.mark.parametrize(
         ("bindings", "field"),
         [
-            ({"arguments": ["when", "x -> -x"]}, "arguments[1]"),
+            ({"arguments": ["$when", "-x", "$x"]}, "arguments[2]"),
             ({"env": {"LABEL": "x"}}, "env.LABEL"),
         ],
     )

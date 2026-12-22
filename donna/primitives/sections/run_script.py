@@ -177,23 +177,25 @@ class RunScriptExecutionFailed(core_errors.EnvironmentError):
     reason: str
 
 
-class ScriptArgument(BaseEntity):
-    variable_name: VariableName
-    option: str | None = None
-
-    @pydantic.field_validator("option")
-    @classmethod
-    def validate_option(cls, option: str | None) -> str | None:
-        if option is not None and not re.fullmatch(r"--?[^-\s=\x00][^\s=\x00]*", option):
-            raise ValueError("Start an option with one or two hyphens and a name without whitespace, '=' or NUL.")
-        return option
+class VariableArgument(BaseEntity):
+    name: VariableName
 
 
-def _expand_argument(value: object) -> object:
-    if not isinstance(value, str) or value.count("->") > 1:
-        raise ValueError("Use a variable name or 'variable -> --option'.")
-    name, arrow, option = value.partition("->")
-    return {"variable_name": name.strip(), "option": option.strip() if arrow else None}
+type ScriptArgument = VariableArgument | str
+
+
+def _parse_argument(value: object) -> ScriptArgument:
+    if not isinstance(value, str):
+        raise ValueError("A script argument must be a string.")
+    if "\x00" in value:
+        raise ValueError("A script argument cannot contain NUL.")
+    if not value.startswith("$"):
+        return value
+
+    name = value[1:]
+    if not VariableName.validate(name):
+        raise ValueError("An argument starting with '$' must name one variable, for example '$draft'.")
+    return VariableArgument(name=VariableName(name))
 
 
 def _validate_environment_name(name: str) -> str:
@@ -207,7 +209,7 @@ type ScriptInputs = tuple[list[str], dict[str, str]]
 
 
 class RunScriptConfig(OperationConfig):
-    arguments: list[Annotated[ScriptArgument, pydantic.BeforeValidator(_expand_argument)]] = pydantic.Field(
+    arguments: list[Annotated[ScriptArgument, pydantic.BeforeValidator(_parse_argument)]] = pydantic.Field(
         default_factory=list
     )
     env: dict[EnvironmentName, VariableName] = pydantic.Field(default_factory=dict)
@@ -251,24 +253,24 @@ class RunScriptMeta(OperationMeta):
         VariableName(stream.value): StringType.name for stream in ScriptStream
     }
     script: str | None = None
-    arguments_from: list[ScriptArgument] = pydantic.Field(default_factory=list)
+    arguments: list[ScriptArgument] = pydantic.Field(default_factory=list)
     environment_from: dict[EnvironmentName, VariableName] = pydantic.Field(default_factory=dict)
     outputs_from: dict[VariableName, ScriptStream] = pydantic.Field(default_factory=dict)
     timeout: int = 60
 
     def input_sources(self) -> Iterator[tuple[str, VariableName]]:
-        for index, argument in enumerate(self.arguments_from):
-            yield f"arguments[{index}]", argument.variable_name
+        for index, argument in enumerate(self.arguments):
+            if isinstance(argument, VariableArgument):
+                yield f"arguments[{index}]", argument.name
         for key, name in self.environment_from.items():
             yield f"env.{key}", name
 
     def bind_inputs(self, values: Mapping[VariableName, str]) -> ScriptInputs:
         """Build arguments and environment overrides from the formatted text of all input sources."""
-        arguments = []
-        for argument in self.arguments_from:
-            if argument.option is not None:
-                arguments.append(argument.option)
-            arguments.append(values[argument.variable_name])
+        arguments = [
+            values[argument.name] if isinstance(argument, VariableArgument) else argument
+            for argument in self.arguments
+        ]
         environment = {key: values[name] for key, name in self.environment_from.items()}
         return arguments, environment
 
@@ -315,7 +317,7 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
                 referenced_variables=collector.names(),
                 allowed_transitions=run_config.build_transitions(artifact_id).unwrap(),
                 script=script,
-                arguments_from=run_config.arguments,
+                arguments=run_config.arguments,
                 environment_from=run_config.env,
                 outputs_from=run_config.capture,
                 timeout=run_config.timeout,

@@ -68,7 +68,7 @@ type = "string"
 ```toml donna
 id = "start"
 kind = "donna.lib.run_script"
-arguments = ["x", "y -> --label"]
+arguments = ["$x", "--label", "$y"]
 env = { LABEL = "y" }
 on_success = "finish()"
 on_failure = "finish()"
@@ -97,6 +97,7 @@ Done.
         [error] = _session_cells(failed.stdout)
         assert error["code"] == "donna.workflows.run_script_unassigned_input"
         assert error["section_id"] == "start"
+        assert error["field"] == "arguments[2]"
         assert error["variable_name"] == "y"
         assert not attempts.exists()
 

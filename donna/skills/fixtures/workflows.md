@@ -24,7 +24,9 @@ Relative and absolute paths are accepted by Donna CLI commands when they resolve
 
 ## File Shape
 
-Use one H1 for the workflow and an H2 for each operation or note.
+Use one H1 section to define the workflow's properties.
+The heading gives the workflow its title. The body can include a summary and a configuration block.
+Give each operation or note its own H2 section.
 
 ## IDs
 
@@ -342,9 +344,13 @@ Pass workflow or local values to the script with `arguments` and `env`.
 For example, a script can use the draft and word limit from [Workflow Section](#workflow-section).
 
 ```toml
-arguments = ["draft", "limit -> --words"]
+arguments = ["$draft", "--words", "$limit"]
 env = { WORD_LIMIT = "limit" }
 ```
+
+Donna passes each item in `arguments` as one argument, even if it contains spaces.
+An item starting with `$` must name a variable, as in `$draft`. Donna passes other strings literally.
+In `env`, use the variable name without `$`.
 
 With the default limit, `"$1"` holds the draft, `"$2"` is `--words` and both `"$3"` and `"$WORD_LIMIT"` are `50`.
 The script inherits the rest of the environment.
