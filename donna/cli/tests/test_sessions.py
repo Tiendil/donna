@@ -823,7 +823,7 @@ Child finished.
         self, tmp_path: pathlib.Path, caller: pathlib.Path
     ) -> None:
         config = tmp_path / "donna.toml"
-        config.write_text("max_workflow_depth = 1\n", encoding="utf-8")
+        config.write_text("version = 2\nmax_workflow_depth = 1\n", encoding="utf-8")
         options = ["--config", str(config), "-p", "automation"]
         helpers.write_workflow(tmp_path, path="workflows/child.donna.md")
 
@@ -840,7 +840,7 @@ Child finished.
         assert queued["visit"]["operation_id"] == "@/workflows/nested/parent.donna.md:call"
         assert queued["awaiting_retry"]
 
-        config.write_text("max_workflow_depth = 2\n", encoding="utf-8")
+        config.write_text("version = 2\nmax_workflow_depth = 2\n", encoding="utf-8")
         retried = helpers.invoke([*options, "continue"])
 
         assert retried.exit_code == 0, retried.exception
@@ -899,7 +899,7 @@ next = "finish()"
         self, tmp_path: pathlib.Path, caller: pathlib.Path, target: str
     ) -> None:
         config = tmp_path / "donna.toml"
-        config.write_text("max_workflow_depth = 2\n", encoding="utf-8")
+        config.write_text("version = 2\nmax_workflow_depth = 2\n", encoding="utf-8")
         options = ["--config", str(config), "-p", "automation"]
         source = caller.read_text(encoding="utf-8").replace("../child.donna.md", target)
         (tmp_path / "workflows/child.donna.md").write_text(source, encoding="utf-8")
@@ -1030,7 +1030,7 @@ kind = "donna.lib.finish"
         self, tmp_path: pathlib.Path, input_workflow: pathlib.Path, protocol: str
     ) -> None:
         config = tmp_path / "donna.toml"
-        config.write_text("max_workflow_depth = 2\n", encoding="utf-8")
+        config.write_text("version = 2\nmax_workflow_depth = 2\n", encoding="utf-8")
         options = ["--config", str(config), "-p", protocol]
         run = [*options, "run", str(input_workflow), "--var", "x=example"]
         for _ in range(2):
@@ -2096,7 +2096,7 @@ inputs = ["result", "suffix"]
         self, tmp_path: pathlib.Path, options: list[str], nested_requests: tuple[str, str]
     ) -> None:
         parent, child = nested_requests
-        (tmp_path / "donna.toml").write_text("max_workflow_depth = 1\n", encoding="utf-8")
+        (tmp_path / "donna.toml").write_text("version = 2\nmax_workflow_depth = 1\n", encoding="utf-8")
         finish = "@/workflows/retry.donna.md:finish"
 
         for request_id, remaining in ((child, 1), (parent, 0)):

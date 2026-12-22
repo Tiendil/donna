@@ -423,7 +423,7 @@ class TestMutableState:
         before = state.freeze()
         primary = make.artifact_section(primary=True, meta=WorkflowMeta())
         services = MachineServices(artifact=make.artifact([primary]), state=before)
-        config = workspace_config.Config(max_workflow_depth=WorkflowDepth(limit))
+        config = workspace_config.Config(version=2, max_workflow_depth=WorkflowDepth(limit))
 
         with services_scope(services), workspace_config.config.scope(config):
             [error] = state.start_workflow(make.PRIMARY_OPERATION_ID, {}, return_to=ReturnToCli()).unwrap_err()

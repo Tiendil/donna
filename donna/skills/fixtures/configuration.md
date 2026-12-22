@@ -12,23 +12,21 @@ The directory containing the active configuration file is the project root.
 
 ## Configuration version
 
-Donna supports configuration format version `1`. The `donna -p llm version` command reports the installed Donna release, which is versioned separately.
+Donna supports configuration format version `2`. The `donna -p llm version` command reports the installed Donna release, which is versioned separately.
 Before upgrading an existing configuration, run `donna -p llm skill migrations`.
 
 A minimal TOML file can specify just the version.
 
 ```toml
-version = 1
+version = 2
 ```
-
-If `version` is omitted, Donna treats the configuration as schema version `1`.
 
 ## Starter configuration
 
 `donna init` writes these settings along with commented examples of optional settings.
 
 ```toml
-version = 1
+version = 2
 
 session_dir = ".session/donna"
 
@@ -44,7 +42,7 @@ workflow_dirs = [
 
 Top-level fields:
 
-- `version`: optional integer, currently `1`.
+- `version` is required and must be the integer `2`.
 - `session_dir`: optional relative path to Donna's session directory.
 - `max_workflow_depth` limits unfinished workflows per session. Use a positive integer (default `32`).
 - `workflow_dirs`: optional list of relative directories scanned for `.donna.md` workflow artifacts.

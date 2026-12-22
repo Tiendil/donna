@@ -35,7 +35,7 @@ def write_config(project_dir: pathlib.Path, *, workflow_dirs: list[str] | None =
     workflow_dirs = workflow_dirs or ["workflows"]
     config_path = project_dir / "donna.toml"
     workflow_dirs_text = ", ".join(f'"{path}"' for path in workflow_dirs)
-    config_path.write_text(f"version = 1\nworkflow_dirs = [{workflow_dirs_text}]\n", encoding="utf-8")
+    config_path.write_text(f"version = 2\nworkflow_dirs = [{workflow_dirs_text}]\n", encoding="utf-8")
     return config_path
 
 

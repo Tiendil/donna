@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -8,9 +9,10 @@ from donna.skills.entities import SkillDocument
 
 
 class TestSkill:
-    def test_migrations_available_when_config_version_is_unsupported(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("config", ["", 'version = 1\ndefaults.primary_section_id = "1-review"', "version = 3"])
+    def test_migrations_available_for_missing_or_unsupported_config_version(self, tmp_path: Path, config: str) -> None:
         config_path = tmp_path / "donna.toml"
-        config_path.write_text("version = 2", encoding="utf-8")
+        config_path.write_text(config, encoding="utf-8")
         options = ["--config", str(config_path), "-p", "automation"]
 
         failure = helpers.invoke([*options, "list"])
@@ -30,17 +32,31 @@ class TestSkill:
         [record] = helpers.json_lines(result.stdout)
         assert record["type"] == "skill"
         assert record["document"] == "migrations"
-        assert "version = 1" in str(record["content"])
-        assert config_path.read_text(encoding="utf-8") == "version = 2"
+        assert "donna -p llm skill migration-1-to-2" in str(record["content"])
 
-    def test_default_protocol_with_explicit_document_and_missing_config(self, tmp_path: Path) -> None:
-        result = helpers.invoke(["--config", str(tmp_path / "missing.toml"), "skill", "configuration"])
+        step = helpers.invoke([*options, "skill", "migration-1-to-2"])
+
+        assert step.exit_code == 0
+        assert not step.stderr
+        [guide] = helpers.json_lines(step.stdout)
+        assert guide["document"] == "migration-1-to-2"
+        assert "version = 1" in str(guide["content"])
+        assert "version = 2" in str(guide["content"])
+        assert config_path.read_text(encoding="utf-8") == config
+        assert not (tmp_path / ".session").exists()
+
+    @pytest.mark.parametrize("document", ["configuration", "migrations", "migration-1-to-2"])
+    def test_default_protocol_with_explicit_document_and_missing_config(self, tmp_path: Path, document: str) -> None:
+        config_path = tmp_path / "missing.toml"
+        result = helpers.invoke(["--config", str(config_path), "skill", document])
 
         assert result.exit_code == 0
         assert not result.stderr
         assert result.stdout.startswith("--DONNA-CELL ")
-        assert "document=configuration\n" in result.stdout
-        assert "# `donna` Configuration" in result.stdout
+        assert f"document={document}\n" in result.stdout
+        subject = document.partition("-")[0].title()
+        assert re.search(rf"^# `donna` {subject}\b", result.stdout, re.MULTILINE)
+        assert not config_path.exists()
 
     @pytest.mark.parametrize("protocol", ["human", "llm", "automation"])
     @pytest.mark.parametrize("content", [None, b"\xff"])
@@ -97,7 +113,8 @@ class TestSkill:
         assert records[0]["document"] == document.value
         content = records[0]["content"]
         assert isinstance(content, str)
-        assert content.startswith(f"# `donna` {document.value.title()}")
+        subject = document.value.partition("-")[0].title()
+        assert re.match(rf"# `donna` {subject}\b", content)
 
     def test_unknown_document_fails_as_invalid_cli_argument(self) -> None:
         result = helpers.invoke(["skill", "missing"])

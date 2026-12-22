@@ -46,10 +46,11 @@ Only these top-level fields MAY appear; unknown fields MUST fail:
 - `defaults` — Artifact-section fallbacks.
 - `journal` — External forwarding.
 
-Donna MUST support only version `1` and use it when `version` is omitted.
-Supplied values and their diagnostics MUST follow the library’s *Version* contract.
+Donna MUST require the top-level `version` field to be the integer `2`.
+Version validation and diagnostics MUST follow the library’s *Version* contract.
+For migration, an unversioned configuration accepted by Donna 0.5.4 counts as version `1`.
 
-**Example:** A minimal configuration is `version = 1`.
+**Example:** A minimal configuration is `version = 2`.
 
 ## Session directory
 
@@ -128,7 +129,7 @@ cmd = ["./bin/journal-tool.sh", "record", "{timestamp}", "{actor_id}", "{current
 
 The [init command](cli.md#donna-init-command) MUST create a valid TOML file containing the following settings and examples.
 
-- version `1`.
+- version `2`.
 - `session_dir = ".session/donna"`.
 - `workflow_dirs = ["./workflows", "./.session/donna"]`.
 - a commented `template_dirs` example.

@@ -320,6 +320,7 @@ The command MUST follow the Skill command contract in `specs/behavior/cli.md` in
 - `configuration`: configuration.
 - `initialization`: project initialization.
 - `migrations` — Configuration version identification and migration guidance.
+- `migration-1-to-2` — Migration from configuration version 1 to 2.
 - `workflows`: authoring/execution.
 - `templates` — Reusable workflow template libraries.
 

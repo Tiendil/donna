@@ -65,7 +65,8 @@ class TestArtifactIsInWorkflowDirs:
 
 class TestArtifactIsVisibleInWorkspace:
     def test_uses_configured_workflow_dirs(self, mocker: MockerFixture) -> None:
-        with workspace_config.config.scope(Config(workflow_dirs=[RelativeProjectPath(pathlib.Path("workflows"))])):
+        config = Config(version=2, workflow_dirs=[RelativeProjectPath(pathlib.Path("workflows"))])
+        with workspace_config.config.scope(config):
 
             assert artifacts._artifact_is_visible_in_workspace(make.ARTIFACT_ID)
 
@@ -162,7 +163,7 @@ class TestWalkFilesystem:
 
 class TestListArtifactIds:
     def test_list_artifact_ids__deduplicates_discovered_artifacts(self, mocker: MockerFixture) -> None:
-        config = Config(workflow_dirs=[RelativeProjectPath(pathlib.Path("workflows"))])
+        config = Config(version=2, workflow_dirs=[RelativeProjectPath(pathlib.Path("workflows"))])
         with workspace_config.config.scope(config):
             mocker.patch.object(
                 artifacts,
@@ -177,7 +178,7 @@ class TestListArtifactIds:
 
     def test_propagates_directory_read_failure(self, mocker: MockerFixture, tmp_path: pathlib.Path) -> None:
         (tmp_path / "workflows").mkdir()
-        with workspace_config.config.scope(Config()):
+        with workspace_config.config.scope(Config(version=2)):
             cause = PermissionError("cannot list directory")
             mocker.patch.object(pathlib.Path, "iterdir", side_effect=cause)
 
@@ -309,7 +310,8 @@ class TestFetchRawArtifact:
         path = tmp_path / "workflows" / "test.donna.md"
         path.parent.mkdir()
         path.write_text("content", encoding="utf-8")
-        with workspace_config.config.scope(Config(workflow_dirs=[RelativeProjectPath(pathlib.Path("workflows"))])):
+        config = Config(version=2, workflow_dirs=[RelativeProjectPath(pathlib.Path("workflows"))])
+        with workspace_config.config.scope(config):
 
             result = artifacts.fetch_raw_artifact(make.ARTIFACT_ID)
 
@@ -319,7 +321,8 @@ class TestFetchRawArtifact:
     def test_fetch_raw_artifact__rejects_artifacts_outside_workflow_dirs(
         self, mocker: MockerFixture, tmp_path: pathlib.Path
     ) -> None:
-        with workspace_config.config.scope(Config(workflow_dirs=[RelativeProjectPath(pathlib.Path("other"))])):
+        config = Config(version=2, workflow_dirs=[RelativeProjectPath(pathlib.Path("other"))])
+        with workspace_config.config.scope(config):
 
             result = artifacts.fetch_raw_artifact(make.ARTIFACT_ID)
 
@@ -372,7 +375,8 @@ kind = "donna.lib.finish"
 ```
 """
 
-        with workspace_config.config.scope(Config(template_dirs=[RelativeProjectPath(pathlib.Path("templates"))])):
+        config = Config(version=2, template_dirs=[RelativeProjectPath(pathlib.Path("templates"))])
+        with workspace_config.config.scope(config):
             artifact = artifacts.render_markdown_artifact(make.ARTIFACT_ID, source, RENDER_CONTEXT_VIEW).unwrap()
 
         operation = artifact.get_section(SectionId("decide")).unwrap()
@@ -383,7 +387,8 @@ kind = "donna.lib.finish"
 
     def test_render_markdown_artifact__uses_workspace_defaults(self, mocker: MockerFixture) -> None:
         expected_artifact = Artifact(id=make.ARTIFACT_ID, sections=[])
-        with workspace_config.config.scope(Config()):
+        config = Config.model_validate({"version": 2, "defaults": {"primary_section_id": "_1-review"}})
+        with workspace_config.config.scope(config):
             construct = mocker.patch(
                 "donna.workspaces.markdown_parser.construct_artifact_from_bytes",
                 return_value=Ok(expected_artifact),
@@ -397,9 +402,9 @@ kind = "donna.lib.finish"
                 make.ARTIFACT_ID,
                 b"# Workflow",
                 RENDER_CONTEXT_VIEW,
-                default_section_kind=Config().defaults.tail_section_kind,
-                default_primary_section_kind=Config().defaults.primary_section_kind,
-                default_primary_section_id=Config().defaults.primary_section_id,
+                default_section_kind=config.defaults.tail_section_kind,
+                default_primary_section_kind=config.defaults.primary_section_kind,
+                default_primary_section_id=SectionId("_1-review"),
             )
 
 

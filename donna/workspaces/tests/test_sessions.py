@@ -17,9 +17,10 @@ from donna.workspaces.files import FileFingerprint
 
 @contextmanager
 def _session_globals(tmp_path: pathlib.Path) -> Iterator[None]:
+    config = Config(version=2, session_dir=RelativeProjectPath(pathlib.Path(".session/donna")))
     with (
         project_config.scope(ProjectConfig(config_path=ProjectConfigPath(tmp_path / "donna.toml"))),
-        workspace_config.config.scope(Config(session_dir=RelativeProjectPath(pathlib.Path(".session/donna")))),
+        workspace_config.config.scope(config),
     ):
         yield
 

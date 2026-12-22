@@ -24,6 +24,7 @@ class TestDefaultsConfig:
             {"tail_section_kind": "not a python path"},
             {"primary_section_kind": "not a python path"},
             {"primary_section_id": "---"},
+            {"primary_section_id": "1-review"},
         ],
     )
     def test_validation__rejects_invalid_defaults(self, data: dict[str, str]) -> None:
@@ -41,29 +42,33 @@ class TestDefaultWorkflowDirs:
 
 class TestConfig:
     def test_defaults__match_configuration_spec(self) -> None:
-        config = Config()
+        config = Config(version=2)
 
-        assert config.version == 1
         assert config.session_dir == pathlib.Path(".session/donna")
         assert config.workflow_dirs == [pathlib.Path("workflows"), pathlib.Path(".session/donna")]
         assert config.template_dirs == []
         assert config.max_workflow_depth == 32
         assert config.journal == JournalConfig()
 
+    @pytest.mark.parametrize("version", [True, 2.0, "2"])
+    def test_validation__rejects_non_integer_versions(self, version: object) -> None:
+        with pytest.raises(pydantic.ValidationError):
+            Config.model_validate({"version": version})
+
     def test_validation__accepts_minimum_workflow_depth(self) -> None:
-        assert Config.model_validate({"max_workflow_depth": 1}).max_workflow_depth == 1
+        assert Config.model_validate({"version": 2, "max_workflow_depth": 1}).max_workflow_depth == 1
 
     @pytest.mark.parametrize("depth", [0, -1, True, 2.0, 1.5, "2"])
     def test_validation__requires_a_positive_integer_for_workflow_depth(self, depth: object) -> None:
         with pytest.raises(pydantic.ValidationError) as caught:
-            Config.model_validate({"max_workflow_depth": depth})
+            Config.model_validate({"version": 2, "max_workflow_depth": depth})
 
         [error] = caught.value.errors()
         assert error["loc"] == ("max_workflow_depth",)
 
     @pytest.mark.parametrize("field", ["workflow_dirs", "template_dirs"])
     def test_validate_project_dirs__deduplicates_preserving_order(self, field: str) -> None:
-        config = Config.model_validate({field: ["first", "./first", "second"]})
+        config = Config.model_validate({"version": 2, field: ["first", "./first", "second"]})
 
         assert getattr(config, field) == [pathlib.Path("first"), pathlib.Path("second")]
 
@@ -73,7 +78,7 @@ class TestConfig:
         data = {field: value if field == "session_dir" else [value]}
 
         with pytest.raises(pydantic.ValidationError):
-            Config.model_validate(data)
+            Config.model_validate({"version": 2, **data})
 
     @pytest.mark.parametrize("field", ["session_dir", "workflow_dirs", "template_dirs"])
     def test_validation__rejects_parent_directory_references(self, field: str) -> None:
@@ -81,7 +86,7 @@ class TestConfig:
         data = {field: value if field == "session_dir" else [value]}
 
         with pytest.raises(pydantic.ValidationError):
-            Config.model_validate(data)
+            Config.model_validate({"version": 2, **data})
 
     @pytest.mark.parametrize(
         "data",
@@ -93,10 +98,10 @@ class TestConfig:
     )
     def test_validation__rejects_unknown_fields(self, data: dict[str, object]) -> None:
         with pytest.raises(pydantic.ValidationError):
-            Config.model_validate(data)
+            Config.model_validate({"version": 2, **data})
 
     @pytest.mark.parametrize("field", ["workflow_dirs", "template_dirs"])
     def test_model_dump__serializes_project_dirs_as_project_relative_strings(self, field: str) -> None:
-        config = Config.model_validate({field: ["first", "second"]})
+        config = Config.model_validate({"version": 2, field: ["first", "second"]})
 
         assert config.model_dump(mode="json")[field] == ["./first", "./second"]

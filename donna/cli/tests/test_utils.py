@@ -258,13 +258,13 @@ kind = "donna.lib.request_action"
         mocker.patch("donna.context.artifacts.ArtifactsCache.list", side_effect=observe)
         outer = runtime_config.get()
         outer_project = ProjectConfig(config_path=ProjectConfigPath(tmp_path / "outer.toml"))
-        previous = workspace_config.Config()
+        previous = workspace_config.Config(version=2)
         with project_config.scope(outer_project), workspace_config.config.scope(previous):
             for name, protocol in [("first", Protocol.llm), ("second", Protocol.automation)]:
                 root = tmp_path / name
                 root.mkdir()
                 config_path = root / "custom.toml"
-                config_path.write_text(f'session_dir = "{name}"\nworkflow_dirs = []\n', encoding="utf-8")
+                config_path.write_text(f'version = 2\nsession_dir = "{name}"\nworkflow_dirs = []\n', encoding="utf-8")
 
                 cache_dir = root / "cache"
                 result = helpers.invoke(
@@ -384,7 +384,7 @@ kind = "donna.lib.request_action"
         [
             (b"version = ", "config_invalid_toml"),
             (b"\xff", "config_invalid_encoding"),
-            (b"unknown = true", "config_validation_failed"),
+            (b"version = 2\nunknown = true", "config_validation_failed"),
             (None, "config_unreadable"),
         ],
     )

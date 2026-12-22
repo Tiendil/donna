@@ -63,7 +63,8 @@ not_directive = object()
 def template_directory(tmp_path: Path) -> Iterator[Path]:
     directory = tmp_path / "templates"
     directory.mkdir()
-    with workspace_config.config.scope(workspace_config.Config.model_validate({"template_dirs": ["./templates"]})):
+    config = workspace_config.Config.model_validate({"version": 2, "template_dirs": ["./templates"]})
+    with workspace_config.config.scope(config):
         yield directory
 
 
@@ -257,7 +258,7 @@ class TestProjectTemplateLoader:
             '{% extends "@/shared/detail.txt" %}{% block origin %}Project{% endblock %}', encoding="utf-8"
         )
         source = '{% set topic = "café" %}{% include "body.md" %}\n' '{% include "@/shared/detail.txt" %}'
-        config = workspace_config.Config.model_validate({"template_dirs": ["./project", "./shared"]})
+        config = workspace_config.Config.model_validate({"version": 2, "template_dirs": ["./project", "./shared"]})
 
         with workspace_config.config.scope(config):
             result = render(make.ARTIFACT_ID, source, RENDER_CONTEXT_VIEW)
@@ -280,7 +281,7 @@ class TestProjectTemplateLoader:
         (tmp_path / "fragment.md").write_text("Project fragment", encoding="utf-8")
         (tmp_path / "templates").mkdir()
         (tmp_path / "templates" / "fragment.md").write_text("Search directory fragment", encoding="utf-8")
-        config = workspace_config.Config.model_validate({"template_dirs": template_dirs})
+        config = workspace_config.Config.model_validate({"version": 2, "template_dirs": template_dirs})
 
         with workspace_config.config.scope(config):
             result = render(make.ARTIFACT_ID, '{% include "@/fragment.md" %}', RENDER_CONTEXT_VIEW)

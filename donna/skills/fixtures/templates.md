@@ -7,7 +7,7 @@ Donna renders workflow Markdown with Jinja before it parses sections and transit
 Set `template_dirs` in `donna.toml`. Each directory is relative to the Donna project root, which is the directory containing the active configuration file.
 
 ```toml
-version = 1
+version = 2
 template_dirs = ["./templates/project", "./templates/shared"]
 ```
 

@@ -3,7 +3,8 @@ from __future__ import annotations
 from typing import Literal
 
 import pydantic
-from llm_tool_cli.config.fields import ConfigVersion, SessionDir
+from llm_tool_cli.config import BaseConfig
+from llm_tool_cli.config.fields import SessionDir
 from llm_tool_cli.core.context import ContextValue
 from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.output.journal import JournalConfig
@@ -29,8 +30,7 @@ def _default_workflow_dirs() -> list[RelativeProjectPath]:
     ]
 
 
-class Config(BaseEntity):
-    version: ConfigVersion[Literal[1]] = 1
+class Config(BaseConfig[Literal[2]]):
     session_dir: SessionDir = RelativeProjectPath(DONNA_DEFAULT_SESSION_DIR)
     max_workflow_depth: WorkflowDepth = WorkflowDepth(32)
     defaults: DefaultsConfig = pydantic.Field(default_factory=DefaultsConfig)
