@@ -111,7 +111,7 @@ donna -p llm complete-action-request AR-12-m @/.session/donna/workflow.donna.md:
 Use `describe` to see the workflow's inputs, outputs and run command without changing the session.
 
 ```bash
-donna -p llm --config /project/donna.toml describe @/workflows/summarize.donna.md
+donna -p llm describe @/workflows/summarize.donna.md
 ```
 
 This is the full LLM output for the example in `donna -p llm skill workflows`. The timestamp and cell id vary.
@@ -151,7 +151,7 @@ donna -p llm --config /project/donna.toml run @/workflows/summarize.donna.md \
 Follow the same instructions for `run` and `complete-action-request`. Here the caller supplies the required draft and lowers the word limit to 10.
 
 ```bash
-donna -p llm --config /project/donna.toml run @/workflows/summarize.donna.md --var 'draft=The tests passed.' --var limit=10
+donna -p llm run @/workflows/summarize.donna.md --var 'draft=The tests passed.' --var limit=10
 ```
 
 Omitting an optional input uses the value marked `[default: …]` or keeps the workflow value marked `[current: …]`.
@@ -165,7 +165,7 @@ When Donna requests an action, do the work and choose the completion command tha
 Keep the request id and destination as printed. This example passes the summary to `finish`.
 
 ```bash
-donna -p llm --config /project/donna.toml complete-action-request AR-12-m @/workflows/summarize.donna.md:finish --var 'summary=Tests passed.'
+donna -p llm complete-action-request AR-12-m @/workflows/summarize.donna.md:finish --var 'summary=Tests passed.'
 ```
 
 If Donna rejects the inputs, correct them and resubmit the same request.
@@ -177,7 +177,8 @@ If that operation fails, [retry it with `continue`](#continue-workflow).
 If `describe` lists outputs, the command that finishes the workflow started with `run` returns them in a `workflow_result` cell.
 In this example, the result is `summary (string) = "Tests passed."`.
 
-Check for remaining tasks after the workflow finishes.
+After the workflow finishes, check the session status. If `tasks=0`, the session is idle.
+Otherwise, follow [Continue Workflow](#continue-workflow) to handle pending action requests or run queued work.
 
 ```bash
 donna -p llm status
