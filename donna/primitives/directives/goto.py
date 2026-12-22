@@ -1,8 +1,10 @@
+from typing import cast
+
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 
 from donna.core import errors as core_errors
 from donna.domain.ids import SectionId
-from donna.machine.templates import Directive, PreparedDirectiveResult
+from donna.machine.templates import Directive, DirectiveAnalysis, PreparedDirectiveResult
 from donna.machine.templates_context import DirectiveContext
 
 
@@ -33,3 +35,6 @@ class GoTo(Directive):
 
     def render_view(self, context: DirectiveContext, *argv: object) -> Result[object]:
         return Ok(argv[0])
+
+    def render_analyze(self, context: DirectiveContext, *argv: object) -> Result[DirectiveAnalysis]:
+        return Ok(DirectiveAnalysis(transitions=[cast(SectionId, argv[0])]))

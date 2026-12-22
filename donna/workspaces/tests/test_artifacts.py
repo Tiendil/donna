@@ -382,7 +382,7 @@ kind = "donna.lib.finish"
         operation = artifact.get_section(SectionId("decide")).unwrap()
         assert isinstance(operation.meta, OperationMeta)
         assert operation.meta.allowed_transitions == [
-            Transition(destination_id=SectionId("finish"), field="goto", inputs_from=None)
+            Transition(destination_id=SectionId("finish"), field="transitions", inputs_from=None)
         ]
 
     def test_render_markdown_artifact__uses_workspace_defaults(self, mocker: MockerFixture) -> None:

@@ -33,7 +33,7 @@ from donna.machine.operations import (
 )
 from donna.machine.state_transitions import prepare_transition
 from donna.machine.tasks import VariableValues
-from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
 from donna.workspaces import markdown
 
 if TYPE_CHECKING:
@@ -303,18 +303,12 @@ class RunScript(MarkdownTailSectionMixin, OperationKind):
         if script is None:
             return Err([RunScriptMissingScriptBlock(artifact_id=artifact_id, section_id=run_config.id)])
 
-        collector = TaskVariableCollector.from_tokens(*source.analysis_source.tokens)
-
-        analysis_script = source.analysis_source.script().unwrap()
-        if analysis_script is not None:
-            collector.push_texts(analysis_script)
-
         return Ok(
             RunScriptMeta(
                 fsm_mode=run_config.fsm_mode,
                 vars=run_config.vars,
                 inputs=run_config.contract.inputs,
-                referenced_variables=collector.names(),
+                referenced_variables=markdown.variable_references(*source.analysis.body, *source.analysis.script),
                 allowed_transitions=run_config.build_transitions(artifact_id).unwrap(),
                 script=script,
                 arguments=run_config.arguments,

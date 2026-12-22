@@ -5,8 +5,9 @@ from llm_tool_cli.config.project import project_config
 from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.core.errors import error_scope
 from llm_tool_cli.core.result import Ok, Result, unwrap_to_error
+from llm_tool_cli.protocol.logic_cells.base import LogicCell
 
-from donna.domain.artifact_ids import ArtifactSectionId
+from donna.domain.artifact_ids import ArtifactSectionId, split_artifact_section_id
 from donna.domain.internal_ids import ActionRequestId, TaskId
 from donna.machine.caches import caches
 from donna.machine.operations import resolve_action_destinations
@@ -35,13 +36,22 @@ class ActionRequest(BaseEntity):
         )
 
     @unwrap_to_error
-    def to_cell(self) -> Result[ActionRequestCell]:
-        """Project a pending request from the current saved session using its issuing task.
+    def to_cells(self) -> Result[list[LogicCell]]:
+        """Project the issuing operation's supplementary cells and the saved request.
 
         Bind the machine caches and project configuration before calling this method.
         """
         assert self.id is not None
-        task = caches.get().state.load().unwrap().get_task(self.task_id)
+        services = caches.get()
+        task = services.state.load().unwrap().get_task(self.task_id)
+        parts = split_artifact_section_id(self.operation_id)
+        assert parts is not None
+        artifact = services.artifacts.load_for_view(parts.artifact_id).unwrap()
+        section = artifact.get_section(parts.section_id).unwrap()
+        primitive = services.primitives.resolve(section.kind).unwrap()
+        with error_scope(f"Pending action request {self.id}", environment=True):
+            cells = primitive.supplementary_action_request_cells(task, artifact, section.id, self.id).unwrap()
+
         workflow_vars, destinations = resolve_action_destinations(self.operation_id).unwrap()
         transitions = [
             ActionTransition(
@@ -50,14 +60,13 @@ class ActionRequest(BaseEntity):
             )
             for operation_id, destination in destinations.items()
         ]
-        return Ok(
-            ActionRequestCell(
-                action_request_id=self.id,
-                request=self.request,
-                config_path=project_config.get().config_path,
-                transitions=transitions,
-            )
+        request = ActionRequestCell(
+            action_request_id=self.id,
+            request=self.request,
+            config_path=project_config.get().config_path,
+            transitions=transitions,
         )
+        return Ok([*cells, request])
 
 
 @unwrap_to_error

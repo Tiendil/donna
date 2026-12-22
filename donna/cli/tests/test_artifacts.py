@@ -249,6 +249,22 @@ class TestDescribe:
 
 
 class TestRender:
+    def test_analysis_exposes_directive_data_without_their_runtime_values(self, tmp_path: pathlib.Path) -> None:
+        config = helpers.write_config(tmp_path)
+        workflow = _write_contract_workflow(tmp_path)
+
+        result = helpers.invoke(
+            ["--config", str(config), "-p", "automation", "render", "--mode", "analysis", str(workflow)]
+        )
+
+        assert result.exit_code == 0, result.exception
+        [content] = [
+            cell["content"] for cell in helpers.json_lines(result.stdout) if cell.get("type") == "rendered_artifact"
+        ]
+        assert isinstance(content, str)
+        assert '$$donna {"variable_references":["name"]} donna$$' in content
+        assert '$$donna {"transitions":["finish"]} donna$$' in content
+
     def test_leading_space_selects_the_exact_filename(
         self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -367,7 +383,7 @@ class TestValidate:
         assert error["code"] == "donna.workflows.invalid_transition_destination"
         assert error["artifact_id"] == "@/workflows/test.donna.md"
         assert error["section_id"] == "ask"
-        assert error["field"] == "goto"
+        assert error["field"] == "transitions"
         assert error["destination_id"] == "absent"
 
     @pytest.mark.parametrize("command", ["validate", "run"])

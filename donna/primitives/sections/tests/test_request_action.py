@@ -1,62 +1,23 @@
 import pytest
+from llm_tool_cli.core.errors import EnvironmentError
 from pydantic import ValidationError
 
+from donna.domain.ids import SectionId, VariableName
 from donna.machine.changes import ChangeAddActionRequest
-from donna.machine.operations import FsmMode, OperationMeta, Transition
+from donna.machine.operations import FsmMode, Transition, WorkflowMeta
 from donna.machine.tests import make as machine_make
-from donna.primitives.sections.request_action import RequestAction, RequestActionConfig, TransitionCollector
+from donna.machine.tests.helpers import MachineServices, services_scope
+from donna.primitives.artifacts.workflow import BuiltinWorkflowMeta
+from donna.primitives.sections.hint import HintMeta, InvalidHintReference, UnassignedHintVariable
+from donna.primitives.sections.request_action import (
+    RequestAction,
+    RequestActionConfig,
+    RequestActionMeta,
+    resolve_action_hints,
+)
 from donna.primitives.tests import make
+from donna.protocol import HintCell
 from donna.workspaces.tests import make as workspace_make
-
-
-class TestTransitionCollector:
-    def test_from_tokens__keeps_distinct_destinations_in_first_use_order(self) -> None:
-        source = workspace_make.section_source_from_markdown(
-            "# Workflow\n\nChoose `$$donna goto next donna$$` or $$donna   goto   done   donna$$."
-            "\n\nRepeat $$donna goto next donna$$."
-        )
-
-        collector = TransitionCollector.from_tokens(*source.analysis_source.tokens)
-
-        assert collector.destinations() == [make.section_id("next"), make.section_id("done")]
-
-    def test_from_tokens__reads_fence_info_before_the_code(self) -> None:
-        source = workspace_make.section_source_from_markdown(
-            "# Workflow\n\n```text $$donna goto _first donna$$\n$$donna goto last_ donna$$\n```"
-        )
-
-        collector = TransitionCollector.from_tokens(*source.analysis_source.tokens)
-
-        assert collector.destinations() == [make.section_id("_first"), make.section_id("last_")]
-
-    def test_push_tokens__preserves_order_across_texts_and_tokens(self) -> None:
-        source = workspace_make.section_source_from_markdown("# Workflow\n\n$$donna goto x donna$$")
-        collector = TransitionCollector()
-
-        collector.push_texts("$$donna goto z donna$$", "$$donna goto y donna$$")
-        collector.push_tokens(*source.analysis_source.tokens)
-        collector.push_texts("$$donna goto z donna$$")
-
-        assert collector.destinations() == [make.section_id("z"), make.section_id("y"), make.section_id("x")]
-
-    def test_destinations__empty_inputs(self) -> None:
-        collector = TransitionCollector.from_tokens()
-
-        collector.push_tokens()
-        collector.push_texts()
-
-        assert collector.destinations() == []
-
-    def test_push_texts__ignores_text_without_goto(self) -> None:
-        collector = TransitionCollector()
-
-        collector.push_texts("No choices", "$$donna task_variable x donna$$")
-
-        assert collector.destinations() == []
-
-    def test_push_texts__rejects_invalid_section_id(self) -> None:
-        with pytest.raises(ValueError):
-            TransitionCollector().push_texts("$$donna goto folder/next donna$$")
 
 
 class TestRequestActionConfig:
@@ -69,10 +30,134 @@ class TestRequestActionConfig:
             )
 
 
+class TestResolveActionHints:
+    def test_combines_workflow_and_request_hints_in_section_order(self) -> None:
+        name = VariableName("scope")
+        rules = machine_make.artifact_section(id=SectionId("rules"), meta=HintMeta(referenced_variables=[name]))
+        checks = machine_make.artifact_section(id=SectionId("checks"), meta=HintMeta(referenced_variables=[]))
+        workflow = BuiltinWorkflowMeta(hints=frozenset({rules.id}), vars={name: machine_make.string_config()})
+        request = RequestActionMeta(allowed_transitions=[], hints=frozenset({checks.id}))
+        operation = machine_make.artifact_section(id=SectionId("ask"), meta=request)
+        primary = machine_make.artifact_section(primary=True, meta=workflow)
+        artifact = machine_make.artifact([primary, operation, checks, rules])
+
+        assert resolve_action_hints(artifact, operation, machine_make.variables(scope="")).unwrap() == [checks, rules]
+
+    def test_only_selected_hints_require_assigned_values(self) -> None:
+        name = VariableName("scope")
+        hint = machine_make.artifact_section(id=SectionId("rules"), meta=HintMeta(referenced_variables=[name]))
+        primary = machine_make.artifact_section(
+            primary=True, meta=WorkflowMeta(vars={name: machine_make.string_config()})
+        )
+        request = RequestActionMeta(allowed_transitions=[], hints=frozenset())
+        draft = machine_make.artifact_section(id=SectionId("draft"), meta=request)
+        review = machine_make.artifact_section(
+            id=SectionId("review"), meta=request.replace(hints=frozenset({hint.id}))
+        )
+        artifact = machine_make.artifact([primary, draft, review, hint])
+
+        assert resolve_action_hints(artifact, draft, {}).unwrap() == []
+        assert resolve_action_hints(artifact, review, {}).unwrap_err() == [
+            UnassignedHintVariable(artifact_id=artifact.id, section_id=review.id, hint_id=hint.id, variable_name=name)
+        ]
+
+
 class TestRequestAction:
-    def test_markdown_construct_meta__uses_analysis_markdown_for_allowed_transitions(self) -> None:
+    def test_validate_section__reports_its_own_invalid_reference(self) -> None:
+        primary = machine_make.artifact_section(
+            primary=True, meta=BuiltinWorkflowMeta(hints=frozenset({SectionId("other")}))
+        )
+        operation = machine_make.artifact_section(
+            id=SectionId("ask"),
+            meta=RequestActionMeta(hints=frozenset({SectionId("missing")}), allowed_transitions=[]),
+        )
+        artifact = machine_make.artifact([primary, operation])
+
+        assert RequestAction().validate_section(artifact, operation.id).unwrap_err() == [
+            InvalidHintReference(artifact_id=artifact.id, section_id=operation.id, hint_id=SectionId("missing"))
+        ]
+
+    def test_validate_section__accepts_a_reference_before_the_variable_has_a_value(self) -> None:
+        name = VariableName("scope")
+        primary = machine_make.artifact_section(
+            primary=True, meta=WorkflowMeta(vars={name: machine_make.string_config()})
+        )
+        hint = machine_make.artifact_section(id=SectionId("rules"), meta=HintMeta(referenced_variables=[name]))
+        operation = machine_make.artifact_section(
+            id=SectionId("ask"), meta=RequestActionMeta(hints=frozenset({hint.id}), allowed_transitions=[])
+        )
+        artifact = machine_make.artifact([primary, operation, hint])
+
+        assert RequestAction().validate_section(artifact, operation.id).is_ok()
+
+    def test_supplementary_action_request_cells__uses_current_hint_text_and_identifies_the_request(self) -> None:
+        hint = machine_make.artifact_section(
+            id=SectionId("rules"), meta=HintMeta(referenced_variables=[]), title="Rules", description="Preview."
+        )
+        primary = machine_make.artifact_section(primary=True, meta=BuiltinWorkflowMeta(hints=frozenset({hint.id})))
+        operation = machine_make.artifact_section(
+            id=SectionId("ask"), meta=RequestActionMeta(allowed_transitions=[], hints=frozenset())
+        )
+        view = machine_make.artifact([primary, operation, hint])
+        rendered = machine_make.artifact([primary, operation, hint.replace(description="Check spelling.")])
+
+        with services_scope(MachineServices(artifact=rendered)):
+            cells = (
+                RequestAction()
+                .supplementary_action_request_cells(
+                    machine_make.task(), view, operation.id, machine_make.ACTION_REQUEST_ID
+                )
+                .unwrap()
+            )
+
+        assert cells == [
+            HintCell(
+                artifact_id=rendered.id,
+                hint_id=hint.id,
+                action_request_ids=(machine_make.ACTION_REQUEST_ID,),
+                title="Rules",
+                content="Check spelling.",
+            )
+        ]
+
+    def test_supplementary_action_request_cells__skips_rendering_when_there_are_no_hint_sections(self) -> None:
+        primary = machine_make.artifact_section(primary=True, meta=BuiltinWorkflowMeta(hints=frozenset()))
+        operation = machine_make.artifact_section(
+            id=SectionId("ask"), meta=RequestActionMeta(allowed_transitions=[], hints=frozenset())
+        )
+        artifact = machine_make.artifact([primary, operation])
+
+        with services_scope(MachineServices()):
+            cells = (
+                RequestAction()
+                .supplementary_action_request_cells(
+                    machine_make.task(), artifact, operation.id, machine_make.ACTION_REQUEST_ID
+                )
+                .unwrap()
+            )
+
+        assert cells == []
+
+    def test_supplementary_action_request_cells__propagates_render_failures(self) -> None:
+        primary = machine_make.artifact_section(primary=True, meta=WorkflowMeta())
+        hint = machine_make.artifact_section(id=SectionId("rules"), meta=HintMeta(referenced_variables=[]))
+        operation = machine_make.artifact_section(
+            id=SectionId("ask"), meta=RequestActionMeta(allowed_transitions=[], hints=frozenset({hint.id}))
+        )
+        artifact = machine_make.artifact([primary, operation, hint])
+        failure = EnvironmentError(code="render.unavailable", message="Rendering failed")
+
+        with services_scope(MachineServices(artifact_error=[failure])):
+            result = RequestAction().supplementary_action_request_cells(
+                machine_make.task(), artifact, operation.id, machine_make.ACTION_REQUEST_ID
+            )
+
+        assert result.unwrap_err() == [failure]
+
+    def test_markdown_construct_meta__keeps_transitions_in_first_use_order(self) -> None:
         source = workspace_make.section_source_from_markdown(
-            "# Workflow\n\n## Ask\n\nChoose one.\n\n$$donna goto next donna$$\n",
+            '# Workflow\n\n## Ask\n\nChoose $$donna {"transitions":["next","done"]} donna$$.\n\n'
+            '$$donna {"transitions":["next","other"]} donna$$\n',
             section_index=1,
         )
 
@@ -88,21 +173,28 @@ class TestRequestAction:
 
         assert result.is_ok()
         meta = result.unwrap()
-        assert isinstance(meta, OperationMeta)
+        assert isinstance(meta, RequestActionMeta)
+        assert meta.hints == frozenset()
         assert meta.allowed_transitions == [
-            Transition(destination_id=make.section_id("next"), field="goto", inputs_from=None)
+            Transition(destination_id=make.section_id("next"), field="transitions", inputs_from=None),
+            Transition(destination_id=make.section_id("done"), field="transitions", inputs_from=None),
+            Transition(destination_id=make.section_id("other"), field="transitions", inputs_from=None),
         ]
 
     def test_execute_section__adds_action_request_for_current_operation(self) -> None:
         artifact = machine_make.artifact(
             [
+                machine_make.artifact_section(primary=True, meta=WorkflowMeta()),
                 machine_make.artifact_section(
                     id=make.section_id("start"),
                     kind=make.primitive_kind("donna.primitives.sections.request_action.RequestAction"),
                     title="Ask agent",
                     description="Do the work",
-                    meta=OperationMeta(allowed_transitions=machine_make.goto_transitions(make.section_id("next"))),
-                )
+                    meta=RequestActionMeta(
+                        hints=frozenset(),
+                        allowed_transitions=machine_make.goto_transitions(make.section_id("next")),
+                    ),
+                ),
             ]
         )
 

@@ -3,8 +3,10 @@ from typing import TYPE_CHECKING, ClassVar
 
 from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
+from llm_tool_cli.protocol.logic_cells.base import LogicCell
 
 from donna.domain.ids import SectionId
+from donna.domain.internal_ids import ActionRequestId
 from donna.domain.python_path import PythonPath
 from donna.machine import errors as machine_errors
 from donna.machine.artifacts import ArtifactSectionConfig
@@ -23,6 +25,16 @@ class Primitive(BaseEntity):
 
     def validate_section(self, artifact: "Artifact", section_id: SectionId) -> Result[None]:
         return Ok(None)
+
+    def supplementary_action_request_cells(
+        self, task: "Task", artifact: "Artifact", section_id: SectionId, request_id: ActionRequestId
+    ) -> Result[list[LogicCell]]:
+        """Return cells to display immediately before a saved request from this section.
+
+        The machine supplies the current view of the artifact and the issuing task,
+        even when that task is suspended. Displaying a request must leave state unchanged.
+        """
+        return Ok([])
 
     def execute_section(
         self, task: "Task", unit: "WorkUnit", artifact: "Artifact", section_id: SectionId

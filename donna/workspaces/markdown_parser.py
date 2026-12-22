@@ -11,7 +11,7 @@ from donna.domain.python_path import PythonPath
 from donna.machine import ArtifactRenderContext
 from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig, ArtifactSectionMeta
 from donna.machine.primitives import Primitive, resolve_primitive
-from donna.machine.templates import RenderMode
+from donna.machine.templates import DirectiveEffect, RenderMode
 from donna.workspaces import errors as world_errors
 from donna.workspaces import markdown
 from donna.workspaces.templates import render, render_environment
@@ -29,7 +29,14 @@ class MarkdownSectionConstructor(Protocol):
 
 
 class MarkdownSectionMixin:
+    """Construct a section from rendered Markdown and enforce its directive policy.
+
+    Section kinds allow all effects by default. Declare overrides as a ClassVar
+    on the section kind so Pydantic keeps the policy out of workflow configuration.
+    """
+
     config_class: ClassVar[type[ArtifactSectionConfig]]
+    forbidden_effects: ClassVar[frozenset[DirectiveEffect]] = frozenset()
 
     def markdown_build_title(
         self,
@@ -78,6 +85,8 @@ class MarkdownSectionMixin:
                 ),
             ).unwrap()
 
+        self._validate_directive_effects(artifact_id, source, section_config).unwrap()
+
         title = self.markdown_build_title(
             artifact_id=artifact_id,
             source=source,
@@ -110,6 +119,20 @@ class MarkdownSectionMixin:
             )
         )
 
+    def _validate_directive_effects(
+        self, artifact_id: ArtifactId, source: markdown.SectionSource, config: ArtifactSectionConfig
+    ) -> Result[None]:
+        if not self.forbidden_effects:
+            return Ok(None)
+
+        for analysis in source.analysis.all_directives():
+            for effect in self.forbidden_effects & analysis.effects:
+                error = world_errors.ForbiddenDirectiveEffect(
+                    artifact_id=artifact_id, section_id=config.id, section_kind=config.kind, effect=effect
+                )
+                return Err([error])
+        return Ok(None)
+
 
 @unwrap_to_error
 def parse_artifact_content(
@@ -125,7 +148,8 @@ def parse_artifact_content(
 
     analysis_context = render_context.replace(primary_mode=RenderMode.analysis)
     analyzed_markdown_source = render(artifact_id, text, analysis_context, environment=environment).unwrap()
-    analyzed_sections = markdown.parse(analyzed_markdown_source, artifact_id=artifact_id).unwrap()
+    masked, markers = markdown.mask_analysis(analyzed_markdown_source, artifact_id=artifact_id).unwrap()
+    analyzed_sections = markdown.parse(masked, artifact_id=artifact_id).unwrap()
 
     if len(original_sections) != len(analyzed_sections):
         raise world_errors.MarkdownSectionsCountMismatch(
@@ -142,13 +166,7 @@ def parse_artifact_content(
 
     return Ok(
         [
-            markdown.SectionSource(
-                level=original.level,
-                title=original.title,
-                configs=original.configs,
-                tokens=original.tokens,
-                analysis_source=analyzed,
-            )
+            markdown.SectionSource.from_sections(original, analyzed, markers)
             for original, analyzed in zip(original_sections, analyzed_sections, strict=True)
         ]
     )

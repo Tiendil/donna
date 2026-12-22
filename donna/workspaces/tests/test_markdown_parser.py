@@ -17,7 +17,15 @@ from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionCo
 from donna.machine.errors import DuplicateVariableReference, UnknownVariableType
 from donna.machine.operations import OperationMeta, Transition
 from donna.machine.primitives import Primitive
-from donna.machine.templates import RENDER_CONTEXT_VIEW, ArtifactRenderContext, RenderMode
+from donna.machine.templates import (
+    RENDER_CONTEXT_VIEW,
+    ArtifactRenderContext,
+    Directive,
+    DirectiveAnalysis,
+    DirectiveEffect,
+    RenderMode,
+)
+from donna.machine.templates_context import DirectiveContext
 from donna.machine.tests import make as machine_make
 from donna.primitives.sections.run_script import RunScript
 from donna.primitives.sections.text import Text
@@ -33,6 +41,22 @@ __all__ = ["default_workspace_config", "project_settings"]
 TEXT_KIND = PythonPath(NormalizedRawIdPath("donna.primitives.sections.text.Text"))
 LIB_TEXT_KIND = PythonPath(NormalizedRawIdPath("donna.lib.text"))
 LIB_WORKFLOW_KIND = PythonPath(NormalizedRawIdPath("donna.lib.workflow"))
+
+
+class _CombinedDirective(Directive):
+    def render_view(self, context: DirectiveContext, *argv: object) -> Result[object]:
+        return Ok("Approve or revise")
+
+    def render_analyze(self, context: DirectiveContext, *argv: object) -> Result[DirectiveAnalysis]:
+        return Ok(
+            DirectiveAnalysis(
+                transitions=[SectionId("approve"), SectionId("revise")],
+                variable_references=[VariableName("reviewer")],
+            )
+        )
+
+
+combined = _CombinedDirective()
 
 
 class _MarkdownPrimitive(MarkdownSectionMixin, Primitive):
@@ -146,10 +170,11 @@ class TestParseArtifactContent:
 
         workflow, action = markdown_parser.parse_artifact_content(make.ARTIFACT_ID, text, RENDER_CONTEXT_VIEW).unwrap()
 
-        assert workflow.title == workflow.analysis_source.title == "Workflow"
-        assert action.title == action.analysis_source.title == "Ask"
+        assert workflow.title == "Workflow"
+        assert workflow.analysis.body == []
+        assert action.title == "Ask"
         assert "Choose finish" in action.as_markdown(with_title=False)
-        assert "$$donna goto finish donna$$" in action.analysis_source.as_markdown(with_title=False)
+        assert action.analysis.body == [DirectiveAnalysis(transitions=[SectionId("finish")])]
 
     def test_keeps_the_executable_script_separate_from_its_analysis(self) -> None:
         text = """# Workflow
@@ -165,11 +190,25 @@ echo {{ donna.lib.task_variable("x") }}
         _, section = markdown_parser.parse_artifact_content(make.ARTIFACT_ID, text, context).unwrap()
 
         assert section.title == "Check ready"
-        assert section.analysis_source.title == "Check $$donna task_variable x donna$$"
+        assert section.analysis.title == [DirectiveAnalysis(variable_references=[VariableName("x")])]
         assert section.script().unwrap() == "echo ready\n"
-        assert section.analysis_source.script().unwrap() == "echo $$donna task_variable x donna$$\n"
+        assert section.analysis.script == [DirectiveAnalysis(variable_references=[VariableName("x")])]
         assert section.as_markdown(with_title=False) == ""
-        assert section.analysis_source.as_markdown(with_title=False) == ""
+        assert section.analysis.body == []
+
+    @pytest.mark.parametrize("escape", ["e", "escape"])
+    def test_preserves_references_through_filter_chains(self, escape: str) -> None:
+        source = (
+            '# Workflow\n\n{{ donna.lib.task_variable("x") | ' + escape + ' | encode("hex") }}\n'
+            '{{ donna.lib.task_variable("_x") | encode("base64") | escape("markdown") }}\n'
+            '{{ donna.lib.task_variable("y") | parse("json") | render("toml") }}'
+        )
+
+        [section] = markdown_parser.parse_artifact_content(make.ARTIFACT_ID, source, RENDER_CONTEXT_VIEW).unwrap()
+
+        assert section.analysis.body == [
+            DirectiveAnalysis(variable_references=[VariableName(name)]) for name in ("x", "_x", "y")
+        ]
 
     def test_returns_error_for_source_without_sections(self) -> None:
         result = markdown_parser.parse_artifact_content(make.ARTIFACT_ID, "", RENDER_CONTEXT_VIEW)
@@ -228,6 +267,62 @@ class TestConstructArtifactFromMarkdownSource:
             default_primary_section_id=SectionId("primary"),
         )
 
+    def test_collects_both_kinds_of_data_from_a_custom_directive(self) -> None:
+        source = """# Workflow
+
+## Decide
+```toml donna
+kind = "donna.lib.request_action"
+```
+{{ donna.workspaces.tests.test_markdown_parser.combined() | upper }}
+"""
+
+        artifact = self._construct(source).unwrap()
+
+        action = artifact.sections[1]
+        assert action.description.strip() == "APPROVE OR REVISE"
+        assert isinstance(action.meta, OperationMeta)
+        assert action.meta.referenced_variables == [VariableName("reviewer")]
+        assert action.meta.allowed_transitions == [
+            Transition(destination_id=SectionId("approve"), field="transitions", inputs_from=None),
+            Transition(destination_id=SectionId("revise"), field="transitions", inputs_from=None),
+        ]
+
+    def test_rejects_the_transition_effect_of_a_custom_directive_in_a_hint(self) -> None:
+        source = """# Workflow
+
+## Rules
+```toml donna
+kind = "donna.lib.hint"
+id = "rules"
+```
+{{ donna.workspaces.tests.test_markdown_parser.combined() | upper }}
+"""
+
+        [error] = self._construct(source).unwrap_err()
+
+        assert isinstance(error, workspace_errors.ForbiddenDirectiveEffect)
+        assert error.section_id == SectionId("rules")
+        assert error.effect == DirectiveEffect.transition
+
+    def test_rejects_a_transition_in_a_hint_config_comment(self) -> None:
+        source = """# Workflow
+
+## Rules
+```toml donna
+kind = "donna.lib.hint"
+id = "rules"
+# {{ donna.lib.goto("done") }}
+```
+Read the conventions.
+"""
+
+        [error] = self._construct(source).unwrap_err()
+
+        assert isinstance(error, workspace_errors.ForbiddenDirectiveEffect)
+        assert error.section_id == SectionId("rules")
+        assert error.effect == DirectiveEffect.transition
+
     def test_collects_distinct_body_references_before_script_references_and_excludes_config(self) -> None:
         artifact = self._construct("""# Workflow
 
@@ -278,9 +373,9 @@ Choose {{ donna.lib.goto("finish") }} or `{{ donna.lib.goto("_approve") }}`.
         assert isinstance(action.meta, OperationMeta)
         assert action.meta.referenced_variables == [VariableName("x")]
         assert action.meta.allowed_transitions == [
-            Transition(destination_id=SectionId("_approve"), field="goto", inputs_from=None),
-            Transition(destination_id=SectionId("revise_"), field="goto", inputs_from=None),
-            Transition(destination_id=SectionId("finish"), field="goto", inputs_from=None),
+            Transition(destination_id=SectionId("_approve"), field="transitions", inputs_from=None),
+            Transition(destination_id=SectionId("revise_"), field="transitions", inputs_from=None),
+            Transition(destination_id=SectionId("finish"), field="transitions", inputs_from=None),
         ]
         assert "Choose finish" in action.description
         assert "echo" not in action.description

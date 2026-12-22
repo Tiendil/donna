@@ -170,7 +170,7 @@ class TestBaseState:
         first = make.action_request(operation_id=artifact_section_id(make.ARTIFACT_ID, "ask"), request="First")
         second = first.replace(id=ActionRequestId("AR-4-e"), task_id=child.id, request="Second")
         state = make.mutable_state(tasks=[parent, child], action_requests=[first, second]).freeze()
-        services = MachineServices(artifact=details_artifact, state=state)
+        services = MachineServices(artifact=details_artifact, state=state, primitive=OperationKind())
         config = ProjectConfig(config_path=ProjectConfigPath(Path("/project/donna.toml")))
 
         with services_scope(services), project_config.scope(config):
@@ -190,7 +190,7 @@ class TestBaseState:
         missing = artifact_section_id(make.ARTIFACT_ID, "removed")
         second = first.replace(id=ActionRequestId("AR-4-e"), operation_id=missing)
         state = make.mutable_state(tasks=[make.task()], action_requests=[first, second]).freeze()
-        services = MachineServices(artifact=details_artifact, state=state)
+        services = MachineServices(artifact=details_artifact, state=state, primitive=OperationKind())
         config = ProjectConfig(config_path=ProjectConfigPath(Path("/project/donna.toml")))
 
         with services_scope(services), project_config.scope(config):

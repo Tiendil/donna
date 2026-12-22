@@ -32,6 +32,7 @@ Check each `.donna.md` file and the templates that generate its sections. If the
 2. Use one H1 to define the workflow's properties. Use `donna.lib.workflow` only on the H1. Move any operation or `donna.lib.text` note on the H1 to its own H2. Check `defaults.primary_section_kind` and `defaults.tail_section_kind` if sections inherit their kinds.
 3. Apply the section id rules above to every explicit id. Check that all ids are unique within the workflow, including the H1 (`primary` by default) and notes. If you rename a section, update all references in transitions, templates and commands.
 4. Use `with context` when importing Jinja macros that call Donna directives, as in `{% import "review/steps.jinja" as review with context %}`.
+5. Check optional Jinja variables. Rendering `{{ note }}` now fails if `note` is undefined. Use `{{ note | default("") }}` if missing notes should produce no text.
 
 ### Update transitions
 
@@ -70,6 +71,14 @@ Variable names follow the same naming rules as section ids. Reserve `stdout` and
 When renaming a variable, choose an unused name and update all `donna.lib.task_variable` calls in instructions, scripts and templates. For example, change `donna.lib.task_variable("1-report")` to `donna.lib.task_variable("_1-report")`. Replace direct reads such as `current_task.context["report"]` with `donna.lib.task_variable("report")`.
 
 Donna captures UTF-8 text on every exit, including failures. Validation checks that variables are declared. Check that every path to an operation assigns a value before the operation reads it.
+
+### Share repeated instructions (optional)
+
+If several action requests repeat the same rules, you can have Donna show them before each request.
+Move the rules to an H2 with `kind = "donna.lib.hint"` and `id = "rules"`. Add `hints = ["rules"]` to each relevant request's configuration.
+
+For a single request, leave the instructions or `donna.lib.include` call in the request body by default.
+Move them to a hint only if the text should stay current. `donna -p llm details` shows the saved request body and the latest hints.
 
 ## Check project instructions and automation
 

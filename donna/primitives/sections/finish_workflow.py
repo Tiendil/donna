@@ -8,7 +8,7 @@ from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import SectionId
 from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta
 from donna.machine.operations import FsmMode, OperationConfig, OperationKind, OperationMeta
-from donna.primitives.sections.tail_section import MarkdownTailSectionMixin, TaskVariableCollector
+from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
 from donna.workspaces import markdown
 
 if TYPE_CHECKING:
@@ -50,7 +50,7 @@ class FinishWorkflow(MarkdownTailSectionMixin, OperationKind):
                 fsm_mode=finish_config.fsm_mode,
                 vars=finish_config.vars,
                 inputs=finish_config.contract.inputs,
-                referenced_variables=TaskVariableCollector.from_tokens(*source.analysis_source.tokens).names(),
+                referenced_variables=markdown.variable_references(*source.analysis.body),
                 allowed_transitions=[],
             )
         )

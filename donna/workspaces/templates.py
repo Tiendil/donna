@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
-from collections.abc import Callable, Sequence
-from functools import partial
+from collections.abc import Callable, Iterable, Sequence
+from functools import partial, wraps
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, cast
 
 import jinja2
+from jinja2.nodes import EvalContext
 from jinja2.runtime import Context as JinjaContext
+from jinja2.utils import missing
 from llm_tool_cli.config.project import project_config
 from llm_tool_cli.core import errors as llm_tool_errors
 from llm_tool_cli.core.errors import EnvironmentErrors, EnvironmentErrorsProxy, error_scope
@@ -16,7 +18,7 @@ from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.paths import ProjectRootPath, RelativeProjectPath, normalize_project_path_id, project_path_parts
 
 from donna.domain.artifact_ids import ArtifactId
-from donna.machine.templates import Directive
+from donna.machine.templates import Directive, DirectivePlaceholder
 from donna.machine.templates_context import DirectiveContext
 from donna.workspaces import config as workspace_config
 from donna.workspaces import errors as world_errors
@@ -35,18 +37,31 @@ def _is_importable_module(name: str) -> bool:
     return importlib.util.find_spec(name) is not None
 
 
-class DirectivePathBuilder:
+class DirectivePathBuilder(jinja2.StrictUndefined):
+    """A dotted name stays undefined until a directive call resolves it.
+
+    Jinja types disabled operations as Never. Directive paths intentionally
+    enable string indexing and calls, retaining all other strict behavior.
+    """
+
+    __slots__ = ("_parts",)
+
     def __init__(self, parts: tuple[str, ...]) -> None:
+        super().__init__(name=".".join(parts))
         self._parts = parts
 
     def __getattr__(self, name: str) -> "DirectivePathBuilder":
         return DirectivePathBuilder(self._parts + (name,))
 
-    def __getitem__(self, name: str) -> "DirectivePathBuilder":
+    def __getitem__(self, name: object) -> "DirectivePathBuilder":  # type: ignore[override]
+        if not isinstance(name, str):
+            raise jinja2.UndefinedError("A directive path requires a string key.")
         return DirectivePathBuilder(self._parts + (name,))
 
     @jinja2.pass_context
-    def __call__(self, context: JinjaContext, *argv: object, **kwargs: object) -> object:  # noqa: CCR001
+    def __call__(  # type: ignore[override]  # noqa: CCR001
+        self, context: JinjaContext, *argv: object, **kwargs: object
+    ) -> object:
         directive_path = ".".join(self._parts)
         directive_context = context.get(_DIRECTIVE_CONTEXT_KEY)
         if not isinstance(directive_context, DirectiveContext):
@@ -125,10 +140,15 @@ class DirectivePathBuilder:
         return result.unwrap()
 
 
-class DirectivePathUndefined(jinja2.Undefined):
+class DirectivePathUndefined(jinja2.StrictUndefined):
+    __slots__ = ()
+
     def __getattr__(self, name: str) -> object:
+        # Only a missing top-level name can introduce a directive module.
+        if self._undefined_obj is not missing or self._undefined_hint is not None:
+            return super().__getattr__(name)
         if not self._undefined_name or not _is_importable_module(self._undefined_name):
-            return jinja2.Undefined(name=f"{self._undefined_name}.{name}")
+            return jinja2.StrictUndefined(name=f"{self._undefined_name}.{name}")
 
         return DirectivePathBuilder((self._undefined_name, name))
 
@@ -161,13 +181,38 @@ class _ProjectTemplateLoader(jinja2.BaseLoader):
             raise jinja2.TemplateNotFound(template) from exc
 
 
+def _preserve_placeholders[**P](callback: Callable[P, object]) -> Callable[P, object]:
+    """Keep Jinja filters from rewriting the markers used for workflow validation."""
+
+    @wraps(callback)
+    def apply(*args: P.args, **kwargs: P.kwargs) -> object:
+        # Some filters take a context or environment before the filtered value.
+        position = 1 if args and isinstance(args[0], (JinjaContext, EvalContext, jinja2.Environment)) else 0
+        if len(args) > position and isinstance(args[position], DirectivePlaceholder):
+            return args[position]
+        return callback(*args, **kwargs)
+
+    return apply
+
+
+class _TemplateEnvironment(jinja2.Environment):
+    @staticmethod
+    def concat(values: Iterable[str]) -> str:
+        """Keep placeholders intact when a filter receives a macro's rendered text."""
+        parts = list(values)
+        text = "".join(parts)
+        if any(isinstance(part, DirectivePlaceholder) for part in parts):
+            return DirectivePlaceholder(text)
+        return text
+
+
 def env() -> jinja2.Environment:
     global _ENVIRONMENT
 
     if _ENVIRONMENT is not None:
         return _ENVIRONMENT
 
-    _ENVIRONMENT = jinja2.Environment(
+    _ENVIRONMENT = _TemplateEnvironment(
         loader=None,
         # we render into markdown, not into HTML
         # i.e. before (possible) displaying in the browser,
@@ -179,6 +224,9 @@ def env() -> jinja2.Environment:
         undefined=DirectivePathUndefined,
         finalize=filters.finalize,
     )
+    for name, callback in _ENVIRONMENT.filters.items():
+        _ENVIRONMENT.filters[name] = _preserve_placeholders(callback)
+
     # Both names must preserve placeholders. Keep Jinja's HTML escaping for real values.
     escape = partial(filters.escape, _ENVIRONMENT.filters["escape"])
     _ENVIRONMENT.filters.update(
@@ -209,7 +257,7 @@ def render(  # noqa: CCR001
     environment: jinja2.Environment | None = None,
 ) -> Result[str]:
     # The Markdown parser renders in view mode for previews or execute mode for runs.
-    # It renders again in analysis mode to discover goto transitions. It passes one
+    # It renders again in analysis mode to discover directive effects. It passes one
     # environment to both calls so Jinja can reuse compiled includes.
     if environment is None:
         environment = render_environment()
@@ -229,7 +277,8 @@ def render(  # noqa: CCR001
     try:
         template_obj = environment.from_string(template)
         with error_scope(artifact_id, environment=True):
-            return Ok(template_obj.render(**context))
+            # Only Jinja needs placeholder semantics. The complete document is ordinary text.
+            return Ok(str.__str__(template_obj.render(**context)))
     except EnvironmentErrorsProxy as exc:
         return Err(cast(EnvironmentErrors, exc.details["errors"]))
     except jinja2.TemplateNotFound as exc:

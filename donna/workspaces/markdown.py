@@ -1,5 +1,11 @@
 import enum
+import re
+import uuid
+from collections.abc import Iterable, Iterator
+from typing import Self
+from urllib.parse import unquote
 
+import pydantic
 import tomli
 from llm_tool_cli.core.entities import BaseEntity
 from llm_tool_cli.core.errors import error_scope
@@ -10,7 +16,13 @@ from markdown_it.tree import SyntaxTreeNode
 from mdformat.renderer import MDRenderer
 
 from donna.domain.artifact_ids import ArtifactId
+from donna.domain.ids import VariableName
+from donna.machine.templates import DirectiveAnalysis
 from donna.workspaces import errors as world_errors
+
+_ANALYSIS_BLOCK = re.compile(r"\$\$donna (\{[^$\n]*\}) donna\$\$")
+_ANALYSIS_REFERENCE = re.compile(r"\$\$donna:[0-9a-f]+:[0-9]+\$\$")
+type AnalysisMarkers = dict[str, DirectiveAnalysis]
 
 
 class SectionLevel(enum.StrEnum):
@@ -108,10 +120,103 @@ class ParsedSection(BaseEntity):
         return Ok(script_blocks[0])
 
 
-class SectionSource(ParsedSection):
-    """A section in the requested render mode, paired with its analysis render."""
+class SectionAnalysis(BaseEntity):
+    """Directive analysis grouped by section part."""
 
-    analysis_source: ParsedSection
+    title: list[DirectiveAnalysis]
+    body: list[DirectiveAnalysis]
+    script: list[DirectiveAnalysis]
+    config: list[DirectiveAnalysis]
+
+    def all_directives(self) -> Iterator[DirectiveAnalysis]:
+        """Yield every occurrence in title, body, script and config order."""
+        yield from self.title
+        yield from self.body
+        yield from self.script
+        yield from self.config
+
+
+class SectionSource(ParsedSection):
+    """A rendered section and its directive analysis."""
+
+    analysis: SectionAnalysis
+
+    @classmethod
+    def from_sections(cls, original: ParsedSection, analyzed: ParsedSection, markers: AnalysisMarkers) -> Self:
+        def collect(texts: Iterable[str]) -> list[DirectiveAnalysis]:
+            return [markers[key] for text in texts for key in _ANALYSIS_REFERENCE.findall(text) if key in markers]
+
+        return cls(
+            level=original.level,
+            title=original.title,
+            configs=original.configs,
+            tokens=original.tokens,
+            analysis=SectionAnalysis(
+                title=collect([analyzed.title or ""]),
+                body=collect(_analysis_texts(*analyzed.tokens)),
+                script=collect(block.content for block in analyzed.configs if "script" in block.properties),
+                config=collect(block.content for block in analyzed.configs if "config" in block.properties),
+            ),
+        )
+
+
+def mask_analysis(text: str, *, artifact_id: ArtifactId) -> Result[tuple[str, AnalysisMarkers]]:
+    """Protect JSON quotes and brackets from Markdown parsing, including in link titles."""
+    markers: AnalysisMarkers = {}
+    references: dict[str, str] = {}
+    prefix = uuid.uuid4().hex[:12]
+
+    def replace(match: re.Match[str]) -> str:
+        payload = match[1]
+        # A reference label and its definition must still match after substitution.
+        if payload not in references:
+            key = f"$$donna:{prefix}:{len(markers)}$$"
+            markers[key] = DirectiveAnalysis.model_validate_json(payload)
+            references[payload] = key
+        return references[payload]
+
+    try:
+        return Ok((_ANALYSIS_BLOCK.sub(replace, text), markers))
+    except pydantic.ValidationError as exc:
+        reason = exc.errors(include_url=False)[0]["msg"]
+        error = world_errors.MarkdownInvalidDirectiveAnalysis(artifact_id=artifact_id, reason=reason)
+        return Err([error.with_cause(exc)])
+
+
+def _analysis_texts(*tokens: Token) -> Iterator[str]:
+    """Read directive references in Markdown order, including ordinary code fences."""
+    for token in tokens:
+        yield token.info
+        if token.children:
+            yield from _inline_analysis_texts(token.children)
+        else:
+            yield token.content
+
+
+def _inline_analysis_texts(children: list[Token]) -> Iterator[str]:
+    """Read link and image targets after their labels, including reference definitions."""
+    links: list[Token] = []
+    for child in children:
+        match child.type:
+            case "link_open":
+                links.append(child)
+                continue
+            case "link_close":
+                target = links.pop()
+            case "image":
+                yield from _analysis_texts(child)
+                target = child
+            case _:
+                yield child.content
+                continue
+
+        yield unquote(str(target.attrs.get("href", target.attrs.get("src", ""))))
+        yield str(target.attrs.get("title", ""))
+
+
+def variable_references(*analyses: DirectiveAnalysis) -> list[VariableName]:
+    """Return each variable once, in order of first use across the selected parts."""
+    return list(dict.fromkeys(name for analysis in analyses for name in analysis.variable_references))
 
 
 def render_back(tokens: list[Token]) -> str:

@@ -1,5 +1,5 @@
-import re
 import stat
+from typing import cast
 
 from llm_tool_cli.config.project import project_config
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
@@ -7,7 +7,7 @@ from llm_tool_cli.paths import PathInput, ProjectPathId, resolve_project_path
 
 from donna.core import errors as core_errors
 from donna.domain.artifact_ids import ArtifactId
-from donna.machine.templates import Directive, PreparedDirectiveResult
+from donna.machine.templates import Directive, DirectiveAnalysis, PreparedDirectiveResult
 from donna.machine.templates_context import DirectiveContext
 from donna.workspaces.paths import normalize_project_path
 
@@ -62,8 +62,5 @@ class Include(Directive):
         except (OSError, UnicodeError) as exc:
             return Err([IncludeFileUnreadable(path=path, artifact_id=artifact_id, reason=str(exc)).with_cause(exc)])
 
-    def render_analyze(self, context: DirectiveContext, *argv: object) -> Result[object]:
-        path: ProjectPathId = argv[0]  # type: ignore[assignment]
-        # Keep a path containing marker delimiters or line breaks inside a single analysis marker.
-        escaped = re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029$\\]", lambda match: f"\\u{ord(match[0]):04x}", path)
-        return super().render_analyze(context, escaped)
+    def render_analyze(self, context: DirectiveContext, *argv: object) -> Result[DirectiveAnalysis]:
+        return Ok(DirectiveAnalysis(included_path=cast(ProjectPathId, argv[0])))

@@ -10,7 +10,7 @@ from llm_tool_cli.core.result import Err, Ok, Result, UnwrapErrError, UnwrapErro
 from pytest_mock import MockerFixture
 
 from donna.machine import ArtifactRenderContext
-from donna.machine.templates import RENDER_CONTEXT_VIEW, Directive, RenderMode
+from donna.machine.templates import RENDER_CONTEXT_VIEW, Directive, DirectivePlaceholder, RenderMode
 from donna.machine.templates_context import DirectiveContext
 from donna.machine.tests import make as machine_make
 from donna.workspaces import config as workspace_config
@@ -25,29 +25,21 @@ pytestmark = pytest.mark.usefixtures("project_settings")
 
 
 class _Directive(Directive):
-    analyze_id: str = "sample"
-
     def render_view(self, context: DirectiveContext, *argv: object) -> Result[object]:
         return Ok(f"{context.render_context.primary_mode}:{','.join(str(arg) for arg in argv)}")
 
 
 class _FailingDirective(Directive):
-    analyze_id: str = "failing"
-
     def render_view(self, context: DirectiveContext, *argv: object) -> Result[object]:
         return Err([workspace_errors.MarkdownArtifactWithoutSections(artifact_id=make.ARTIFACT_ID)])
 
 
 class _ExplodingDirective(Directive):
-    analyze_id: str = "exploding"
-
     def render_view(self, context: DirectiveContext, *argv: object) -> Result[object]:
         raise RuntimeError("boom")
 
 
 class _SharedFailureDirective(Directive):
-    analyze_id: str = "shared_failure"
-
     def render_view(self, context: DirectiveContext, *argv: object) -> Result[object]:
         return Err([EnvironmentError(code="shared.unavailable", message="Service unavailable")])
 
@@ -238,6 +230,31 @@ class TestDirectivePathUndefined:
         assert not isinstance(value, DirectivePathBuilder)
 
 
+class TestPreservePlaceholders:
+    def test_keeps_the_original_placeholder_and_transforms_real_text(self) -> None:
+        upper = templates._preserve_placeholders(str.upper)
+        marker = DirectivePlaceholder('$$donna {"transitions":["review"]} donna$$')
+
+        assert upper(marker) is marker
+        assert upper("review") == "REVIEW"
+
+
+class TestTemplateEnvironment:
+    def test_concat__keeps_a_placeholder_in_mixed_macro_output(self) -> None:
+        marker = DirectivePlaceholder('$$donna {"transitions":["done"]} donna$$')
+
+        text = templates._TemplateEnvironment.concat(iter(["Go to ", marker, "."]))
+
+        assert isinstance(text, DirectivePlaceholder)
+        assert text == 'Go to $$donna {"transitions":["done"]} donna$$.'
+
+    def test_concat__keeps_plain_text_filterable_even_if_it_looks_like_a_marker(self) -> None:
+        text = templates._TemplateEnvironment.concat(['$$donna {"transitions":["done"]}', " donna$$"])
+
+        assert not isinstance(text, DirectivePlaceholder)
+        assert text == '$$donna {"transitions":["done"]} donna$$'
+
+
 class TestEnv:
     def test_env__returns_cached_environment_with_directive_undefined(self) -> None:
         environment = templates.env()
@@ -330,6 +347,87 @@ class TestRenderEnvironment:
 class TestRender:
     @pytest.mark.usefixtures("default_workspace_config")
     @pytest.mark.parametrize(
+        "source",
+        [
+            "{{ missing }}",
+            "{{ missing.value }}",
+            "{{ donna.lib.missing }}",
+            "{% if missing %}yes{% else %}no{% endif %}",
+            "{% for item in missing %}{{ item }}{% endfor %}",
+            "{% set data = {} %}{{ data.missing }}",
+            "{% macro show(missing) %}{{ missing }}{% endmacro %}{{ show() }}",
+        ],
+    )
+    def test_undefined_values_are_rendering_failures(self, source: str) -> None:
+        result = render(make.ARTIFACT_ID, source, RENDER_CONTEXT_VIEW)
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, workspace_errors.TemplateRenderFailed)
+        assert error.artifact_id == make.ARTIFACT_ID
+        assert "missing" in error.reason
+
+    @pytest.mark.usefixtures("default_workspace_config")
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "{{ {}['no_such_parent.key'].name }}",
+            "{{ {}.donna.lib.goto('finish') }}",
+            "{{ donna.lib[0] }}",
+        ],
+    )
+    def test_invalid_lookups_cannot_resolve_to_directive_calls(self, source: str) -> None:
+        [error] = render(make.ARTIFACT_ID, source, RENDER_CONTEXT_VIEW).unwrap_err()
+
+        assert isinstance(error, workspace_errors.TemplateRenderFailed)
+        assert error.artifact_id == make.ARTIFACT_ID
+
+    @pytest.mark.usefixtures("default_workspace_config")
+    def test_explicit_defaults_and_local_macros_with_directives(self) -> None:
+        source = (
+            "{% macro go(target) %}{{ donna.lib.goto(target) }}{% endmacro %}"
+            '{% if note is defined %}{{ note }}{% endif %}{{ go(destination | default("finish")) }}'
+        )
+
+        assert render(make.ARTIFACT_ID, source, RENDER_CONTEXT_VIEW).unwrap() == "finish"
+
+    @pytest.mark.usefixtures("default_workspace_config")
+    def test_filters_on_macros_preserve_transitions_only_in_analysis(self) -> None:
+        source = "{% macro choice() %}{{ donna.lib.goto('done') }}{% endmacro %}{{ choice() | upper }}"
+        context = ArtifactRenderContext(primary_mode=RenderMode.analysis)
+
+        assert render(make.ARTIFACT_ID, source, context).unwrap() == '$$donna {"transitions":["done"]} donna$$'
+        assert render(make.ARTIFACT_ID, source, RENDER_CONTEXT_VIEW).unwrap() == "DONE"
+
+    @pytest.mark.usefixtures("default_workspace_config")
+    @pytest.mark.parametrize(
+        ("expression", "expected"),
+        [
+            (
+                "{% if donna.lib.path('@/file') == '@/file' %}{{ donna.lib.goto('done') }}{% endif %}",
+                '$$donna {"transitions":["done"]} donna$$',
+            ),
+            ("{{ donna.lib.include(donna.lib.path('@/file')) }}", '$$donna {"included_path":"@/file"} donna$$'),
+            ("{{ donna.lib.path('@/file') }}", '$$donna {"resolved_path":"@/file"} donna$$'),
+        ],
+    )
+    def test_analysis_keeps_paths_usable_in_expressions(self, expression: str, expected: str) -> None:
+        context = ArtifactRenderContext(primary_mode=RenderMode.analysis)
+
+        assert render(make.ARTIFACT_ID, expression, context).unwrap() == expected
+
+    @pytest.mark.usefixtures("default_workspace_config")
+    @pytest.mark.parametrize("access", ["[0]", "[:2]", ".isoformat()"])
+    @pytest.mark.parametrize("mode", [RenderMode.view, RenderMode.analysis])
+    def test_accessing_an_unset_variable_preserves_the_reference(self, mode: RenderMode, access: str) -> None:
+        context = ArtifactRenderContext(primary_mode=mode)
+        source = "{{ donna.lib.task_variable('deadline')" + access + " }}"
+        original = render(make.ARTIFACT_ID, "{{ donna.lib.task_variable('deadline') }}", context).unwrap()
+
+        assert "deadline" in original
+        assert render(make.ARTIFACT_ID, source, context).unwrap() == original
+
+    @pytest.mark.usefixtures("default_workspace_config")
+    @pytest.mark.parametrize(
         "expression",
         [
             '"x" | quote("md_fence", "sh donna script")',
@@ -381,7 +479,7 @@ class TestRender:
 
     @pytest.mark.usefixtures("default_workspace_config")
     def test_filters_apply_to_real_values_even_when_they_look_like_markers(self) -> None:
-        value = "$$donna task_variable y donna$$"
+        value = '$$donna {"variable_references":["y"]} donna$$'
         context = ArtifactRenderContext(
             primary_mode=RenderMode.execute,
             current_task=machine_make.task().replace(variables=machine_make.variables(x=value)),

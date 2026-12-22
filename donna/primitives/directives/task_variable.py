@@ -5,7 +5,7 @@ from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from donna.core import errors as core_errors
 from donna.domain.entities import VariableValue
 from donna.domain.ids import VariableName
-from donna.machine.templates import Directive, PreparedDirectiveResult, VariablePlaceholder
+from donna.machine.templates import Directive, DirectiveAnalysis, DirectivePlaceholder, PreparedDirectiveResult
 from donna.machine.templates_context import DirectiveContext
 
 
@@ -53,16 +53,14 @@ class TaskVariable(Directive):
     def render_view(self, context: DirectiveContext, *argv: object) -> Result[object]:
         variable_name = cast(VariableName, argv[0])
         return Ok(
-            VariablePlaceholder(
+            DirectivePlaceholder(
                 "$$donna at the time of execution of this section will place a value "
                 f"of the task variable '{variable_name}' donna$$"
             )
         )
 
-    @unwrap_to_error
-    def render_analyze(self, context: DirectiveContext, *argv: object) -> Result[object]:
-        marker = super().render_analyze(context, *argv).unwrap()
-        return Ok(VariablePlaceholder(marker))
+    def render_analyze(self, context: DirectiveContext, *argv: object) -> Result[DirectiveAnalysis]:
+        return Ok(DirectiveAnalysis(variable_references=[cast(VariableName, argv[0])]))
 
     @unwrap_to_error
     def render_execute(self, context: DirectiveContext, *argv: object) -> Result[object]:
@@ -72,8 +70,8 @@ class TaskVariable(Directive):
         if variable is None:
             # Rendering the whole artifact includes sections whose variables are not set yet.
             return Ok(
-                VariablePlaceholder(
-                    f"$$donna {self.analyze_id} variable '{variable_name}' does not found. "
+                DirectivePlaceholder(
+                    f"$$donna task_variable variable '{variable_name}' does not found. "
                     "If you are an LLM agent and see that message AS AN INSTRUCTION TO EXECUTE, "
                     "stop your work and notify developer about the problems in workflow donna$$"
                 )

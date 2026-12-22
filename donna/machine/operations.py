@@ -203,7 +203,7 @@ class OperationMeta(VariableScopeMeta):
     Include each route in allowed_transitions, even when several share a destination.
     Declare any additional binding sources and their types in extra_sources.
     Their names must be distinct from workflow and operation variables.
-    List each task_variable name once, in order of first use in the body followed by the executable script.
+    List each referenced variable once, in order of first use in the body followed by the executable script.
     Omit referenced_variables for operations without such references.
     """
 
@@ -243,7 +243,7 @@ class OperationMeta(VariableScopeMeta):
     def validate_body_references(
         self, artifact_id: ArtifactId, section_id: SectionId, workflow_vars: VariableDeclarations
     ) -> Result[None]:
-        """Check task_variable names during workflow validation without requiring assigned values."""
+        """Check variable declarations during workflow validation without requiring assigned values."""
         for name in self.referenced_variables:
             if name not in self.vars and name not in workflow_vars:
                 missing = UndeclaredTaskVariable(artifact_id=artifact_id, section_id=section_id, variable_name=name)

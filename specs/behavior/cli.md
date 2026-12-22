@@ -118,6 +118,7 @@ The following cells MUST remain ordinary output and MUST NOT be forwarded as jou
 - workflow-description cells.
 - workflow-result cells.
 - rendered-artifact cells.
+- hint cells.
 - action-request cells.
 - session-state cells.
 
@@ -160,6 +161,15 @@ Donna MUST use each destination's current input declarations and the issuing wor
 Human and LLM output MUST group completion commands in one block after the instructions and distinguish current workflow values from local defaults.
 Each command MUST include the request id and full destination id.
 Automation output MUST list each destination's full `next_operation` id and `inputs` array in a `transitions` array.
+
+### Action request hints
+
+A `hint` cell provides guidance for one or more action requests.
+Donna MUST render hints with current workflow values each time it displays a request.
+Donna MUST show each hint before the first request it applies to.
+Hints shown together MUST follow the order of their sections in the workflow.
+Requests in the same output MUST share one `hint` cell when the same workflow section renders the same title and content.
+The hint's `action_request_ids` MUST list each applicable request's `action_request_id` once, in request order.
 
 ### Human cell example
 
