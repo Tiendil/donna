@@ -1,6 +1,6 @@
 import copy
 from collections.abc import Mapping
-from typing import Sequence, cast
+from typing import Sequence
 
 import pydantic
 from llm_tool_cli.core.entities import BaseEntity
@@ -12,7 +12,7 @@ from llm_tool_cli.protocol.logic_cells.base import LogicCell
 from donna.domain.artifact_ids import ArtifactSectionId
 from donna.domain.entities import WorkflowDepth
 from donna.domain.ids import VariableName
-from donna.domain.internal_ids import ActionRequestId, InternalId, TaskId, WorkUnitId
+from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.machine import errors as machine_errors
 from donna.machine.action_requests import ActionRequest
 from donna.machine.caches import caches
@@ -129,19 +129,18 @@ class MutableState(BaseState):
     # Ids generation
     ################
 
-    def next_id(self, prefix: str) -> InternalId:
+    def _next_id_number(self) -> int:
         self.last_id += 1
-        new_id = InternalId.build(prefix, self.last_id)
-        return new_id
+        return self.last_id
 
     def next_task_id(self) -> TaskId:
-        return cast(TaskId, self.next_id("T"))
+        return TaskId.build(self._next_id_number())
 
     def next_work_unit_id(self) -> WorkUnitId:
-        return cast(WorkUnitId, self.next_id("WU"))
+        return WorkUnitId.build(self._next_id_number())
 
     def next_action_request_id(self) -> ActionRequestId:
-        return cast(ActionRequestId, self.next_id("AR"))
+        return ActionRequestId.build(self._next_id_number())
 
     ##########
     # Mutators

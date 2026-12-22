@@ -84,7 +84,7 @@ class TaskVariableCollector:
     def push_texts(self, *values: str) -> None:
         for text in values:
             for name in re.findall(r"\$\$donna task_variable (\S+) donna\$\$", text):
-                if VariableName.validate(name):
+                if VariableName.is_valid(name):
                     self._names[VariableName(name)] = None
 
     def names(self) -> list[VariableName]:

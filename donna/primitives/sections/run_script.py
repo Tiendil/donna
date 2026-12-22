@@ -193,7 +193,7 @@ def _parse_argument(value: object) -> ScriptArgument:
         return value
 
     name = value[1:]
-    if not VariableName.validate(name):
+    if not VariableName.is_valid(name):
         raise ValueError("An argument starting with '$' must name one variable, for example '$draft'.")
     return VariableArgument(name=VariableName(name))
 

@@ -12,27 +12,8 @@ class EnvironmentError(core_errors.EnvironmentError):
     """Base class for environment errors in donna.domain."""
 
 
-class InvalidInternalId(InternalError):
-    message_template: ClassVar[str] = "Invalid InternalId: '{value}'."
-
-
-class InvalidIdentifier(InternalError):
-    message_template: ClassVar[str] = "Invalid identifier: '{value}'."
-
-
 class InvalidIdPath(InternalError):
     message_template: ClassVar[str] = "Invalid {id_type}: '{value}'."
-
-
-class InvalidIdentifierFormat(EnvironmentError):
-    code: str = "donna.domain.invalid_identifier_format"
-    message: str = "Invalid {error.id_type} '{error.value}'."
-    ways_to_fix: list[str] = [
-        "Start with an ASCII letter or underscore. "
-        "Use only ASCII letters, digits, underscores, dots or hyphens after that.",
-    ]
-    id_type: str
-    value: str
 
 
 class InvalidIdFormat(EnvironmentError):

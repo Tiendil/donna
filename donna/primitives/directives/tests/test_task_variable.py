@@ -1,6 +1,6 @@
 import pytest
+from llm_tool_cli.core.errors import InvalidIdentifierFormat
 
-from donna.domain.errors import InvalidIdentifierFormat
 from donna.machine.templates import RenderMode
 from donna.machine.tests import make
 from donna.primitives.directives.task_variable import (

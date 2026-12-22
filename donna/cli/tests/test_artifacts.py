@@ -3,6 +3,7 @@ import pathlib
 import shlex
 
 import pytest
+from llm_tool_cli.core.errors import InvalidIdentifierFormat
 from llm_tool_cli.output.journal import NoopJournalProcessor
 from llm_tool_cli.paths import resolve_project_root
 from llm_tool_cli.paths.errors import InvalidProjectPath
@@ -12,7 +13,6 @@ from pytest_mock import MockerFixture
 from donna.cli.tests import helpers
 from donna.context.state import StateCache
 from donna.domain.artifact_ids import ArtifactId
-from donna.domain.errors import InvalidIdentifierFormat
 from donna.domain.internal_ids import ActionRequestId
 from donna.workspaces.errors import ArtifactNotFound
 
@@ -339,15 +339,16 @@ class TestValidate:
         result = helpers.invoke(["--config", str(config_path), "-p", "automation", "validate", "--all"])
 
         assert result.exit_code == 3, result.exception
-        expected = InvalidIdentifierFormat(id_type=id_type, value="42")
+        expected = InvalidIdentifierFormat(id_type=id_type, value="42", extra_chars=".-")
         records = helpers.json_lines(result.stdout)
         [error] = cell_payloads([record for record in records if record.get("type") == "error"])
         assert error["code"] == expected.code
         assert error["id_type"] == expected.id_type
         assert error["value"] == expected.value
+        assert error["extra_chars"] == expected.extra_chars
         content = str(error["content"])
         assert expected.format_message() in content
-        assert all(hint in content for hint in expected.ways_to_fix)
+        assert all(hint.format(error=expected) in content for hint in expected.ways_to_fix)
 
     @pytest.mark.parametrize("command", ["validate", "run"])
     def test_invalid_goto_reports_the_action_section(self, tmp_path: pathlib.Path, command: str) -> None:
@@ -425,7 +426,7 @@ class TestValidate:
 
         assert result.exit_code == 3, result.exception
         [error] = [record for record in helpers.json_lines(result.stdout) if record.get("type") == "error"]
-        assert error["code"] == "donna.domain.invalid_identifier_format"
+        assert error["code"] == "invalid_identifier_format"
         assert error["id_type"] == "SectionId"
         assert error["value"] == " finish "
         assert "@/workflows/test.donna.md > Finish > id" in str(error["content"])
@@ -665,7 +666,7 @@ class TestParseArtifactSectionIdArgument:
                 "-p",
                 "automation",
                 "complete-action-request",
-                str(ActionRequestId.build("AR", 1)),
+                str(ActionRequestId.build(1)),
                 value + ":finish",
             ]
         )
@@ -688,7 +689,7 @@ class TestParseArtifactSectionIdArgument:
                 "-p",
                 "automation",
                 "complete-action-request",
-                str(ActionRequestId.build("AR", 1)),
+                str(ActionRequestId.build(1)),
                 f"@/workflow.donna.md:{section}",
             ]
         )

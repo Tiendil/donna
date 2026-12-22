@@ -1141,6 +1141,7 @@ kind = "donna.lib.finish"
         ("args", "detail"),
         [
             (["--var", "x"], "--var"),
+            (["--var", "bad name=1"], "_.-"),
             (["--var", "x=1", "--var", "x=1"], "`x`"),
         ],
     )
@@ -1845,7 +1846,7 @@ printf ' day {{ donna.lib.task_variable("due").day }} hour {{ donna.lib.task_var
 
         assert result.exit_code == 3, result.exception
         [error] = [record for record in helpers.json_lines(result.stdout) if record.get("type") == "error"]
-        assert error["code"] == "donna.domain.invalid_identifier_format"
+        assert error["code"] == "invalid_identifier_format"
         assert error["id_type"] == "VariableName"
         assert error["value"] == "output 1.0"
         assert "capture.output 1.0.[key]" in str(error["content"])
@@ -2277,6 +2278,17 @@ Done.
     ) -> tuple[list[str], pathlib.Path]:
         command = [*options, "complete-action-request", str(pending_request["action_request_id"])]
         return command, tmp_path / ".session/donna/state.json"
+
+    def test_rejects_task_id_in_place_of_request_id(self, pending_completion: tuple[list[str], pathlib.Path]) -> None:
+        command, state = pending_completion
+        before = state.read_bytes()
+        [request] = json.loads(before)["action_requests"]
+
+        result = helpers.invoke([*command[:-1], request["task_id"], "@/workflows/retry.donna.md:finish"])
+
+        assert result.exit_code == 2, result.exception
+        assert "AR-" in result.output
+        assert state.read_bytes() == before
 
     @pytest.mark.parametrize("args", [["--var", "result"], ["--var", "result=a", "--var", "result=b"]])
     def test_bad_assignments_leave_the_request_pending(

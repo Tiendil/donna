@@ -14,7 +14,7 @@ class JournalCell(BaseJournalCell):
         return f" {message}" if message else ""
 
     def human_line(self) -> str:
-        task = self.current_task_id.short if self.current_task_id is not None else "-"
+        task = self.current_task_id.number if self.current_task_id is not None else "-"
         return (
             f"{self.timestamp.time().isoformat('seconds')} [{task}] <{self.actor_id or '-'}>"
             f"{self._message_suffix()}"

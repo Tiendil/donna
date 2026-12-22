@@ -4,12 +4,12 @@ import pydantic
 import pytest
 import tomli
 from llm_tool_cli.config.tests.fixtures import project_settings
-from llm_tool_cli.core.errors import error_scope
+from llm_tool_cli.core.errors import InvalidIdentifierFormat, error_scope
 from llm_tool_cli.core.result import Err, Ok, Result
 from pytest_mock import MockerFixture
 
 from donna.domain.artifact_ids import ArtifactId
-from donna.domain.errors import InvalidIdentifierFormat, InvalidVariableDefault
+from donna.domain.errors import InvalidVariableDefault
 from donna.domain.id_paths import NormalizedRawIdPath
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.python_path import PythonPath
@@ -123,12 +123,17 @@ class TestMarkdownSectionMixin:
         assert isinstance(timeout.cause, pydantic.ValidationError)
 
         for error, field, expected in (
-            (capture, "vars.bad{name}.[key]", InvalidIdentifierFormat(id_type="VariableName", value="bad{name}")),
-            (target, "on_exit.2", InvalidIdentifierFormat(id_type="SectionId", value="42")),
+            (
+                capture,
+                "vars.bad{name}.[key]",
+                InvalidIdentifierFormat(id_type="VariableName", value="bad{name}", extra_chars=".-"),
+            ),
+            (target, "on_exit.2", InvalidIdentifierFormat(id_type="SectionId", value="42", extra_chars=".-")),
         ):
             assert isinstance(error, InvalidIdentifierFormat)
             assert error.id_type == expected.id_type
             assert error.value == expected.value
+            assert error.extra_chars == expected.extra_chars
             assert error.ways_to_fix == expected.ways_to_fix
             assert error.scope == ("workflow", make.ARTIFACT_ID, "Capture", field)
             assert error.cause is timeout.cause
@@ -298,6 +303,7 @@ Choose {{ donna.lib.goto("finish") }} or `{{ donna.lib.goto("_approve") }}`.
             ('[vars.count]\ntype = "unknown"', UnknownVariableType, "vars.count.type"),
             ('[vars.count]\ntype = "integer"\ndefault = "1"', InvalidVariableDefault, "vars.count.default"),
             ('[contract]\ninputs = ["count", "42"]', InvalidIdentifierFormat, "contract.inputs.1"),
+            ("[contract]\ninputs = [42]", InvalidIdentifierFormat, "contract.inputs.0"),
             ('[contract]\ninputs = ["count", "count"]', DuplicateVariableReference, "contract.inputs.1"),
         ],
     )
@@ -321,7 +327,6 @@ Choose {{ donna.lib.goto("finish") }} or `{{ donna.lib.goto("_approve") }}`.
             ("finish", "[[contract]]", "contract"),
             ("finish", "[contract]\noutputs = []", "contract.outputs"),
             ("finish", '[contract]\ninputs = "count"', "contract.inputs"),
-            ("finish", "[contract]\ninputs = [42]", "contract.inputs.0"),
             ("run_script", 'capture = { result = "other" }', "capture.result"),
             ("run_script", 'env = ["LANG"]', "env"),
             ("run_script", 'next = "done()"', "next"),

@@ -234,12 +234,17 @@ class TestMutableState:
         assert not state.started
         assert state.last_id == 0
 
-    def test_next_ids__increment_shared_counter(self) -> None:
+    def test_next_ids__return_typed_ids_from_one_counter(self) -> None:
         state = MutableState.build()
 
-        assert state.next_task_id() == "T-1-b"
-        assert state.next_work_unit_id() == "WU-2-c"
-        assert state.next_action_request_id() == "AR-3-d"
+        task_id = state.next_task_id()
+        unit_id = state.next_work_unit_id()
+        request_id = state.next_action_request_id()
+
+        assert isinstance(task_id, TaskId)
+        assert isinstance(unit_id, WorkUnitId)
+        assert isinstance(request_id, ActionRequestId)
+        assert (task_id.number, unit_id.number, request_id.number) == (1, 2, 3)
         assert state.last_id == 3
 
     def test_freeze_and_mutator__deep_copy_state(self) -> None:

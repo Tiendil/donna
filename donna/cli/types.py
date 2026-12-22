@@ -62,7 +62,9 @@ def parse_variable_assignments(values: Sequence[str]) -> Result[dict[VariableNam
         parsed = VariableName.parse(raw_name)
         if parsed.is_err():
             reason = f"Invalid input name {raw_name!r} in `--var`."
-            return Err([InvalidArguments(reason=reason, ways_to_fix=e.ways_to_fix) for e in parsed.unwrap_err()])
+            [error] = parsed.unwrap_err()
+            hints = [hint.format(error=error) for hint in error.ways_to_fix]
+            return Err([InvalidArguments(reason=reason, ways_to_fix=hints)])
         name = parsed.unwrap()
         if name in assignments:
             return Err([InvalidArguments(reason=f"Received `--var` more than once for `{name}`.")])
@@ -71,9 +73,11 @@ def parse_variable_assignments(values: Sequence[str]) -> Result[dict[VariableNam
 
 
 def _parse_action_request_id(value: str) -> ActionRequestId:
-    if not ActionRequestId.validate(value):
-        raise typer.BadParameter("Invalid action request ID format (expected '<prefix>-<number>-<crc>').")
-    return ActionRequestId(value)
+    try:
+        return ActionRequestId(value)
+    except ValueError as exc:
+        message = f"Invalid action request ID. Copy the `{ActionRequestId.prefix}-...` ID from `donna details`."
+        raise typer.BadParameter(message) from exc
 
 
 def _parse_input_path(value: str) -> PathInput:

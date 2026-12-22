@@ -1,10 +1,11 @@
 from decimal import Decimal
 
 import pytest
+from llm_tool_cli.core.errors import InvalidIdentifierFormat
 from llm_tool_cli.core.result import Result
 
 from donna.domain.entities import VariableTypeName
-from donna.domain.errors import InvalidIdentifierFormat, InvalidVariableDefault
+from donna.domain.errors import InvalidVariableDefault
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import BUILTIN_TYPES, DecimalType, IntegerType, StringType
 from donna.machine.artifacts import ArtifactSection
@@ -237,19 +238,24 @@ class TestWorkflow:
         assert price.default.as_tuple() == Decimal("12.3400").as_tuple()
 
     @pytest.mark.parametrize(
-        ("config", "field"),
+        ("config", "field", "value"),
         [
-            ('[vars.42]\ntype = "string"', "vars.42.[key]"),
-            ('[contract]\ninputs = ["42"]', "contract.inputs.0"),
-            ('[contract]\noutputs = ["good", "42"]\n[vars.good]\ntype = "string"', "contract.outputs.1"),
+            ('[vars.42]\ntype = "string"', "vars.42.[key]", "42"),
+            ('[contract]\ninputs = ["42"]', "contract.inputs.0", "42"),
+            ('[contract]\noutputs = ["good", "42"]\n[vars.good]\ntype = "string"', "contract.outputs.1", "42"),
+            ("[contract]\ninputs = [42]", "contract.inputs.0", "42"),
+            ("[contract]\noutputs = [false]", "contract.outputs.0", "False"),
         ],
     )
-    def test_markdown_construct_section__reports_invalid_variable_name(self, config: str, field: str) -> None:
+    def test_markdown_construct_section__reports_invalid_variable_name(
+        self, config: str, field: str, value: str
+    ) -> None:
         [error] = construct_workflow(config).unwrap_err()
 
         assert isinstance(error, InvalidIdentifierFormat)
         assert error.id_type == "VariableName"
-        assert error.value == "42"
+        assert error.value == value
+        assert error.extra_chars == ".-"
         assert error.scope == (machine_make.ARTIFACT_ID, "Review", field)
 
     @pytest.mark.parametrize("name", ["unknown", "", "Integer"])
@@ -287,8 +293,6 @@ class TestWorkflow:
             ("[contract]\nextra = []", "contract.extra"),
             ('[contract]\ninputs = "count"', "contract.inputs"),
             ("[contract]\noutputs = {}", "contract.outputs"),
-            ("[contract]\ninputs = [42]", "contract.inputs.0"),
-            ("[contract]\noutputs = [false]", "contract.outputs.0"),
         ],
     )
     def test_markdown_construct_section__reports_invalid_config_shape(self, config: str, field: str) -> None:

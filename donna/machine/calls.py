@@ -5,7 +5,6 @@ from typing import Annotated
 
 import pydantic
 from llm_tool_cli.core.entities import BaseEntity
-from llm_tool_cli.core.errors import FieldValidationError
 
 from donna.domain.entities import VariableTypeName, VariableValue
 from donna.domain.ids import SectionId, VariableName
@@ -41,7 +40,7 @@ class WorkflowCall(BaseEntity):
 
 def _parse_source(argument: VariableName, source: str) -> BindingSource:
     name = source.removeprefix("child:")
-    if not VariableName.validate(name):
+    if not VariableName.is_valid(name):
         raise ValueError(f"Argument `{argument}` requires a variable name. Invalid source `{source}`.")
     if source.startswith("child:"):
         return ChildOutput(name=VariableName(name))
@@ -54,7 +53,7 @@ def _parse_arguments(arguments: str) -> InputBindings:
     inputs: dict[VariableName, BindingSource] = {}
     for argument in arguments.removesuffix(",").split(","):
         name, _, source = argument.partition("=")
-        if not VariableName.validate(name.strip()) or not source.strip():
+        if not VariableName.is_valid(name.strip()) or not source.strip():
             raise ValueError("Use named arguments such as `input=source`.")
         variable = VariableName(name.strip())
         if variable in inputs:
@@ -75,10 +74,7 @@ def _parse_call(value: object) -> tuple[str, InputBindings]:
 
 def _parse_operation_call(value: object) -> OperationCall:
     target, inputs = _parse_call(value)
-    section_id = SectionId.parse(target)
-    if section_id.is_err():
-        raise FieldValidationError(section_id.unwrap_err()[0])
-    return OperationCall(id=section_id.unwrap(), inputs_from=inputs)
+    return OperationCall(id=SectionId(target), inputs_from=inputs)
 
 
 def _parse_workflow_call(value: object) -> WorkflowCall:

@@ -1,7 +1,6 @@
 import pytest
 from pydantic import ValidationError
 
-from donna.domain.errors import InvalidIdentifier
 from donna.machine.changes import ChangeAddActionRequest
 from donna.machine.operations import FsmMode, OperationMeta, Transition
 from donna.machine.tests import make as machine_make
@@ -56,7 +55,7 @@ class TestTransitionCollector:
         assert collector.destinations() == []
 
     def test_push_texts__rejects_invalid_section_id(self) -> None:
-        with pytest.raises(InvalidIdentifier):
+        with pytest.raises(ValueError):
             TransitionCollector().push_texts("$$donna goto folder/next donna$$")
 
 
