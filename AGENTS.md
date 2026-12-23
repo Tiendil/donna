@@ -275,6 +275,7 @@ This index lists the available specifications and their goals.
 - `specs/architecture/tests.md` — Donna’s test environment, test ownership and coverage requirements.
 - `specs/behavior/cli.md` — Donna's command-line interface.
 - `specs/behavior/config.md` — Donna's project configuration contract.
+- `specs/behavior/diagrams.md` — how Donna represents workflow control flow and the current session stack in Mermaid source.
 - `specs/behavior/file_paths.md` — Donna artifact identifiers and how project paths apply to CLI inputs, artifact-relative references, and template names.
 - `specs/behavior/skill_fixtures.md` — packaged Markdown documentation printed by `donna skill`.
 - `specs/dictionary.md` — project-specific terminology shared by multiple specifications.

@@ -28,6 +28,10 @@ cli_artifacts = '''
   | @/donna/skills/**/*.py | skill_fixtures | starter_config
   | @/donna/__init__.py | @/donna/machine/journal.py
 '''
+diagram_artifacts = '''
+  spec.behavior.cli | spec.behavior.skill_fixtures
+  | @/donna/skills/fixtures/usage.md | @/donna/skills/fixtures/workflows.md
+'''
 workspace_artifacts = "@/donna/workspaces/**/*.py | @/donna/domain/constants.py | skill_fixtures"
 config_artifacts = '''
   project_config | starter_config | workspace_artifacts
@@ -76,6 +80,7 @@ dictionary = "@/specs/dictionary.md"
 "spec.architecture.tests" = "@/specs/architecture/tests.md"
 "spec.behavior.cli" = "@/specs/behavior/cli.md"
 "spec.behavior.config" = "@/specs/behavior/config.md"
+"spec.behavior.diagrams" = "@/specs/behavior/diagrams.md"
 "spec.behavior.file_paths" = "@/specs/behavior/file_paths.md"
 "spec.behavior.skill_fixtures" = "@/specs/behavior/skill_fixtures.md"
 "spec.documentation.changelog" = "@/specs/documentation/changelog.md"
@@ -160,6 +165,7 @@ rules = [
   # CLI behavior and documentation.
   "spec.behavior.cli => cli_artifacts | spec.architecture.errors",
   "spec.behavior.config => config_artifacts",
+  "spec.behavior.diagrams => diagram_artifacts",
   "spec.behavior.file_paths => path_artifacts",
   "spec.behavior.skill_fixtures | spec.documentation.skill_fixtures => skill_fixtures",
   "spec.meta.language => readme | changelog | skill_fixtures",

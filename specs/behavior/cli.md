@@ -43,6 +43,8 @@ Donna MUST support the following command forms.
 - `init` — Starter configuration.
 - `list` — Discover workflows.
 - `describe WORKFLOW` — Show inputs, outputs and the run command.
+- `diagram workflow [OPTIONS] WORKFLOW` — Generate Mermaid source for a workflow.
+- `diagram session [OPTIONS]` — Generate Mermaid source for the current workflow stack.
 - `render [OPTIONS] ARTIFACT` — Render an artifact.
 - `validate [OPTIONS] [ARTIFACT...]` — Validate selected/all artifacts.
 - `new-session` — Fresh session.
@@ -116,6 +118,7 @@ The following cells MUST remain ordinary output and MUST NOT be forwarded as jou
 
 - artifact-status cells.
 - workflow-description cells.
+- workflow-diagram and session-diagram cells.
 - workflow-result cells.
 - rendered-artifact cells.
 - hint cells.
@@ -247,6 +250,22 @@ Describe MUST list only the workflow's [declared inputs and outputs](#variable-d
 For each input, it MUST show the default value or mark the input as required.
 Human and LLM output MUST include a `donna run` command with the selected protocol, configuration path and normalized workflow id.
 Automation output MUST include the summary in `content` and both `inputs` and `outputs` arrays, even when empty.
+
+## `donna diagram` command group
+
+Both commands MUST follow the [Mermaid diagram specification](diagrams.md) for diagram options and source generation.
+Both commands MUST leave workflows and session state unchanged.
+They MUST NOT start workflows or create sessions.
+
+By default, Donna MUST emit one `workflow_diagram` or `session_diagram` result cell for the selected command.
+Human output MUST show the Mermaid source and LLM output MUST enclose it in a `mermaid` code fence.
+Automation output MUST include the cell type in `type` and the raw source in `content`.
+For a workflow diagram it MUST also include the normalized `artifact_id`.
+
+With `-o FILE` or `--output FILE`, Donna MUST write only the raw UTF-8 Mermaid source to the file and emit a success cell in place of the diagram cell.
+The filename extension MUST NOT affect the content.
+If generation fails, Donna MUST leave the destination untouched.
+If writing fails, Donna MUST report a command failure.
 
 ## `donna render` command
 
