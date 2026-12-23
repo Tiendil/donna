@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1084" viewBox="0 0 1200 1084" role="img" aria-labelledby="title description">
+  <title id="title">How Donna guides a coding agent through a Markdown workflow</title>
+  <desc id="description">A coding agent starts a Markdown workflow from the command line. Donna saves progress locally. The dots stand for formatting and lint checks before Donna runs pytest. If the tests pass, the workflow finishes. If they fail, Donna gives the agent the test report and a command to report back. The agent applies a patch and runs that command. Donna checks that the workflow allows the next step and runs the tests again. The agent can choose among allowed steps. Let the agent supply inputs to workflows and steps. One workflow can call another and use its results. Jinja2 templates let workflows share instructions. An agent can write its plan as a new workflow and run it immediately. The workflow is the program. Donna is the CPU. A workflow can ask the agent to write and run another. The new workflow can do the same.</desc>
+  <style>
+    text { font-family: Arial, "Liberation Sans", sans-serif; font-size: 21px; fill: #c6d3e2 }
+    .name { font-size: 56px; font-weight: 700; letter-spacing: -2px; fill: #f5f8fc }
+    .subtitle { font-size: 31px; font-weight: 700; fill: #f5f8fc }
+    .heading { font-size: 27px; font-weight: 700; fill: #f5f8fc }
+    .step { font-size: 25px; fill: #f5f8fc }
+    .section { font-size: 23px; font-weight: 700; fill: #e4ecf7 }
+    .mono { font-family: "Liberation Mono", Consolas, monospace; font-size: 19px; fill: #c4d2e0 }
+    .summary { font-size: 20px }
+    .cli { font-size: 18.5px }
+    .label { font-weight: 700; fill: #e0eaf4 }
+    .markdown, .agent { font-weight: 700; fill: #95cdff }
+    .donna { font-weight: 700; fill: #76e3bd }
+    .muted { fill: #96acc1 }
+    .ellipsis { font-size: 23px; font-weight: 700; fill: #a7bdd3; text-anchor: middle }
+    .secondary { font-size: 20px; fill: #b6c8db }
+    .source { fill: #b2c2d3 }
+    .key { font-weight: 700; fill: #edf4fd }
+    .pass { fill: #76e3bd }
+    .fail { fill: #ffbf78 }
+    .branch { font-size: 19px; font-weight: 700 }
+    .line { fill: none; stroke-linecap: round; stroke-linejoin: round }
+    .divider { stroke: #31455a; stroke-width: 1.5 }
+  </style>
+  <defs>
+    <g id="agent" class="line" stroke="#90cdfc" stroke-width="2.6">
+      <circle r="27" fill="#192f46" stroke="none"/>
+      <path d="M0 -9v-6 M-17 -2v7 M17 -2v7"/>
+      <circle cy="-15" r="2.6" fill="#90cdfc" stroke="none"/>
+      <rect x="-13" y="-9" width="26" height="21" rx="7"/>
+      <path d="M-5 0v3 M5 0v3" stroke-width="3.5"/>
+    </g>
+    <g id="donna" class="line" stroke="#76e3bd" stroke-width="3.6">
+      <circle r="27" fill="#103b36" stroke="none"/>
+      <path d="M-12 -9l10 9-10 9 M1 9h11"/>
+    </g>
+  </defs>
+  <rect width="1200" height="1084" rx="16" fill="#0c1622"/>
+  <path class="line" d="M40 30l20 18-20 18 M71 66h23" stroke="#76e3bd" stroke-width="8"/>
+  <text class="name" x="114" y="67">Donna</text>
+  <path class="divider" d="M320 24v49 M36 100h1128 M36 759h1128 M36 998h1128"/>
+  <text class="subtitle" x="345" y="44">Deterministic workflows for coding agents</text>
+  <text class="secondary" x="346" y="76">You define the steps. Donna saves progress and tells the agent what’s next.</text>
+
+  <!-- The example skips the formatting and lint steps. -->
+  <text class="heading" x="36" y="146">How an agent uses Donna’s CLI</text>
+  <text x="36" y="180">In this example, a workflow checks a code change.</text>
+  <g class="line" stroke="#7991aa" stroke-width="2.6">
+    <path d="M81 271v38m-6-6 6 6 6-6"/>
+    <path d="M81 376v42m-6-6 6 6 6-6" stroke="#ffbf78"/>
+    <path d="M81 486v54m-6-6 6 6 6-6"/>
+    <path d="M81 610v53m-6-6 6 6 6-6"/>
+    <path d="M49 696q-21 0-21-19V361q0-19 21-19m-8-8 8 8-8 8"/>
+    <path d="M393 335h103m-7-7 7 7-7 7" stroke="#76e3bd"/>
+  </g>
+
+  <use href="#agent" x="81" y="237"/>
+  <text class="step" x="128" y="223"><tspan class="agent">The agent</tspan> starts the workflow</text>
+  <text class="mono cli" x="128" y="255">donna -p llm run @/workflows/check.donna.md</text>
+
+  <path class="divider" d="M128 293h222 M414 293h222"/>
+  <text class="mono ellipsis" x="382" y="299">···</text>
+
+  <use href="#donna" x="81" y="342"/>
+  <text class="step" x="128" y="334"><tspan class="donna">Donna</tspan> runs a script</text>
+  <text x="128" y="367">It runs the project’s tests with pytest.</text>
+  <text class="branch pass" x="444" y="321" text-anchor="middle">Tests pass</text>
+  <circle cx="530" cy="335" r="20" fill="#76e3bd"/>
+  <path class="line" d="M520 335l7 7 13-15" stroke="#0d2923" stroke-width="3.7"/>
+  <text class="section pass" x="562" y="343">Finish</text>
+
+  <text class="branch fail" x="108" y="404">Tests fail</text>
+  <use href="#donna" x="81" y="451"/>
+  <text class="step" x="128" y="441"><tspan class="donna">Donna</tspan> pauses and asks for a fix</text>
+  <text x="128" y="473">The agent gets the test report and a reply</text>
+  <text x="128" y="500">command with the request ID and next step.</text>
+
+  <use href="#agent" x="81" y="576"/>
+  <text class="step" x="128" y="549"><tspan class="agent">The agent</tspan> applies its patch and replies</text>
+  <text class="mono cli" x="128" y="578">git apply fix.patch</text>
+  <text class="mono cli" x="128" y="604">donna -p llm complete-action-request AR-12-m \</text>
+  <text class="mono cli" x="151" y="630">@/workflows/check.donna.md:test</text>
+
+  <use href="#donna" x="81" y="696"/>
+  <text class="step" x="128" y="688"><tspan class="donna">Donna</tspan> checks the reply and resumes</text>
+  <text x="128" y="720">The workflow defines which step can run next.</text>
+
+  <!-- Markdown from the same workflow. -->
+  <text class="heading" x="672" y="146">A workflow is a Markdown file</text>
+  <rect x="672" y="167" width="492" height="572" rx="12" fill="#12202f" stroke="#314459" stroke-width="1.5"/>
+  <path class="line" d="M694 181h13l6 6v16h-19z M707 181v7h6 M699 193h9m-9 5h6" stroke="#90cdfc" stroke-width="1.9"/>
+  <text class="mono label" x="725" y="199">workflows/check.donna.md</text>
+  <path class="divider" d="M673 215h490"/>
+  <text class="mono markdown" x="692" y="246"># Check a change</text>
+  <text class="summary" x="692" y="275">Check the code and run the tests.</text>
+  <path class="divider" d="M692 293h194 M950 293h194"/>
+  <text class="mono ellipsis" x="918" y="299">···</text>
+
+  <text class="mono markdown" x="692" y="326">## Run tests</text>
+  <text class="mono muted" x="692" y="356">```toml donna</text>
+  <text class="mono source" x="692" y="379">id = "test"</text>
+  <text class="mono source" x="692" y="402">kind = "donna.lib.<tspan class="key">run_script</tspan>"</text>
+  <text class="mono pass" x="692" y="425">on_success = "finish()"</text>
+  <text class="mono fail" x="692" y="448">on_failure = "fix(report=stdout)"</text>
+  <text class="mono muted" x="692" y="471">```</text>
+  <text class="mono muted" x="692" y="505">```bash donna script</text>
+  <text class="mono source" x="692" y="528">#!/usr/bin/env bash</text>
+  <text class="mono" x="692" y="551">pytest -q 2&gt;&amp;1</text>
+  <text class="mono muted" x="692" y="574">```</text>
+
+  <text class="mono markdown" x="692" y="608">## Fix failing tests</text>
+  <text class="summary" x="692" y="636">Fix the code and ask Donna to retry.</text>
+  <text class="mono muted" x="692" y="667">```toml donna</text>
+  <text class="mono source" x="692" y="689">id = "<tspan class="fail">fix</tspan>"</text>
+  <text class="mono source" x="692" y="711">kind = "donna.lib.<tspan class="key">request_action</tspan>"</text>
+  <text class="mono muted" x="692" y="728">···</text>
+
+  <!-- Other workflows and project files. -->
+  <text class="section" x="36" y="798">More ways to use Donna</text>
+  <g class="line" stroke="#90b5d7" stroke-width="2.4">
+    <path d="M50 843v-5q0-6-9-6v-8m-4 4 4-4 4 4 M50 838q0-6 9-6v-8m-4 4 4-4 4 4"/>
+    <path d="M39 863h22m-5-5 5 5-5 5 M61 873H39m5-5-5 5 5 5"/>
+    <path d="M39 907v-15h15v6 M39 907h6 M46 899h15v14H46z"/>
+    <path d="M60 948H41v-22h19z M41 933h19 M48 933v15"/>
+    <path d="M40 981l2-7 13-13 5 5-13 13z M52 964l5 5 M51 981h10"/>
+  </g>
+  <text x="81" y="840">Give the agent a choice of next steps.</text>
+  <text x="81" y="874">Let the agent supply inputs to workflows and steps.</text>
+  <text x="81" y="908">Let one workflow call another and use its results.</text>
+  <text x="81" y="942">Reuse instructions with Jinja2 templates.</text>
+  <text x="81" y="976">Have the agent write its plan as a workflow and run it.</text>
+
+  <text class="section" x="672" y="798">Local project files</text>
+  <path class="line" d="M686 814v124q0 6 6 6h13 M686 834h19 M686 870h19 M727 884v18q0 6 6 6h18 M727 955v10q0 6 6 6h18" stroke="#516981" stroke-width="2"/>
+  <text class="mono" x="716" y="840">donna.toml</text>
+  <text class="mono" x="716" y="876">workflows/</text>
+  <text class="mono" x="762" y="914">check.donna.md</text>
+  <text class="mono" x="716" y="950">.session/donna/</text>
+  <text class="mono" x="762" y="977">state.json</text>
+  <text class="secondary" x="980" y="840">Project settings</text>
+  <text class="secondary" x="980" y="914">Test a change</text>
+  <text class="secondary" x="980" y="977">Saved progress</text>
+
+  <g class="line" stroke="#76e3bd" stroke-width="2.7" transform="translate(67 1041)">
+    <rect x="-20" y="-20" width="40" height="40" rx="5"/>
+    <rect x="-10" y="-10" width="20" height="20" rx="2"/>
+    <path d="M-12 -27v7 M0 -27v7 M12 -27v7 M-12 20v7 M0 20v7 M12 20v7 M-27 -12h7 M-27 0h7 M-27 12h7 M20 -12h7 M20 0h7 M20 12h7"/>
+  </g>
+  <text class="section" x="119" y="1035">The workflow is the program. <tspan class="donna">Donna</tspan> is the CPU.</text>
+
+  <g class="line" stroke="#95cdff" stroke-width="2.1" transform="translate(130 1059)">
+    <path d="M-1 4h-8v-14H5v7 M-3 -3h13v13H-3z"/>
+  </g>
+  <text x="151" y="1066">A workflow can ask the agent to write and run another. The new workflow can do the same.</text>
+</svg>
