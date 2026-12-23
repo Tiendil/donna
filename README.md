@@ -1,5 +1,5 @@
 
-![How Donna works](./docs/images/explanation.jpg)
+![How Donna works](https://raw.githubusercontent.com/Tiendil/donna/main/docs/images/explanation.svg)
 
 # Donna
 
