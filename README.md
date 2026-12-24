@@ -41,10 +41,10 @@ Below you'll find a simplified workflow that checks the current time, asks the a
 From the repository root, preview the [tea workflow](./workflows/examples/time_to_drink_tea.donna.md) without running it.
 
 ```bash
-donna diagram workflow --ids @/workflows/examples/time_to_drink_tea.donna.md
+donna diagram workflow @/workflows/examples/time_to_drink_tea.donna.md
 ```
 
-The default `human` output is [Mermaid source](#mermaid-diagrams). `--ids` shows each operation’s `id` beside its title.
+The default `human` output is [Mermaid source](#mermaid-diagrams).
 
 **Get Current Time** saves the script’s standard output in `current_time`. Both arrows show this as *stdout → current_time*.
 
@@ -54,10 +54,10 @@ The default `human` output is [Mermaid source](#mermaid-diagrams). `--ids` shows
 ```mermaid
 flowchart TB
     w_0(["Start · Is it time to drink tea?"])
-    w_1["Get Current Time · get_current_time"]
-    w_2("Ask About Tea · ask_about_tea")
-    w_3("Turn On Kettle · turn_on_kettle")
-    w_4(["Finish · finish"])
+    w_1["Get Current Time"]
+    w_2("Ask About Tea")
+    w_3("Turn On Kettle")
+    w_4(["Finish"])
     w_0 --> w_1
     w_1 -->|"`Success
 *stdout → current_time*`"| w_2
@@ -375,7 +375,7 @@ Preview the [tea workflow](#example) or inspect the current session.
 Neither command runs a workflow or changes the session.
 
 ```bash
-donna diagram workflow --ids @/workflows/examples/time_to_drink_tea.donna.md -o tea.mmd
+donna diagram workflow @/workflows/examples/time_to_drink_tea.donna.md -o tea.mmd
 donna diagram session
 ```
 
