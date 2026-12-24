@@ -27,6 +27,7 @@ from donna.machine.errors import (
     WorkflowSectionNotWorkflow,
 )
 from donna.machine.operations import (
+    FsmMode,
     OperationConfig,
     OperationMeta,
     Transition,
@@ -52,6 +53,7 @@ from donna.machine.operations import (
 from donna.machine.primitives import Primitive
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, services_scope
+from donna.presentation import OperationDiagramConfig, Shape
 
 
 class TestTransition:
@@ -346,6 +348,20 @@ class TestOperationMeta:
 
 
 class TestOperationConfig:
+    @pytest.mark.parametrize(
+        ("mode", "expected"),
+        [(FsmMode.normal, Shape.rectangle), (FsmMode.start, Shape.rectangle), (FsmMode.final, Shape.stadium)],
+    )
+    def test_resolve_diagram__only_final_mode_defaults_to_stadium(self, mode: FsmMode, expected: Shape) -> None:
+        config = OperationConfig(
+            id=make.SECONDARY_SECTION_ID,
+            kind=make.PRIMITIVE_PATH,
+            fsm_mode=mode,
+            diagram=OperationDiagramConfig(label="Review"),
+        )
+
+        assert config.resolve_diagram("Original heading").shape == expected
+
     def test_model_validate__defers_workflow_name_resolution(self) -> None:
         config = OperationConfig.model_validate(
             {"id": "done", "kind": "donna.lib.finish", "contract": {"inputs": ["summary"]}}

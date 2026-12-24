@@ -1,10 +1,10 @@
-import importlib
-
+import pytest
 from pytest_mock import MockerFixture
 
 from donna.context.primitives import PrimitivesCache
 from donna.domain.python_path import PythonPath
 from donna.machine import errors as machine_errors
+from donna.machine.primitives import Primitive
 from donna.machine.tests import make as machine_make
 from donna.machine.tests.test_primitives import sample_primitive
 
@@ -16,35 +16,16 @@ def _python_path(value: str) -> PythonPath:
 
 
 class TestPrimitivesCache:
-    def test_resolve__keeps_separate_caches_independent(self, mocker: MockerFixture) -> None:
-        first = PrimitivesCache()
-        second = PrimitivesCache()
-        load_module = mocker.spy(importlib, "import_module")
-
-        assert first.resolve(machine_make.PRIMITIVE_PATH).is_ok()
-        assert first.resolve(machine_make.PRIMITIVE_PATH).is_ok()
-        assert second.resolve(machine_make.PRIMITIVE_PATH).is_ok()
-
-        assert load_module.call_count == 2
-
-    def test_resolve__returns_primitive_from_python_path(self) -> None:
+    def test_resolve__keeps_the_resolved_instance_only_in_its_own_cache(self, mocker: MockerFixture) -> None:
         cache = PrimitivesCache()
+        path = machine_make.PRIMITIVE_PATH
+        assert cache.resolve(path).unwrap() is sample_primitive
 
-        result = cache.resolve(machine_make.PRIMITIVE_PATH)
+        replacement = Primitive()
+        mocker.patch(str(path), new=replacement)
 
-        assert result.is_ok()
-        assert result.unwrap() == sample_primitive
-
-    def test_resolve__uses_cached_primitive_on_repeated_calls(self, mocker: MockerFixture) -> None:
-        cache = PrimitivesCache()
-        assert cache.resolve(machine_make.PRIMITIVE_PATH).is_ok()
-        import_module = mocker.patch("donna.context.primitives.importlib.import_module")
-
-        result = cache.resolve(machine_make.PRIMITIVE_PATH)
-
-        assert result.is_ok()
-        assert result.unwrap() == sample_primitive
-        import_module.assert_not_called()
+        assert cache.resolve(path).unwrap() is sample_primitive
+        assert PrimitivesCache().resolve(path).unwrap() is replacement
 
     def test_resolve__rejects_path_without_attribute_name(self) -> None:
         result = PrimitivesCache().resolve(_python_path("primitive"))
@@ -71,10 +52,9 @@ class TestPrimitivesCache:
         assert error.import_path == "donna.machine.tests.test_primitives.missing_primitive"
         assert error.module_path == "donna.machine.tests.test_primitives"
 
-    def test_resolve__reports_non_primitive_object(self) -> None:
-        result = PrimitivesCache().resolve(_python_path("donna.machine.tests.test_primitives.sample_non_primitive"))
+    @pytest.mark.parametrize("path", ["donna.machine.tests.test_primitives.sample_non_primitive", "donna.lib.goto"])
+    def test_resolve__rejects_non_primitive_objects(self, path: str) -> None:
+        [error] = PrimitivesCache().resolve(_python_path(path)).unwrap_err()
 
-        assert result.is_err()
-        error = result.unwrap_err()[0]
         assert isinstance(error, machine_errors.PrimitiveNotPrimitive)
-        assert error.import_path == "donna.machine.tests.test_primitives.sample_non_primitive"
+        assert error.import_path == path

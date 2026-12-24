@@ -14,28 +14,50 @@ from donna.machine.calls import QuotedOperationCall, QuotedWorkflowCall
 from donna.machine.changes import Change
 from donna.machine.errors import RunWorkflowUnassignedInput
 from donna.machine.operations import (
+    FlowRoute,
     OperationConfig,
-    OperationKind,
+    SectionFlow,
     Transition,
     WorkflowCallMeta,
     get_workflow_meta,
     validate_workflow_call,
 )
+from donna.machine.primitives import Primitive
 from donna.machine.state_transitions import prepare_return_to_caller, prepare_workflow_start
 from donna.machine.tasks import Task, VariableValues, WorkUnit
+from donna.presentation import OperationDiagramConfig, Shape
 from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
 from donna.workspaces import markdown
 from donna.workspaces.paths import normalize_artifact_id
 
 
+class RunWorkflowDiagramConfig(OperationDiagramConfig):
+    shape: Shape = Shape.subroutine
+
+
 class RunWorkflowConfig(OperationConfig):
+    diagram: RunWorkflowDiagramConfig = pydantic.Field(default_factory=RunWorkflowDiagramConfig)
     child: QuotedWorkflowCall
     capture: dict[VariableName, VariableName] = pydantic.Field(default_factory=dict)
     next: QuotedOperationCall
 
 
-class RunWorkflow(MarkdownTailSectionMixin, OperationKind):
+class RunWorkflow(MarkdownTailSectionMixin, Primitive):
     config_class: ClassVar[type[RunWorkflowConfig]] = RunWorkflowConfig
+
+    @unwrap_to_error
+    def describe_control_flow(self, artifact: Artifact, section_id: SectionId) -> Result[SectionFlow]:
+        meta = artifact.get_section(section_id).unwrap().meta
+        assert isinstance(meta, WorkflowCallMeta)
+        [continuation] = meta.allowed_transitions
+        return Ok(
+            SectionFlow(
+                routes=[FlowRoute(transition=continuation)],
+                child=meta.workflow_id,
+                inputs_from=dict(meta.inputs_from.items()),
+                outputs_from=meta.outputs_from,
+            )
+        )
 
     @unwrap_to_error
     def markdown_construct_meta(

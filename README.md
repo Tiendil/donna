@@ -27,6 +27,7 @@ As a bonus, **Donna saves tokens** because the agent does not need to reason abo
 - **Agent-aware automation** — Scripted steps run automatically; agent work is requested when needed.
 - **Nested workflows** — Workflows can start child workflows, generate new ones, or delegate workflow selection to the agent.
 - **Readable workflow sources** — Each workflow is a single Markdown file with a clear structure.
+- **Mermaid diagrams** — Inspect workflow routes or see which workflows and requests are waiting in the current session.
 - **Built-in help for agents** — Your agent can run `donna skill` to get detailed docs written for agents.
 - **Local session state** — Workflow progress stays inspectable and resumable inside the project.
 - **Progress journaling** — Live console messages keep agents informed during long operations; an optional command forwards them externally.
@@ -37,27 +38,27 @@ I use Donna to develop Donna itself — you can find real examples of workflows 
 
 Below you'll find a simplified workflow that checks the current time, asks the agent whether it is time to drink tea, and branches according to the agent's answer.
 
-Here is its schema:
+You can see both branches before running the [tea workflow](./workflows/examples/time_to_drink_tea.donna.md).
 
+```bash
+donna diagram workflow --no-ids --no-bindings @/workflows/examples/time_to_drink_tea.donna.md
 ```
-[Get Current Time]
-          |
-          v
-   [Ask About Tea]
-          |
-     +----+----+
-     |         |
-    yes        no
-     |         |
-     v         |
-  [Turn On     |
-   Kettle]     |
-     |         |
-     +----+----+
-          |
-          v
-       [Finish]
 
+The default human protocol prints this Mermaid source. The script can also go straight to Finish if it fails.
+
+```mermaid
+flowchart TB
+    w_0(["Start · Is it time to drink tea?"])
+    w_1["Get Current Time"]
+    w_2{"Ask About Tea"}
+    w_3("Turn On Kettle")
+    w_4(["Finish"])
+    w_0 --> w_1
+    w_1 -->|"Success"| w_2
+    w_1 -->|"Failure"| w_4
+    w_2 --> w_3
+    w_2 --> w_4
+    w_3 --> w_4
 ```
 
 Actual workflow code:
@@ -361,6 +362,30 @@ Read the built-in usage documentation:
 donna skill usage
 ```
 
+### Mermaid diagrams
+
+Use `diagram workflow` to inspect every declared route, including loops. Use `diagram session` to see the current stack, pending requests and queued work.
+Neither command runs operations or changes the session.
+
+```bash
+donna diagram workflow @/workflows/polish.donna.md --direction LR --depth 1 -o workflow.mmd
+donna diagram session
+```
+
+`--depth 1` expands one level of automatic child calls. The default keeps calls collapsed.
+Both commands default to Flowchart. For [Agentflow](https://mermaid.js.org/syntax/agentflow.html), use `--syntax agentflow` with a renderer that supports Mermaid 12.3 or later.
+See the [diagram options and examples](./specs/behavior/diagrams.md).
+
+Donna generates source without a Mermaid installation. `-o` always saves raw source, regardless of the filename extension.
+You can render that file with [Mermaid CLI](https://github.com/mermaid-js/mermaid-cli).
+
+```bash
+mmdc -i workflow.mmd -o workflow.svg
+mmdc -i workflow.mmd -o workflow.png
+```
+
+For a terminal preview of a simple flowchart, try [mermaid-ascii](https://github.com/AlexanderGrooff/mermaid-ascii) with `mermaid-ascii -f workflow.mmd`. Support for shapes and labels varies by renderer.
+
 ### Output protocols
 
 Select the output protocol with the global `-p` option before the subcommand:
@@ -391,6 +416,7 @@ You can get detailed documentation by running `donna skill workflows` or asking 
 Donna workflow artifacts are Markdown files ending with `.donna.md`. Donna discovers them by recursively scanning the configured `workflow_dirs`.
 
 A workflow file has one H1 section for the workflow and H2 sections for operations. Section config is written in fenced `toml donna` code blocks. Transitions are declared in operation config or request text, depending on the operation kind, and validated before execution.
+Give every operation and hint a unique `id`. Donna derives diagrams from the headings and declarations. An optional `[diagram]` table customizes how a section appears.
 
 Common built-in operation kinds:
 

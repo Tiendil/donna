@@ -120,6 +120,13 @@ class SessionStateNotInitialized(EnvironmentError):
     ways_to_fix: list[str] = ["Run `donna new-session` to create fresh session state."]
 
 
+class SessionStateUnreadable(EnvironmentError):
+    code: str = "donna.machine.session_state_unreadable"
+    message: str = "The saved session is invalid. {error.reason}"
+    ways_to_fix: list[str] = ["Restore a valid copy of the session file and check that its workflows still match."]
+    reason: str
+
+
 class SessionStateChangedExternally(EnvironmentError):
     code: str = "donna.machine.session_state_changed_externally"
     message: str = "Session state changed after Donna loaded it in the current process."
@@ -249,12 +256,12 @@ class PrimitiveNotAvailable(EnvironmentError):
 
 class PrimitiveNotPrimitive(EnvironmentError):
     code: str = "donna.machine.primitive_not_primitive"
-    message: str = "`{error.import_path}` is not a Primitive instance."
+    message: str = "`{error.import_path}` does not identify a section kind."
     ways_to_fix: list[str] = [
-        "Check the primitive name for typos.",
-        "Ensure you are using the correct module for the desired primitive.",
-        "Check specifications for the correct primitive to use.",
-        "Ensure the referenced object is a `donna.machine.primitives.Primitive` instance.",
+        "Check the section's `kind` or the `[defaults]` table in `donna.toml`. Use "
+        "`donna.lib.workflow` for H1 or `donna.lib.request_action` for an H2 action request.",
+        "See `donna -p llm skill workflows` for examples of section kinds and template directives.",
+        "For a custom kind, point to an instance of `donna.machine.primitives.Primitive`.",
     ]
     import_path: str
 

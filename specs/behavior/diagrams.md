@@ -53,8 +53,7 @@ Donna MUST use the following default shapes in both syntaxes.
 | --- | --- |
 | Start node | Stadium |
 | `run_script` | Rectangle |
-| `request_action` with one distinct destination | Rounded rectangle |
-| `request_action` with multiple distinct destinations | Diamond |
+| `request_action` | Rounded rectangle |
 | `run_workflow` | Subroutine |
 | `output` | Parallelogram |
 | `finish` or another final operation | Stadium |
@@ -91,8 +90,7 @@ If the child already occurs on the current chain of calls, Donna MUST keep that 
 
 ### Visible details
 
-In workflow diagrams, `--ids` MUST show explicitly declared operation ids and `--no-ids` MUST omit them.
-Donna MUST always omit automatically generated section ids from workflow diagram labels.
+In workflow diagrams, `--ids` MUST show the [required operation ids](file_paths.md#artifact-section-ids) and `--no-ids` MUST omit them.
 `donna diagram workflow` MUST accept the following additional pairs of flags.
 
 - `--bindings` and `--no-bindings` control argument mappings and captures.
@@ -130,7 +128,7 @@ It MUST reject choice labels for undeclared destinations.
 An invalid override MUST produce a diagnostic identifying the section and the offending field.
 Overrides MUST NOT change the available transitions, execution behavior or guidance shown to the agent.
 
-For a request with destinations `turn_on_kettle` and `finish`, the following overrides label both choices while leaving the default diamond shape in effect.
+For a request with destinations `turn_on_kettle` and `finish`, the following overrides label both choices and keep the default rounded rectangle.
 
 ```toml
 [diagram]
@@ -145,7 +143,7 @@ With `--no-ids`, the corresponding part of the Flowchart diagram could look like
 
 ```mermaid
 flowchart TB
-    ask{"Tea time?"} -->|Yes| kettle("Turn On Kettle")
+    ask("Tea time?") -->|Yes| kettle("Turn On Kettle")
     ask -->|No| done([Finish])
     kettle --> done
 ```
@@ -213,7 +211,7 @@ flowchart TB
     review -.- approve("Pending · AR-17 · Approve")
 ```
 
-### Labels and unavailable artifacts
+### Labels and validation
 
 The saved session MUST determine which invocations, operations and connections appear.
 Donna MUST use the current heading of each matching workflow or operation as its default title, including the H1 for workflow startup.
@@ -224,6 +222,5 @@ With `--ids`, Donna MUST include the artifact id of each workflow and the local 
 With `--no-ids`, Donna MUST omit those ids.
 Task and action request ids MUST always remain visible.
 
-If an artifact cannot be loaded or a saved section id no longer matches, Donna MUST keep the affected entry and mark its title unavailable.
-For a pending request, Donna MUST show the saved request title when available in place of the missing operation title.
+Donna MUST report session validation failures, unavailable artifacts and missing saved sections as errors without producing a partial diagram.
 Changes to a workflow MUST NOT redirect a saved call or change the pending work shown.

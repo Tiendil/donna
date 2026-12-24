@@ -94,6 +94,13 @@ class TestResolveHintReferences:
 
 
 class TestHint:
+    def test_describe_control_flow__excludes_referenced_hints(self) -> None:
+        hint = machine_make.artifact_section(id=SectionId("rules"), meta=HintMeta(referenced_variables=[]))
+        owner = machine_make.artifact_section(primary=True, meta=BuiltinWorkflowMeta(hints=frozenset({hint.id})))
+        artifact = machine_make.artifact([owner, hint])
+
+        assert Hint().describe_control_flow(artifact, hint.id).unwrap() is None
+
     def test_validate_section__checks_variables_in_unreferenced_hints(self) -> None:
         primary = machine_make.artifact_section(primary=True, meta=WorkflowMeta())
         name = VariableName("unknown")

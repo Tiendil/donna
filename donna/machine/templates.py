@@ -10,7 +10,6 @@ from llm_tool_cli.core.result import Ok, Result
 from llm_tool_cli.paths import ProjectPathId
 
 from donna.domain.ids import SectionId, VariableName
-from donna.machine.primitives import Primitive
 from donna.machine.tasks import Task, WorkUnit
 
 if TYPE_CHECKING:
@@ -98,7 +97,12 @@ class ArtifactRenderContext(BaseEntity):
 RENDER_CONTEXT_VIEW = ArtifactRenderContext(primary_mode=RenderMode.view)
 
 
-class Directive(Primitive, ABC):
+class Directive(BaseEntity, ABC):
+    """Render a template call and report its effects during workflow analysis.
+
+    Expose an instance in an importable module and call its dotted path in a Jinja expression.
+    """
+
     def apply_directive(  # noqa: E704
         self,
         context: DirectiveContext,

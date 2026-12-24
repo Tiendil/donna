@@ -1,4 +1,3 @@
-import uuid
 from typing import ClassVar, Never, Protocol, cast
 
 from llm_tool_cli.core.errors import EnvironmentErrors, error_scope
@@ -109,6 +108,7 @@ class MarkdownSectionMixin:
 
         return Ok(
             ArtifactSection(
+                diagram=section_config.resolve_diagram(title),
                 id=section_config.id,
                 artifact_id=artifact_id,
                 kind=section_config.kind,
@@ -180,9 +180,14 @@ def construct_artifact_from_bytes(
     default_primary_section_kind: PythonPath,
     default_primary_section_id: SectionId,
 ) -> Result[Artifact]:
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        error = world_errors.ArtifactUnreadable(artifact_id=artifact_id, reason="Expected UTF-8 text.")
+        return Err([error.with_cause(exc)])
     return construct_artifact_from_markdown_source(
         artifact_id,
-        content.decode("utf-8"),
+        text,
         render_context,
         default_section_kind=default_section_kind,
         default_primary_section_kind=default_primary_section_kind,
@@ -254,9 +259,6 @@ def construct_sections_from_markdown(  # noqa: CCR001
 
     for section in sections:
         data = section.config(artifact_id=artifact_id).unwrap()
-
-        if "id" not in data or data["id"] is None:
-            data["id"] = SectionId("markdown" + uuid.uuid4().hex.replace("-", ""))
 
         if "kind" not in data:
             data["kind"] = default_section_kind

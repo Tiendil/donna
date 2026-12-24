@@ -34,7 +34,11 @@ class FilesystemRawArtifact(BaseEntity):
 
     @unwrap_to_error
     def render(self, artifact_id: ArtifactId, render_context: ArtifactRenderContext) -> Result["Artifact"]:
-        return Ok(render_markdown_artifact(artifact_id, self.get_bytes(), render_context).unwrap())
+        try:
+            content = self.get_bytes()
+        except OSError as exc:
+            return Err([world_errors.ArtifactUnreadable(artifact_id=artifact_id, reason=str(exc)).with_cause(exc)])
+        return render_markdown_artifact(artifact_id, content, render_context)
 
 
 def has_donna_artifact_extension(path: ProjectPathId | RelativeProjectPath | ResolvedProjectPath | str) -> bool:

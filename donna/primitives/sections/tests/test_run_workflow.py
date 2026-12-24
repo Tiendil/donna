@@ -32,6 +32,7 @@ from donna.machine.operations import (
 )
 from donna.machine.tasks import ReturnToCaller
 from donna.machine.tests import make as machine_make
+from donna.presentation import Shape
 from donna.primitives.sections.run_workflow import RunWorkflow, RunWorkflowConfig, _workflow_inputs
 from donna.primitives.tests import make
 from donna.workspaces.errors import ArtifactNotFound, MarkdownInvalidSectionConfig
@@ -86,6 +87,14 @@ def _caller(child: str, *, required_local: bool = False, **config: object) -> Ar
 
 
 class TestRunWorkflowConfig:
+    def test_resolve_diagram__note_preserves_call_shape(self, call_config: dict[str, object]) -> None:
+        config = RunWorkflowConfig.model_validate({**call_config, "diagram": {"note": "Check the draft"}})
+
+        diagram = config.resolve_diagram("Call")
+
+        assert diagram.note == "Check the draft"
+        assert diagram.shape == Shape.subroutine
+
     @pytest.mark.parametrize(
         ("field", "value"),
         [
@@ -144,6 +153,24 @@ class TestWorkflowInputs:
 
 
 class TestRunWorkflow:
+    def test_describe_control_flow__separates_child_bindings_from_the_continuation(self) -> None:
+        call = machine_make.workflow_call(
+            "call", inputs_from={"text": "label"}, outputs_from={"local": "summary"}, next_inputs_from={"x": "local"}
+        )
+        artifact = machine_make.artifact([call])
+
+        flow = RunWorkflow().describe_control_flow(artifact, call.id).unwrap()
+
+        assert flow.child == machine_make.CHILD_ID
+        assert flow.inputs_from == {"text": "label"}
+        assert flow.outputs_from == {"local": "summary"}
+        [continuation] = flow.routes
+        assert continuation.transition == Transition(
+            destination_id=machine_make.SECONDARY_SECTION_ID,
+            field="next",
+            inputs_from={VariableName("x"): VariableName("local")},
+        )
+
     @pytest.fixture(autouse=True)
     def workspace(self, tmp_path: Path, default_workspace_config: None) -> Iterator[None]:
         child = tmp_path / "workflows/child.donna.md"

@@ -45,8 +45,8 @@ from donna.machine.errors import (
     WorkflowOutputTypeMismatch,
     WorkflowSectionNotWorkflow,
 )
-from donna.machine.primitives import Primitive
 from donna.machine.tasks import OperationVisit, Task, VariableValues
+from donna.presentation import DiagramPresentation, OperationDiagramConfig
 
 type VariableDeclarations = Mapping[VariableName, VariableDeclaration[object]]
 type NamedVariableDeclaration = tuple[VariableName, VariableDeclaration[object]]
@@ -56,10 +56,6 @@ class FsmMode(enum.StrEnum):
     start = "start"
     normal = "normal"
     final = "final"
-
-
-class OperationKind(Primitive):
-    pass
 
 
 class Transition(BaseEntity):
@@ -77,6 +73,32 @@ class Transition(BaseEntity):
     @classmethod
     def automatic(cls, field: str, route: OperationCall) -> Self:
         return cls(destination_id=route.id, field=field, inputs_from=route.inputs_from)
+
+
+class FlowRoute(BaseEntity):
+    """Describe when a transition is taken without changing its execution.
+
+    The primitive supplies a plain-text condition name when one applies.
+    Set is_failure independently of the name for routes that handle failures.
+    """
+
+    transition: Transition
+    condition: str | None = None
+    is_failure: bool = False
+
+
+class SectionFlow(BaseEntity):
+    """Declared routes, referenced hints and data passed to and from a section.
+
+    Both mappings use the destination name as the key. Script inputs use argument
+    or environment fields, while child workflows use their own variable names.
+    """
+
+    routes: list[FlowRoute]
+    hints: list[SectionId] = pydantic.Field(default_factory=list)
+    inputs_from: Mapping[str, BindingSource] = pydantic.Field(default_factory=dict)
+    outputs_from: Mapping[VariableName, str] = pydantic.Field(default_factory=dict)
+    child: ArtifactId | None = None
 
 
 class VariableScopeMeta(ArtifactSectionMeta):
@@ -192,9 +214,13 @@ class WorkflowMeta(VariableScopeMeta):
 
 
 class OperationConfig(ArtifactSectionConfig):
+    diagram: OperationDiagramConfig = pydantic.Field(default_factory=OperationDiagramConfig)
     fsm_mode: FsmMode = FsmMode.normal
     vars: dict[VariableName, VariableConfig] = pydantic.Field(default_factory=dict)
     contract: InputContractConfig = pydantic.Field(default_factory=InputContractConfig)
+
+    def resolve_diagram(self, title: str) -> DiagramPresentation:
+        return self.diagram.resolve(title, is_endpoint=self.fsm_mode is FsmMode.final)
 
 
 class OperationMeta(VariableScopeMeta):

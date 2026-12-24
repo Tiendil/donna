@@ -312,6 +312,26 @@ class TestScriptInputs:
 
 
 class TestRunScript:
+    def test_describe_control_flow__preserves_script_conditions_and_bindings(self) -> None:
+        long_code = "9" * 4301
+        artifact = input_artifact(
+            arguments=["--when", "$when"],
+            env={"LABEL": "empty"},
+            capture={"x": "stdout"},
+            on_exit={"-2": "done()", long_code: "done()"},
+        )
+
+        flow = RunScript().describe_control_flow(artifact, make.section_id("start")).unwrap()
+
+        assert [(route.transition, route.condition, route.is_failure) for route in flow.routes] == [
+            (script_transition("on_success", "done"), "Success", False),
+            (script_transition("on_failure", "done"), "Failure", True),
+            (script_transition("on_exit.-2", "done"), "Exit -2", True),
+            (script_transition(f"on_exit.{long_code}", "done"), f"Exit {long_code}", True),
+        ]
+        assert flow.inputs_from == {"arguments[1]": "when", "env.LABEL": "empty"}
+        assert flow.outputs_from == {"x": "stdout"}
+
     @pytest.mark.parametrize(
         ("bindings", "field", "name"),
         [

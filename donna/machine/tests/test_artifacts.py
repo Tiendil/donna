@@ -8,10 +8,17 @@ from donna.domain.entities import VariableTypeName
 from donna.domain.ids import SectionId, VariableName
 from donna.domain.variable_types import BUILTIN_TYPES
 from donna.machine import errors as machine_errors
-from donna.machine.artifacts import Artifact, ArtifactSectionMeta, InputContractConfig, VariableConfig
+from donna.machine.artifacts import (
+    Artifact,
+    ArtifactSectionConfig,
+    ArtifactSectionMeta,
+    InputContractConfig,
+    VariableConfig,
+)
 from donna.machine.primitives import Primitive
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, services_scope
+from donna.presentation import DiagramPresentation, Shape
 from donna.protocol import ArtifactStatusCell
 
 
@@ -50,6 +57,15 @@ class TestInputContractConfig:
             assert isinstance(failure, FieldValidationError)
             assert isinstance(failure.diagnostic, machine_errors.DuplicateVariableReference)
             assert failure.diagnostic.variable_name == VariableName("source")
+
+
+class TestArtifactSectionConfig:
+    def test_resolve_diagram__defaults_to_the_heading_and_rectangle(self) -> None:
+        config = ArtifactSectionConfig(id=make.PRIMARY_SECTION_ID, kind=make.PRIMITIVE_PATH)
+
+        assert config.resolve_diagram("Review") == DiagramPresentation(
+            label="Review", shape=Shape.rectangle, note=None, choices={}
+        )
 
 
 class TestArtifactSectionMeta:

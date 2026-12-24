@@ -9,6 +9,7 @@ from donna.machine.changes import ChangeAddWorkUnit
 from donna.machine.errors import InvalidTransitionBinding, UnassignedTransitionSource
 from donna.machine.operations import FsmMode, OperationMeta, Transition, WorkflowMeta, validate_operation_transitions
 from donna.machine.tests import make as machine_make
+from donna.presentation import Shape
 from donna.primitives.sections.output import Output, OutputConfig, OutputMissingNextOperation
 from donna.primitives.tests import make
 from donna.workspaces.tests import make as workspace_make
@@ -41,6 +42,18 @@ def output_artifact(inputs: dict[str, str], message: VariableConfig) -> Artifact
         ),
     )
     return machine_make.artifact([workflow, source, destination])
+
+
+class TestOutputConfig:
+    def test_resolve_diagram__label_preserves_output_shape(self) -> None:
+        config = OutputConfig.model_validate(
+            {"id": "show", "kind": "donna.lib.output", "next": "done()", "diagram": {"label": "Report"}}
+        )
+
+        diagram = config.resolve_diagram("Show")
+
+        assert diagram.label == "Report"
+        assert diagram.shape == Shape.parallelogram
 
 
 class TestOutput:

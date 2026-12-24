@@ -15,7 +15,8 @@ from donna.machine.action_requests import ActionRequest
 from donna.machine.artifacts import Artifact, ArtifactSection
 from donna.machine.changes import Change, ChangeAddActionRequest
 from donna.machine.context import ExecutionContext, execution_context
-from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
+from donna.machine.operations import OperationMeta, WorkflowMeta
+from donna.machine.primitives import Primitive
 from donna.machine.state import ConsistentState, MutableState
 from donna.machine.tasks import OperationVisit, ReturnToCli, Task, WorkUnit
 from donna.machine.tests import make as machine_make
@@ -40,7 +41,7 @@ WORK_UNIT_ID = WorkUnitId("WU-2-c")
 ACTION_REQUEST_ID = ActionRequestId("AR-3-d")
 
 
-class _NoopOperation(OperationKind):
+class _NoopOperation(Primitive):
     def execute_section(
         self,
         task: Task,
@@ -51,7 +52,7 @@ class _NoopOperation(OperationKind):
         return Ok([])
 
 
-class _RequestActionOperation(OperationKind):
+class _RequestActionOperation(Primitive):
     def execute_section(
         self,
         task: Task,
@@ -74,7 +75,7 @@ def _operation_section(
     primary: bool = False,
     destinations: list[SectionId] | None = None,
 ) -> ArtifactSection:
-    return ArtifactSection(
+    return machine_make.artifact_section(
         id=id,
         artifact_id=ARTIFACT_ID,
         kind=OPERATION_KIND,
@@ -99,7 +100,7 @@ def _artifact() -> Artifact:
 def _context(
     *,
     state: ConsistentState | None = None,
-    primitive: OperationKind | None = None,
+    primitive: Primitive | None = None,
 ) -> make.RuntimeServices:
     return make.RuntimeServices(
         state=state or MutableState.build().freeze(),

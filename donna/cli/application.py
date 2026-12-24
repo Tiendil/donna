@@ -24,6 +24,7 @@ def main() -> None:
     settings.initialize(name=ToolName("donna"), config_filename=settings.ConfigFilename("donna.toml"))
 
     from donna.cli.commands import artifacts  # noqa: F401
+    from donna.cli.commands import diagrams  # noqa: F401
     from donna.cli.commands import sessions  # noqa: F401
 
     app()

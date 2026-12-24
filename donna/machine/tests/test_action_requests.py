@@ -15,7 +15,8 @@ from donna.domain.variable_types import DecimalType, IntegerType, StringType
 from donna.machine.action_requests import ActionRequest, _describe_operation_inputs, validate_pending_requests
 from donna.machine.artifacts import Artifact, VariableConfig
 from donna.machine.errors import NoActionDestinations, SessionStateChangedExternally, UndeclaredOperationInput
-from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
+from donna.machine.operations import OperationMeta, WorkflowMeta
+from donna.machine.primitives import Primitive
 from donna.machine.tasks import Task
 from donna.machine.tests import make
 from donna.machine.tests.helpers import MachineServices, services_scope
@@ -25,7 +26,7 @@ from donna.runtime.tests.make import FakeStateStore
 CONFIG_PATH = ProjectConfigPath(Path("/project/donna.toml"))
 
 
-class _Review(OperationKind):
+class _Review(Primitive):
     def supplementary_action_request_cells(
         self, task: Task, artifact: Artifact, section_id: SectionId, request_id: ActionRequestId
     ) -> Result[list[LogicCell]]:
@@ -38,7 +39,7 @@ class _Review(OperationKind):
         )
 
 
-class _UnavailableReview(OperationKind):
+class _UnavailableReview(Primitive):
     def supplementary_action_request_cells(
         self, task: Task, artifact: Artifact, section_id: SectionId, request_id: ActionRequestId
     ) -> Result[list[LogicCell]]:
@@ -79,7 +80,7 @@ class TestActionRequest:
         active = make.task(id=TaskId("T-2-c")).replace(variables=make.variables(x="active"))
         state = make.mutable_state(tasks=[issuer, active], action_requests=[request]).freeze()
         artifact = make.artifact([primary, source, done, destination])
-        services = MachineServices(artifact=artifact, state=state, primitive=OperationKind())
+        services = MachineServices(artifact=artifact, state=state, primitive=Primitive())
 
         with services_scope(services), project_config.scope(ProjectConfig(config_path=CONFIG_PATH)):
             [cell] = request.to_cells().unwrap()
@@ -142,7 +143,7 @@ class TestActionRequest:
         artifact = make.artifact([primary, source, first, last])
         request = make.action_request(operation_id=artifact_section_id(make.ARTIFACT_ID, source.id))
         state = make.mutable_state(tasks=[make.task()], action_requests=[request]).freeze()
-        services = MachineServices(artifact=artifact, state=state, primitive=OperationKind())
+        services = MachineServices(artifact=artifact, state=state, primitive=Primitive())
 
         with services_scope(services), project_config.scope(ProjectConfig(config_path=CONFIG_PATH)):
             [error] = request.to_cells().unwrap_err()

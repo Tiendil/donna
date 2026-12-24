@@ -2,6 +2,7 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
+import pydantic
 import pytest
 from llm_tool_cli.config.project import ProjectConfig, project_config
 from llm_tool_cli.core.errors import EnvironmentError
@@ -28,7 +29,8 @@ from donna.machine.changes import (
     ChangeStartWorkflow,
 )
 from donna.machine.context import ExecutionContext, execution_context
-from donna.machine.operations import OperationKind, OperationMeta, WorkflowMeta
+from donna.machine.operations import OperationMeta, WorkflowMeta
+from donna.machine.primitives import Primitive
 from donna.machine.state import ConsistentState, MutableState, _record_failure, run_work_units
 from donna.machine.tasks import ReturnToCaller, ReturnToCli, Task, WorkflowReturn, WorkUnit
 from donna.machine.tests import make
@@ -40,7 +42,7 @@ from donna.workspaces.tests.fixtures import default_workspace_config
 __all__ = ["default_workspace_config"]
 
 
-class _StateOperation(OperationKind):
+class _StateOperation(Primitive):
     def execute_section(
         self,
         task: Task,
@@ -170,7 +172,7 @@ class TestBaseState:
         first = make.action_request(operation_id=artifact_section_id(make.ARTIFACT_ID, "ask"), request="First")
         second = first.replace(id=ActionRequestId("AR-4-e"), task_id=child.id, request="Second")
         state = make.mutable_state(tasks=[parent, child], action_requests=[first, second]).freeze()
-        services = MachineServices(artifact=details_artifact, state=state, primitive=OperationKind())
+        services = MachineServices(artifact=details_artifact, state=state, primitive=Primitive())
         config = ProjectConfig(config_path=ProjectConfigPath(Path("/project/donna.toml")))
 
         with services_scope(services), project_config.scope(config):
@@ -190,7 +192,7 @@ class TestBaseState:
         missing = artifact_section_id(make.ARTIFACT_ID, "removed")
         second = first.replace(id=ActionRequestId("AR-4-e"), operation_id=missing)
         state = make.mutable_state(tasks=[make.task()], action_requests=[first, second]).freeze()
-        services = MachineServices(artifact=details_artifact, state=state, primitive=OperationKind())
+        services = MachineServices(artifact=details_artifact, state=state, primitive=Primitive())
         config = ProjectConfig(config_path=ProjectConfigPath(Path("/project/donna.toml")))
 
         with services_scope(services), project_config.scope(config):
@@ -202,6 +204,26 @@ class TestBaseState:
 
 
 class TestConsistentState:
+    def test_from_saved_bytes__restores_utf8_session(self) -> None:
+        request = make.action_request(request="Café 日本語")
+        state = make.mutable_state(tasks=[make.task()], action_requests=[request]).freeze()
+
+        assert ConsistentState.from_saved_bytes(state.to_json().encode("utf-8")).unwrap() == state
+
+    @pytest.mark.parametrize(
+        ("data", "cause"),
+        [
+            (b"\xff", UnicodeDecodeError),
+            (b'{"tasks":', pydantic.ValidationError),
+            (b'{"tasks":false}', pydantic.ValidationError),
+        ],
+    )
+    def test_from_saved_bytes__preserves_decode_failure(self, data: bytes, cause: type[ValueError]) -> None:
+        [error] = ConsistentState.from_saved_bytes(data).unwrap_err()
+
+        assert isinstance(error, machine_errors.SessionStateUnreadable)
+        assert isinstance(error.cause, cause)
+
     def test_from_json__restores_typed_task_and_work_unit_variables_without_an_artifact(self) -> None:
         amount = Decimal("12.3400")
         price = VariableValue.from_builtin(DecimalType, amount)

@@ -12,9 +12,11 @@ __all__ = [
     "HintCell",
     "InputDescription",
     "RenderedArtifactCell",
+    "SessionDiagramCell",
     "SessionStateCell",
     "VariableDescription",
     "WorkflowDescriptionCell",
+    "WorkflowDiagramCell",
     "WorkflowResultCell",
 ]
 
@@ -27,8 +29,10 @@ from donna.protocol.logic_cells import (
     HintCell,
     InputDescription,
     RenderedArtifactCell,
+    SessionDiagramCell,
     SessionStateCell,
     VariableDescription,
     WorkflowDescriptionCell,
+    WorkflowDiagramCell,
     WorkflowResultCell,
 )
