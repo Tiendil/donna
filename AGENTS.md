@@ -275,7 +275,7 @@ This index lists the available specifications and their goals.
 - `specs/architecture/tests.md` — Donna’s test environment, test ownership and coverage requirements.
 - `specs/behavior/cli.md` — Donna's command-line interface.
 - `specs/behavior/config.md` — Donna's project configuration contract.
-- `specs/behavior/diagrams.md` — how Donna represents workflow control flow and the current session stack in Mermaid source.
+- `specs/behavior/diagrams.md` — how Donna turns workflow definitions and saved session state into Mermaid diagrams.
 - `specs/behavior/file_paths.md` — Donna artifact identifiers and how project paths apply to CLI inputs, artifact-relative references, and template names.
 - `specs/behavior/skill_fixtures.md` — packaged Markdown documentation printed by `donna skill`.
 - `specs/dictionary.md` — project-specific terminology shared by multiple specifications.
@@ -876,20 +876,21 @@ The following modules are its direct children.
   It MUST NOT depend on CLI behavior or rendering.
 - `donna.skills` owns skill document definitions and packaged Markdown in `donna/skills/fixtures/`.
 - `donna.protocol` owns Donna’s output values and projections, including its journal cells.
-- `donna.presentation` owns shared section presentation settings, supported shapes and their aliases.
-  It resolves presentation defaults and overrides independently of workflow execution and diagram generation.
-- `donna.diagram` builds workflow and session diagrams from control flow descriptions and session state supplied by `donna.machine`.
-  It owns diagram elements, labels, edge styles and Mermaid source generation for both syntaxes.
+- `donna.presentation` defines the diagram settings shared by sections, including shape names and aliases.
+  It applies section overrides to defaults independently of workflow execution and diagram generation.
+- `donna.diagram` turns workflow transitions and session state from `donna.machine` into Mermaid Flowchart or Agentflow source.
+  It builds the nodes and groups, formats labels and styles the connections.
   It MUST NOT execute operations, access workspace storage directly or depend on output protocols.
 - `donna.machine` owns workflow execution and session state transitions.
-  It exposes control flow through the primitive interface and MUST NOT depend on `donna.diagram`.
+  Its primitive interface describes how control passes between operations.
+  It MUST NOT depend on `donna.diagram`.
   It defines the operation and primitive interfaces, execution context and shared artifact rendering context.
   It exposes one bound collection of typed cache interfaces for artifacts, primitives and session state.
 - `donna.workspaces` owns the configuration schema and starter template.
   It handles file operations, artifact discovery and loading, and session storage.
 - `donna.context` implements the machine’s cache interfaces.
 - `donna.primitives` implements the built-in artifact, section and directive families.
-  Each section kind owns its specialized presentation settings and describes its control flow without formatting diagram elements.
+  Each section kind defines its own diagram options and describes its control flow without formatting the diagram.
 - `donna.lib` exposes constructed primitive instances under stable names for configurations and workflows.
 - `donna.runtime` coordinates the session lifecycle and workflow execution.
   It also coordinates artifact rendering and result submission.
@@ -951,10 +952,10 @@ The following kinds are ordered from highest to lowest dependency layer.
 - **Coordination** — `donna.runtime` coordinates operations across modules.
 - **Built-in primitives** — `donna.lib` and `donna.primitives` provide the configured workflow components.
 - **Workspace access** — `donna.context` and `donna.workspaces` provide cached and persistent access to project data.
-- **Diagram generation** — `donna.diagram` builds diagrams and generates Mermaid source.
+- **Diagram generation** — `donna.diagram` generates Mermaid source for workflows and sessions.
 - **Execution** — `donna.machine` advances workflow state independently of concrete caches and storage.
 - **Projection** — `donna.protocol` represents Donna data for delivery through the shared output infrastructure.
-- **Presentation settings** — `donna.presentation` defines and resolves the shared section settings.
+- **Presentation settings** — `donna.presentation` resolves the diagram settings for each section.
 - **Foundations** — `donna.domain`, `donna.skills` and `donna.core` provide universal concepts, independent resources and common technical services.
 
 The namespace module `donna` is outside these kinds.
@@ -1032,7 +1033,7 @@ Donna owns its application settings, artifact semantics and runtime bindings.
 Machine and runtime operations own the construction of domain payloads.
 The CLI MUST NOT assemble them from internal objects.
 The CLI MUST NOT inspect cell payloads.
-`donna.protocol` owns Donna’s protocol projections and formatting.
+`donna.protocol` formats Donna’s results for each output protocol.
 Its public domain result cells MUST live in `donna.protocol.logic_cells` and be exported from `donna.protocol`.
 Logic cells MUST NOT read runtime state.
 The machine owns journal attribution and the journal cell factory.

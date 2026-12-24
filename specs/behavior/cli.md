@@ -43,8 +43,8 @@ Donna MUST support the following command forms.
 - `init` — Starter configuration.
 - `list` — Discover workflows.
 - `describe WORKFLOW` — Show inputs, outputs and the run command.
-- `diagram workflow [OPTIONS] WORKFLOW` — Generate Mermaid source for a workflow.
-- `diagram session [OPTIONS]` — Generate Mermaid source for the current workflow stack.
+- `diagram workflow [OPTIONS] WORKFLOW` — Generate Mermaid source for workflow transitions.
+- `diagram session [OPTIONS]` — Generate Mermaid source for unfinished workflows and pending work.
 - `render [OPTIONS] ARTIFACT` — Render an artifact.
 - `validate [OPTIONS] [ARTIFACT...]` — Validate selected/all artifacts.
 - `new-session` — Fresh session.
@@ -253,19 +253,21 @@ Automation output MUST include the summary in `content` and both `inputs` and `o
 
 ## `donna diagram` command group
 
-Both commands MUST follow the [Mermaid diagram specification](diagrams.md) for diagram options and source generation.
-Both commands MUST leave workflows and session state unchanged.
-They MUST NOT start workflows or create sessions.
+Both commands MUST follow the [Mermaid diagram specification](diagrams.md) for options and source generation.
+They MUST NOT start or modify workflows, run operations, or create or change a session.
 
-By default, Donna MUST emit one `workflow_diagram` or `session_diagram` result cell for the selected command.
-Human output MUST show the Mermaid source and LLM output MUST enclose it in a `mermaid` code fence.
-Automation output MUST include the cell type in `type` and the raw source in `content`.
-For a workflow diagram it MUST also include the normalized `artifact_id`.
+By default, the commands MUST emit one result cell, `workflow_diagram` for a workflow or `session_diagram` for a session.
 
-With `-o FILE` or `--output FILE`, Donna MUST write only the raw UTF-8 Mermaid source to the file and emit a success cell in place of the diagram cell.
-The filename extension MUST NOT affect the content.
-If generation fails, Donna MUST leave the destination untouched.
-If writing fails, Donna MUST report a command failure.
+- Human output MUST show the Mermaid source as plain text.
+- LLM output MUST enclose the source in a `mermaid` code fence.
+- Automation output MUST put the cell type in `type` and the raw source in `content`.
+  For workflow diagrams, it MUST also include the normalized `artifact_id`.
+
+With `-o FILE` or `--output FILE`, Donna MUST save raw UTF-8 Mermaid source regardless of the filename extension.
+Donna MUST reject the session state file, files with other hard links and `.donna.md` paths in configured workflow directories.
+After writing `FILE`, Donna MUST replace the diagram cell with a success cell.
+If generation fails, Donna MUST leave `FILE` untouched.
+If writing fails, the command MUST fail.
 
 ## `donna render` command
 

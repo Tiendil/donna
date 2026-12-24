@@ -1,17 +1,20 @@
 
 ### Migration
 
-- Add a unique `id` to every operation and hint that omits one. Check the updated workflows with `donna validate --all`.
-- Use `donna.machine.templates.Directive` to identify template directives. `donna.machine.primitives.Primitive` now identifies only section kinds.
-- Replace `donna.machine.operations.OperationKind` with `donna.machine.primitives.Primitive` as the base for custom operations.
-- Override `describe_control_flow` for custom sections without `OperationMeta`. Return `Ok(None)` to omit the section from the control flow.
-- Pass `diagram=config.resolve_diagram(title)` when constructing `ArtifactSection` directly. `MarkdownSectionMixin` does this automatically.
+- **Workflows** — Give each operation and hint a unique `id` within its workflow. Set it in the section’s `toml donna` block, then run `donna validate --all`.
+- **Python extensions** — Update custom sections and directives.
+  - Give custom H2 sections an explicit `id` unless their configuration supplies one.
+  - Replace `donna.machine.operations.OperationKind` with `donna.machine.primitives.Primitive` as the base class for custom operations.
+  - Use `donna.machine.templates.Directive` for directive type checks. `Primitive` now covers only section kinds.
+  - For sections without `OperationMeta`, implement `describe_control_flow(self, artifact, section_id)`. Return `Ok(None)` to omit the section or `Ok(SectionFlow(routes=routes))` for a list of `FlowRoute` objects. Import both types from `donna.machine.operations`.
+  - When constructing `ArtifactSection` directly, pass `diagram=config.resolve_diagram(title)` with the section’s configuration and rendered heading. `MarkdownSectionMixin` does this automatically.
+  - Check a workflow that uses your extension with `donna diagram workflow WORKFLOW`.
 
 ### Changes
 
-- Added `donna diagram workflow` for Mermaid diagrams of workflow routes, nested calls, bindings and hints.
-- Added `donna diagram session` to show the current stack, pending requests and queued work.
-- Added optional `[diagram]` settings for titles, shapes, notes and choice labels, with a one-character minimum for text overrides.
-- Made explicit section IDs mandatory for operations and hints.
-- Separated section kinds from template directives. Donna now rejects a directive used as a section's `kind` during lookup.
-- Made `Primitive` describe operation routes in their declared order by default.
+- Added `donna diagram workflow` to show paths, child workflows, variable mappings and hints in Mermaid.
+- Added `donna diagram session` to show unfinished workflows, pending requests and queued operations in Mermaid.
+- Added optional `[diagram]` settings for shapes, notes and labels on sections and choices. Disallowed empty notes and labels.
+- Required explicit IDs for operations and hints.
+- Disallowed template directives in the `kind` field.
+- Made `Primitive.describe_control_flow` list transitions in declaration order by default.

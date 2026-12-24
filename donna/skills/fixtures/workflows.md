@@ -158,11 +158,11 @@ Put top-level fields such as `id` and `start` before the first TOML table headin
 
 Common fields:
 
-- `id` is required for every operation and hint. The H1 defaults to `primary`. Text sections can omit `id`.
-- `kind` gives the Python import path of the section kind. The H1 defaults to `donna.lib.workflow` and H2 sections default to `donna.lib.text`.
+- `id` is required for operations and hints. The H1 defaults to `primary`. Text sections can omit `id`.
+- `kind` tells Donna how to interpret the section. The default import paths are `donna.lib.workflow` for H1 and `donna.lib.text` for H2.
 - `fsm_mode` — Optional operation mode. Possible values are `start`, `normal`, and `final`. The default is `normal`. For `kind = "donna.lib.finish"`, the default and only allowed value is `final`.
 
-Each id must be unique within the file.
+Section ids must be unique within the file.
 Section ids and variable names are case-sensitive. Start with an ASCII letter or `_`, then use ASCII letters, digits, `_`, `-` or `.`.
 Use lowercase snake case for readability.
 
@@ -174,25 +174,21 @@ Choose the first operation with `start` in H1. `fsm_mode = "start"` is metadata.
 
 ## Diagram Settings
 
-Unless the developer explicitly requests customization, omit `[diagram]` when creating workflows and leave existing diagram settings untouched when editing workflows.
-When the developer requests customization, change only the requested settings.
+Donna uses headings as labels. It draws one arrow per script outcome and one per distinct `goto` destination, in order of first use.
+Shapes depend on the operation kind and `fsm_mode`. A `request_action` defaults to a rounded rectangle, even with multiple choices.
 
-Donna uses headings for titles and validated transitions for routes.
-The operation kind and `fsm_mode` determine the default shape. Every `request_action` defaults to a rounded rectangle, regardless of how many choices it offers.
-Donna shows script outcomes separately and draws one edge per distinct `goto` destination in order of first use.
-Diagram settings affect presentation only. The session diagram uses only title overrides.
+Omit `[diagram]` in new workflows and preserve existing settings when editing. If the developer explicitly requests customization, change only the requested settings.
 
-An optional `[diagram]` table belongs inside the existing `toml donna` block of a workflow, operation or hint.
-Text sections must omit `[diagram]`, even when the table is empty.
+Put `[diagram]` in the workflow, operation or hint’s `toml donna` block. Text sections cannot have this table.
 
-- `label` replaces the workflow, operation or hint title.
-- `note` adds an annotation linked by a dotted line.
-- `shape` overrides an operation's shape using a [Mermaid shape name or alias](https://mermaid.js.org/syntax/flowchart.html#shape-reference), such as `"hex"`.
-- `[diagram.choices]` labels existing `request_action` edges by local destination id. Quote ids containing dots.
+- `label` replaces the heading in the diagram.
+- `note` attaches text with a dotted line.
+- `shape` sets an operation’s shape using a [Mermaid short name or alias](https://mermaid.js.org/syntax/flowchart.html#shape-reference), such as `"hex"`.
+- `[diagram.choices]` labels existing `request_action` arrows by destination ID. Quote local IDs containing dots.
 
-Use a nonempty string for `label`, `note` and each value in `[diagram.choices]`.
+Use nonempty strings. Session diagrams use only `label`. These settings leave workflow execution unchanged.
 
-For example, if the developer asks for Yes and No on the [tea workflow](#minimal-workflow) branches, the only addition to `ask_about_tea` is this table.
+To label both choices in the [tea workflow](#minimal-workflow), append this table to the `ask_about_tea` configuration.
 
 ```toml
 [diagram.choices]

@@ -120,15 +120,15 @@ Fields:
 - `primary_section_kind` sets the default `kind` for the H1 section.
 - `primary_section_id`: default section id used for the H1 section without explicit `id`.
 
-Each `kind` is a Python import path to a section kind. It tells Donna how to interpret the section.
-Use directives such as `donna.lib.goto` in template expressions.
+Set `kind` to the Python import path of a section kind instance, such as `donna.lib.text` for notes.
+Template directives such as `donna.lib.goto` belong in Jinja expressions and cannot serve as section kinds.
 
 Read `donna -p llm skill workflows` for a deeper explanation.
 
 Explicit section config always wins over these defaults.
 The section kind must support its heading level.
 
-Most projects should keep `defaults` unchanged. Change these fields only when a project uses custom section kinds or a different artifact convention.
+Change `defaults` only if your project uses custom section kinds or a different heading convention.
 
 ## Journal
 
@@ -176,7 +176,7 @@ Keep project-owned workflows in a dedicated workflow directory such as `./workfl
 
 Keep temporary or generated workflows under the configured `session_dir` and include that directory in `workflow_dirs` when those workflows should be executable.
 
-Keep default section settings unchanged unless the project has custom section kinds and a clear convention for using them.
+Before changing a section default, check which workflows omit the corresponding `kind` or `id`.
 
 Configure `journal.cmd` only when the project has a stable journal tool.
 

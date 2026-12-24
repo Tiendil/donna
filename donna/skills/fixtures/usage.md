@@ -307,7 +307,7 @@ donna -p llm list
 
 All workflow execution happens in the active session. Session state and session-created artifacts live under the configured session directory.
 
-Donna automatically creates empty session state when a session-aware command needs it. `diagram session` can show an idle session without creating one.
+Donna creates a session as needed. If none exists, `diagram session` shows `Idle` without creating one.
 
 Create a fresh session:
 
@@ -400,29 +400,37 @@ Workflow arguments accept root-anchored ids, relative paths, and absolute paths 
 
 ## Mermaid Diagrams
 
-Inspect the declared routes of a workflow without supplying inputs or starting it, or inspect the current stack without advancing it.
+`diagram workflow` shows the paths a workflow defines. It needs no inputs and runs no operations.
 
 ```bash
 donna -p llm diagram workflow @/workflows/summarize.donna.md
+```
+
+- `--depth 0` (default) shows each `run_workflow` call as one step. `--depth 1` expands direct children. Recursive calls stay collapsed.
+- `--no-bindings` hides argument mappings such as `draft → text` and captured outputs.
+- `--no-hints` hides hint titles and their notes. `--no-notes` hides all notes.
+
+For diagram customization in workflow files, read `donna -p llm skill workflows`.
+
+`diagram session` shows pending requests, queued operations and retries for each unfinished workflow without changing the session.
+
+```bash
 donna -p llm diagram session
 ```
 
-The workflow diagram shows operations, routes, argument mappings, captures, referenced hints and notes.
-Use `--depth 1` to expand one level of automatic child calls. The default is `0`. Recursive calls stay collapsed.
-Use `--no-bindings`, `--no-hints` or `--no-notes` to omit details from the whole workflow diagram.
+The newest workflow is active. Only its queue determines whether `continue` can advance the session.
+Use `donna -p llm details` for pending requests and completion commands.
 
-The session diagram shows unfinished invocations from oldest to newest, pending requests, queued operations and retries.
-The newest invocation is active. Only its queue determines whether `continue` can advance the session.
-Use `donna -p llm details` for the instructions and completion commands.
+### Display and output for both commands
 
-Both commands default to `--syntax flowchart --direction TB`. Use `--syntax agentflow` for Agentflow or `--direction LR` for left to right.
-`--no-ids` hides optional workflow and operation IDs. Task and request IDs stay visible.
-Details are on by default. For paired options such as `--ids` and `--no-ids`, the last one wins.
+The default is a top-to-bottom flowchart (`--syntax flowchart --direction TB`). Use `--syntax agentflow` for Agentflow or `--direction LR` for left to right.
+Details are visible by default. For paired flags such as `--ids` and `--no-ids`, the last one wins.
+`--no-ids` hides workflow paths and operation IDs. Task and request IDs stay visible.
 
-LLM output encloses the source in a `mermaid` code fence. Automation returns the source in `content` with `type` set to `workflow_diagram` or `session_diagram`.
-To save raw UTF-8 source, use `-o FILE` or `--output FILE` with either command. Use a filesystem path relative to the current directory or an absolute path.
-Donna overwrites an existing output file. The extension does not select a format. Choose a separate file for the diagram, outside workflow and session state files.
-For explicitly requested diagram customization, read `donna -p llm skill workflows`.
+LLM output wraps the source in a `mermaid` code fence. Automation returns it in `content` with `type` set to `workflow_diagram` or `session_diagram`.
+
+`-o FILE` or `--output FILE` saves raw UTF-8 Mermaid source. The extension does not select an image format.
+Choose a separate output file, using an absolute path or one relative to the current directory. Donna replaces existing output and reports success in place of the diagram.
 
 ## Project Commands
 
