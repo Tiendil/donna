@@ -16,7 +16,9 @@ app.add_typer(diagram, name="diagram", help="Generate Mermaid source for a workf
 
 SyntaxOption = Annotated[Syntax, typer.Option(metavar="SYNTAX", help="Mermaid syntax. Choose flowchart or agentflow.")]
 DirectionOption = Annotated[Direction, typer.Option(help="Top to bottom (TB) or left to right (LR).")]
-IdsOption = Annotated[bool, typer.Option("--ids/--no-ids", help="Include optional IDs in labels.")]
+IdsOption = Annotated[
+    bool, typer.Option("--ids/--no-ids", help="Show operation IDs and paths for child workflows or session runs.")
+]
 OutputOption = Annotated[
     Path | None,
     typer.Option(
@@ -32,9 +34,9 @@ def workflow(  # noqa: CFQ002 - Typer needs one parameter per CLI option.
     syntax: SyntaxOption = Syntax.flowchart,
     direction: DirectionOption = Direction.top_to_bottom,
     depth: Annotated[int, typer.Option(min=0, help="Expand this many levels of child workflows.")] = 0,
-    ids: IdsOption = True,
+    ids: IdsOption = False,
     bindings: Annotated[
-        bool, typer.Option("--bindings/--no-bindings", help="Show argument mappings and captures.")
+        bool, typer.Option("--bindings/--no-bindings", help="Show argument mappings and captures on arrows.")
     ] = True,
     hints: Annotated[bool, typer.Option("--hints/--no-hints", help="Show referenced hint titles.")] = True,
     notes: Annotated[bool, typer.Option("--notes/--no-notes", help="Show section notes.")] = True,
@@ -51,7 +53,7 @@ def session(
     typer_context: typer.Context,
     syntax: SyntaxOption = Syntax.flowchart,
     direction: DirectionOption = Direction.top_to_bottom,
-    ids: IdsOption = True,
+    ids: IdsOption = False,
     output: OutputOption = None,
 ) -> None:
     with command_context(typer_context):

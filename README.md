@@ -38,24 +38,31 @@ I use Donna to develop Donna itself — you can find real examples of workflows 
 
 Below you'll find a simplified workflow that checks the current time, asks the agent whether it is time to drink tea, and branches according to the agent's answer.
 
-Preview the [tea workflow](./workflows/examples/time_to_drink_tea.donna.md) from this repository. The flags hide operation IDs and variable mappings.
+From the repository root, preview the [tea workflow](./workflows/examples/time_to_drink_tea.donna.md) without running it.
 
 ```bash
-donna diagram workflow --no-ids --no-bindings @/workflows/examples/time_to_drink_tea.donna.md
+donna diagram workflow --ids @/workflows/examples/time_to_drink_tea.donna.md
 ```
 
-The default human output is [Mermaid source](#mermaid-diagrams). A “yes” leads to **Turn On Kettle** and a “no” to **Finish**. If the script fails, Donna skips the question.
+The default `human` output is [Mermaid source](#mermaid-diagrams). `--ids` shows each operation’s `id` beside its title.
+
+**Get Current Time** saves the script’s standard output in `current_time`. Both arrows show this as *stdout → current_time*.
+
+- **Success** — At **Ask About Tea**, the agent chooses **Turn On Kettle** for “yes” or **Finish** for “no”.
+- **Failure** — Donna skips the question and goes straight to **Finish**.
 
 ```mermaid
 flowchart TB
     w_0(["Start · Is it time to drink tea?"])
-    w_1["Get Current Time"]
-    w_2("Ask About Tea")
-    w_3("Turn On Kettle")
-    w_4(["Finish"])
+    w_1["Get Current Time · get_current_time"]
+    w_2("Ask About Tea · ask_about_tea")
+    w_3("Turn On Kettle · turn_on_kettle")
+    w_4(["Finish · finish"])
     w_0 --> w_1
-    w_1 -->|"Success"| w_2
-    w_1 -->|"Failure"| w_4
+    w_1 -->|"`Success
+*stdout → current_time*`"| w_2
+    w_1 -->|"`Failure
+*stdout → current_time*`"| w_4
     w_2 --> w_3
     w_2 --> w_4
     w_3 --> w_4
@@ -368,14 +375,17 @@ Preview the [tea workflow](#example) or inspect the current session.
 Neither command runs a workflow or changes the session.
 
 ```bash
-donna diagram workflow --no-ids --no-bindings @/workflows/examples/time_to_drink_tea.donna.md -o tea.mmd
+donna diagram workflow --ids @/workflows/examples/time_to_drink_tea.donna.md -o tea.mmd
 donna diagram session
 ```
 
 - `diagram workflow` shows possible paths, including loops. Add `--depth 1` to [expand direct child workflows](./specs/behavior/diagrams.md#nested-workflows).
 - `diagram session` shows active and suspended workflows, pending requests and queued steps.
 
-Both print Mermaid source by default. `-o tea.mmd` saves it to a file, replacing any previous contents.
+Both commands print Mermaid source by default. `-o tea.mmd` writes it to a file, replacing any previous contents.
+
+Operation IDs are hidden by default. `--ids` adds them and shows file paths for child workflows in a preview or for each run in a session.
+
 Use `--direction LR` for a left-to-right flowchart or `--syntax agentflow` for [Agentflow](https://mermaid.js.org/syntax/agentflow.html#declaring-a-diagram) (Mermaid 12.3 or later).
 
 Donna generates source without a Mermaid installation. To render an image, use [Mermaid CLI](https://github.com/mermaid-js/mermaid-cli).
@@ -385,7 +395,11 @@ mmdc -i tea.mmd -o tea.svg
 mmdc -i tea.mmd -o tea.png
 ```
 
-For a terminal preview, try [mermaid-ascii](https://github.com/AlexanderGrooff/mermaid-ascii) with `mermaid-ascii -f tea.mmd`.
+For a terminal preview with [mermaid-ascii](https://github.com/AlexanderGrooff/mermaid-ascii), `--no-bindings` hides variable mappings to keep arrow labels on one line.
+
+```bash
+donna diagram workflow --no-bindings @/workflows/examples/time_to_drink_tea.donna.md | mermaid-ascii
+```
 
 ### Output protocols
 

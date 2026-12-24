@@ -12,8 +12,9 @@
 
 ### Changes
 
-- Added `donna diagram workflow` to show paths, child workflows, variable mappings and hints in Mermaid.
+- Added `donna diagram workflow` to preview paths, child workflows and hints in Mermaid, with variable mappings on the arrows.
 - Added `donna diagram session` to show unfinished workflows, pending requests and queued operations in Mermaid.
+- Added `--ids` to show operation IDs and file paths for child workflows or session runs.
 - Added optional `[diagram]` settings for shapes, notes and labels on sections and choices. Disallowed empty notes and labels.
 - Required explicit IDs for operations and hints.
 - Disallowed template directives in the `kind` field.

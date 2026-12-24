@@ -1,3 +1,4 @@
+import re
 from collections.abc import Iterator
 from typing import assert_never
 
@@ -21,6 +22,25 @@ def _declarations(group: Diagram | Group, syntax: Syntax, indent: str) -> Iterat
         yield indent + "end"
 
 
+def _markdown_literal(text: str) -> str:
+    # Escape emphasis and links while keeping names like current_time and arguments[0] readable.
+    # A trailing space would prevent the closing asterisk from ending the italics.
+    return re.sub(
+        r"[*~]|(?<![a-zA-Z0-9])_|_(?![a-zA-Z0-9])|\](?=\()| $",
+        lambda match: f"#{ord(match[0])};",
+        _literal(text),
+    )
+
+
+def _edge_label(edge: Edge) -> str:
+    if not edge.bindings:
+        return _literal(edge.label)
+
+    lines = [_markdown_literal(edge.label)] if edge.label else []
+    lines.extend(f"*{_markdown_literal(binding)}*" for binding in edge.bindings)
+    return "`" + "\n".join(lines) + "`"
+
+
 def _connection(edge: Edge, syntax: Syntax) -> str:
     match edge.kind:
         case EdgeKind.reference:
@@ -32,9 +52,9 @@ def _connection(edge: Edge, syntax: Syntax) -> str:
         case _:
             assert_never(edge.kind)
 
-    if not edge.label:
+    label = _edge_label(edge)
+    if not label:
         return arrow
-    label = _literal(edge.label)
     if syntax is Syntax.agentflow:
         return f'-- "{label}" {arrow}'
     return f'{arrow}|"{label}"|'

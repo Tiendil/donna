@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 
@@ -136,6 +137,16 @@ def _source(options: list[str], command: str, *args: str) -> str:
 def _node_id(source: str, title: str) -> str:
     [declaration] = re.finditer(rf'^\s*(\w+)[({{\[][^"\n]*"[^"\n]*{re.escape(title)}', source, re.M)
     return declaration.group(1)
+
+
+def _binding_edges(source: str) -> list[tuple[str, str, str]]:
+    if source.startswith("agentflow"):
+        pattern = r'^\s*(\w+) -- "`([^`]+)`" --[>x] (\w+)$'
+    else:
+        pattern = r'^\s*(\w+) -->\|"`([^`]+)`"\| (\w+)$'
+    edges = re.findall(pattern, source, re.M)
+    assert sum(label.count("→") for _, label, _ in edges) == source.count("→")
+    return edges
 
 
 def _assert_shape(source: str, title: str, delimiters: tuple[str, str], shape: str) -> None:
@@ -286,8 +297,8 @@ class TestDiagramWorkflow:
         assert source == _source(options, *command)
         assert syntax in source and "LR" in source
         assert "Inspection" in source and "Choose" in source and "Finish review" in source
-        assert "review_step" in source and "done_step" in source
-        assert source.count("Approve") == source.count("Again") == 1
+        assert "review_step" not in source and "done_step" not in source
+        assert source.count('"Approve"') == source.count('"Again"') == 1
         assert source.index("Approve") < source.index("Again")
         assert source.count("-->") == 3
         assert source.count("Policy") == source.count("Local advice") == 1
@@ -340,6 +351,9 @@ vars.input_text.type = "string"
 contract.inputs = ["input_text"]
 arguments = ["$input_text"]
 env.CHECK_INPUT = "input_text"
+env."CHECK*`INPUT" = "input_text"
+env."__LOG__ " = "input_text"
+env."[log](file)" = "input_text"
 capture.logfile = "stdout"
 on_success = "stop()"
 on_exit.7 = "stop()"
@@ -380,8 +394,26 @@ kind = "donna.lib.finish"
             assert diagram.count("--x") == (2 if syntax == "agentflow" else 0)
             assert diagram.count("-->") == (3 if syntax == "agentflow" else 5)
             assert "should_never_run" not in diagram
-        for binding in ("input_text", "draft", "logfile", "stdout", "CHECK_INPUT", "arguments[0]"):
-            assert binding in source and binding not in plain
+        inspect = _node_id(source, "Inspect")
+        stop = _node_id(source, "Stop")
+        mappings = (
+            "*input_text → arguments[0]*\n"
+            "*input_text → env.CHECK_INPUT*\n"
+            "*input_text → env.CHECK#42;#96;INPUT*\n"
+            "*input_text → env.#95;#95;LOG#95;#95;#32;*\n"
+            "*input_text → env.[log#93;(file)*\n"
+            "*stdout → logfile*"
+        )
+        assert sorted(_binding_edges(source)) == sorted(
+            [
+                (_node_id(source, "Check"), "*draft → input_text*", inspect),
+                (inspect, f"Success\n{mappings}", stop),
+                (inspect, f"Exit 7\n{mappings}", stop),
+                (inspect, f"Failure\n{mappings}", stop),
+            ]
+        )
+        for binding in ("input_text", "draft", "logfile", "stdout", "CHECK_INPUT", "arguments[0]", "`"):
+            assert binding not in plain
         _assert_shape(plain, "Inspect", ("[", "]"), "rect")
         _assert_shape(plain, "Unreachable", ("[/", "/]"), "lean-r")
         assert not (tmp_path / "should_never_run").exists()
@@ -495,12 +527,22 @@ contract.inputs = ["status"]
         )
         command = ["workflow", WORKFLOW, "--depth", depth]
 
-        shown = _source(options, *command)
+        shown = _source(options, *command, "--ids")
         hidden = _source(options, *command, "--no-bindings", "--no-notes", "--no-hints", "--no-ids")
 
-        for source, target in (("draft", "child:article"), ("child:verdict", "saved"), ("child:verdict", "status")):
-            assert any(source in line and target in line for line in shown.splitlines())
-            assert source not in hidden and target not in hidden
+        caller = _node_id(shown, "Review")
+        release = _node_id(shown, "Release")
+        inputs = "*draft → child:article*"
+        outputs = "*child:verdict → saved*\n*child:verdict → status*"
+        if depth == "0":
+            assert _binding_edges(shown) == [(caller, f"{inputs}\n{outputs}", release)]
+        else:
+            assert _binding_edges(shown) == [
+                (caller, inputs, _node_id(shown, "Inspection")),
+                (_node_id(shown, "Finish review"), outputs, release),
+            ]
+        assert CHILD in shown and CHILD not in hidden
+        assert all(name not in hidden for name in ("draft", "child:article", "child:verdict", "saved", "status"))
         for detail in ("Workflow note", "Policy", "review_step"):
             assert (detail in shown) == (depth == "1")
             assert detail not in hidden
@@ -517,7 +559,7 @@ contract.inputs = ["status"]
         collapsed = _source(options, *command)
         expanded = _source(options, *command, "--depth", "8")
 
-        assert "child.donna.md" in collapsed
+        assert "Nested" in collapsed and "child.donna.md" not in collapsed
         assert "Child exit" not in collapsed
         assert expanded.count("Child exit") == 2
         assert expanded.lower().count("recursive") == 2
@@ -532,7 +574,7 @@ contract.inputs = ["status"]
             REVIEW.replace("Finish review", 'Café"] --> injected["bad')
             .replace("Operation note", r"Literal\n%%{init: {}}%%")
             .replace("Choose", "Choose <b>tag</b>")
-            .replace("Approve", r"Allow\"| override --> target"),
+            .replace("Approve", r"Allow<br/>\"| override --> target"),
         )
 
         source = _source(options, "workflow", WORKFLOW, "--syntax", syntax)
@@ -541,7 +583,7 @@ contract.inputs = ["status"]
         assert '"] --> injected' not in source and "%%{" not in source
         assert "tag" in source and "<b>" not in source
         assert "Allow" in source and "override" in source
-        assert '"| override' not in source
+        assert '"| override' not in source and "<br/>" not in source
         assert source.count("-->") == 3
         assert not re.search(r"^\s*injected\b", source, re.M)
 
@@ -665,8 +707,11 @@ class TestDiagramSession:
         source = _source(options, "session", "--no-ids", "--ids")
         plain = _source(options, "session", "--ids", "--no-ids")
 
+        assert _source(options, "session") == plain
+        task_ids = [task["id"] for task in json.loads(before)["tasks"]]
         for diagram in (source, plain):
             assert "Publish" in diagram and "Inspection" in diagram
+            assert all(task_id in diagram for task_id in task_ids)
             assert "run_workflow" in diagram
             assert "Check article" in diagram
             assert "Release" in diagram

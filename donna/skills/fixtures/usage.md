@@ -407,7 +407,10 @@ donna -p llm diagram workflow @/workflows/summarize.donna.md
 ```
 
 - `--depth 0` (default) shows each `run_workflow` call as one step. `--depth 1` expands direct children. Recursive calls stay collapsed.
-- `--no-bindings` hides argument mappings such as `draft → text` and captured outputs.
+- `--no-bindings` hides the italic mappings on arrows. For example, `stdout → log` means `log` receives the script’s standard output.
+  - Script inputs and captured outputs appear on every outgoing arrow. Arguments to the next operation appear only on the paths that pass them.
+  - Collapsed calls show child inputs and outputs on the arrow to the next operation.
+  - Expanded calls show inputs on the arrow into the child and outputs on each return arrow.
 - `--no-hints` hides hint titles and their notes. `--no-notes` hides all notes.
 
 For diagram customization in workflow files, read `donna -p llm skill workflows`.
@@ -424,8 +427,13 @@ Use `donna -p llm details` for pending requests and completion commands.
 ### Display and output for both commands
 
 The default is a top-to-bottom flowchart (`--syntax flowchart --direction TB`). Use `--syntax agentflow` for Agentflow or `--direction LR` for left to right.
-Details are visible by default. For paired flags such as `--ids` and `--no-ids`, the last one wins.
-`--no-ids` hides workflow paths and operation IDs. Task and request IDs stay visible.
+
+Both commands hide operation IDs and workflow paths by default (`--no-ids`).
+
+- `diagram workflow --ids` shows operation IDs and each child workflow’s file path.
+- `diagram session --ids` shows operation IDs and the workflow path for each run. Task and request IDs are always visible.
+
+If you specify both forms of a flag, Donna uses the last one.
 
 LLM output wraps the source in a `mermaid` code fence. Automation returns it in `content` with `type` set to `workflow_diagram` or `session_diagram`.
 

@@ -49,6 +49,7 @@ class Edge(BaseEntity):
     target: ElementId
     kind: EdgeKind = EdgeKind.sequence
     label: str = ""
+    bindings: tuple[str, ...] = ()
 
 
 class Group(BaseEntity):

@@ -18,11 +18,16 @@ class TestWorkflowDiagram:
     @pytest.fixture
     def diagram(self) -> Diagram:
         source = b"""# Publish
+```toml donna
+vars.report.type = "string"
+```
 
 ## Review
 ```toml donna
 id = "review"
 kind = "donna.lib.request_action"
+vars.problem = { type = "string", default = "" }
+contract.inputs = ["problem"]
 diagram.choices.check = "Run checks"
 ```
 {{ donna.lib.goto("check") }} {{ donna.lib.goto("done") }}
@@ -31,8 +36,9 @@ diagram.choices.check = "Run checks"
 ```toml donna
 id = "check"
 kind = "donna.lib.run_script"
+capture.report = "stdout"
 on_success = "done()"
-on_failure = "review()"
+on_failure = "review(problem=stderr)"
 on_exit."-2" = "review()"
 ```
 ```sh donna script
@@ -45,7 +51,7 @@ id = "done"
 kind = "donna.lib.finish"
 ```
 """
-        options = WorkflowDiagramOptions(depth=0, ids=False, bindings=False, hints=False, notes=False)
+        options = WorkflowDiagramOptions(depth=0, ids=False, bindings=True, hints=False, notes=False)
         with caches.scope(context_make.caches()):
             artifact = render_markdown_artifact(make.ARTIFACT_ID, source, RENDER_CONTEXT_VIEW).unwrap()
             return workflow_diagram(artifact, options).unwrap()
@@ -60,9 +66,16 @@ kind = "donna.lib.finish"
 
     def test_distinguishes_script_outcomes_that_share_a_destination(self, diagram: Diagram) -> None:
         _, review, check, done = diagram.nodes
+        capture = "stdout → report"
 
         assert [edge for edge in diagram.edges if edge.source == check.id] == [
-            Edge(source=check.id, target=done.id, kind=EdgeKind.sequence, label="Success"),
-            Edge(source=check.id, target=review.id, kind=EdgeKind.failure, label="Failure"),
-            Edge(source=check.id, target=review.id, kind=EdgeKind.failure, label="Exit -2"),
+            Edge(source=check.id, target=done.id, kind=EdgeKind.sequence, label="Success", bindings=(capture,)),
+            Edge(
+                source=check.id,
+                target=review.id,
+                kind=EdgeKind.failure,
+                label="Failure",
+                bindings=(capture, "stderr → problem"),
+            ),
+            Edge(source=check.id, target=review.id, kind=EdgeKind.failure, label="Exit -2", bindings=(capture,)),
         ]

@@ -20,10 +20,9 @@ They MUST support these options.
 | --- | --- | --- |
 | Syntax | [`--syntax flowchart`](https://mermaid.js.org/syntax/flowchart.html) | [`--syntax agentflow`](https://mermaid.js.org/syntax/agentflow.html) |
 | Direction | `--direction TB` (top to bottom) | `--direction LR` (left to right) |
-| Optional IDs in labels | `--ids` (show) | `--no-ids` (hide) |
+| Operation IDs and workflow paths | `--no-ids` (hide) | `--ids` (show) |
 
 Donna MUST declare the selected syntax and direction without changing the information shown or the meaning of connections.
-Donna MUST show all [optional details](#visible-details) by default.
 If both forms of a flag occur, the last MUST take precedence.
 
 For the same inputs, Donna MUST produce identical source, including element order and Mermaid identifiers.
@@ -85,10 +84,10 @@ Donna MUST identify the child at each call and apply these rules.
 
 The flags MUST apply to expanded children as well as the selected workflow.
 They MUST preserve all operations and transitions.
+By default, Donna MUST show variable mappings, hint titles and notes.
 
 - `--ids` and `--no-ids` show or hide [local operation IDs](file_paths.md#artifact-section-ids) and child workflow paths.
-- `--bindings` and `--no-bindings` show or hide argument mappings and captures.
-  Each mapping MUST name the source and destination, including script streams and child inputs and outputs.
+- `--bindings` and `--no-bindings` show or hide [variable mappings on arrows](#data-flow-on-arrows).
 - `--hints` and `--no-hints` show or hide referenced hint titles.
   With `--hints`, Donna MUST show each workflow-wide hint once per workflow and link local hints to their requests without repeating inherited hints.
   `--no-hints` MUST hide the hints’ notes even with `--notes`.
@@ -96,6 +95,22 @@ They MUST preserve all operations and transitions.
 
 Donna MUST use dotted lines (`-.-`) for hint and note links in both syntaxes.
 It MUST omit instruction and hint bodies, scripts and runtime values.
+
+#### Data flow on arrows
+
+With `--bindings`, Donna MUST show each mapping on a separate italic line in the arrow label.
+Each mapping MUST name its source and destination, as in `stdout → current_time`.
+Any condition or choice label MUST appear above the mappings in regular text.
+
+Donna MUST use the following arrows for each mapping.
+
+| Mapping | Arrow |
+| --- | --- |
+| Argument to the next operation, as in `fix(problem=stderr)` | Only that transition (`stderr → problem`) |
+| Script inputs (`arguments`, `env`) and captured outputs (`capture`) | Every arrow leaving the script |
+| Collapsed call’s inputs and outputs | From the call to the next operation |
+| Expanded call’s inputs | From the call to the child’s start |
+| Expanded call’s outputs | From each child exit to the parent’s next operation |
 
 ### Section overrides
 
@@ -128,7 +143,7 @@ turn_on_kettle = "Yes"
 finish = "No"
 ```
 
-The relevant part of the flowchart with `--no-ids` looks like this.
+The flowchart shows the choice labels even when operation IDs are hidden.
 
 ```mermaid
 flowchart TB
@@ -180,7 +195,7 @@ The active run MUST show whether [`donna continue`](cli.md#donna-continue-comman
 This MUST match [`can_continue`](cli.md#donna-status-command), which is true only when the active run has queued work.
 If the first operation in the active queue awaits retry, Donna MUST mark it as the one `continue` will retry.
 
-In this `donna diagram session --no-ids` example, **Package** must wait until **Review** finishes.
+In this `donna diagram session` example, **Package** is queued in **Verify**, which is suspended until **Review** finishes.
 **Review** needs an answer, so `donna continue` cannot advance the session.
 `donna details` shows how to answer the request.
 Task and request IDs are abbreviated.

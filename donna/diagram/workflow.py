@@ -10,7 +10,7 @@ from donna.machine.caches import caches
 from donna.machine.operations import FlowRoute, SectionFlow, get_workflow_meta, validate_artifacts
 from donna.presentation import Shape
 
-type _Call = tuple[str, list[ElementId]]
+type _Call = tuple[str, list[ElementId] | None]
 
 
 @unwrap_to_error
@@ -56,51 +56,58 @@ class _Workflow:
     @unwrap_to_error
     def _control_flow(self, section: ArtifactSection, description: SectionFlow) -> Result[None]:
         node_id = self.ids[section.id]
-        label = self._label(section, description)
+        label = self._label(section)
+        scope = "child:" if description.child is not None else ""
+        inputs: tuple[str, ...] = ()
+        captures: tuple[str, ...] = ()
+        if self.options.bindings:
+            inputs = tuple(f"{source} → {scope}{name}" for name, source in description.inputs_from.items())
+            captures = tuple(f"{scope}{source} → {name}" for name, source in description.outputs_from.items())
+
         sources = [node_id]
         if description.child is not None:
-            label, sources = self._call(node_id, label, description.child).unwrap()
+            label, exits = self._call(node_id, label, description.child, inputs).unwrap()
+            if exits is not None:
+                sources = exits
+                inputs = ()
+
         self.diagram.nodes.append(Node(id=node_id, label=label, shape=section.diagram.shape))
         if not description.routes:
             self.exits.append(node_id)
         for route in description.routes:
-            self._connect(section, sources, route)
+            self._connect(section, sources, route, inputs + captures)
         return Ok(None)
 
-    def _label(self, section: ArtifactSection, description: SectionFlow) -> str:
+    def _label(self, section: ArtifactSection) -> str:
         if section.primary:
             return f"Start · {section.diagram.label}"
-        parts = [section.diagram.label]
         if self.options.ids:
-            parts.append(section.id)
-        if self.options.bindings:
-            scope = "child:" if description.child is not None else ""
-            parts.extend(f"{source} → {scope}{name}" for name, source in description.inputs_from.items())
-            parts.extend(f"{scope}{source} → {name}" for name, source in description.outputs_from.items())
-        return " · ".join(parts)
+            return f"{section.diagram.label} · {section.id}"
+        return section.diagram.label
 
-    def _connect(self, section: ArtifactSection, sources: list[ElementId], route: FlowRoute) -> None:
+    def _connect(
+        self, section: ArtifactSection, sources: list[ElementId], route: FlowRoute, bindings: tuple[str, ...]
+    ) -> None:
         kind = EdgeKind.failure if route.is_failure else EdgeKind.sequence
         label = route.condition or section.diagram.choices.get(route.transition.destination_id, "")
-        parts = [label] if label else []
         if self.options.bindings and route.transition.inputs_from:
-            parts.extend(f"{value} → {name}" for name, value in route.transition.inputs_from.items())
+            bindings += tuple(f"{value} → {name}" for name, value in route.transition.inputs_from.items())
         target = self.ids[route.transition.destination_id]
         for source in sources:
-            self.diagram.edges.append(Edge(source=source, target=target, kind=kind, label=" · ".join(parts)))
+            self.diagram.edges.append(Edge(source=source, target=target, kind=kind, label=label, bindings=bindings))
 
     @unwrap_to_error
-    def _call(self, caller: ElementId, label: str, child_id: ArtifactId) -> Result[_Call]:
-        """Connect the continuation to the caller or to each expanded child exit."""
+    def _call(self, caller: ElementId, label: str, child_id: ArtifactId, inputs: tuple[str, ...]) -> Result[_Call]:
+        """Return the call label and the child exits, or None for a collapsed call."""
         artifact = caches.get().artifacts.load_for_view(child_id).unwrap()
         primary = artifact.primary_section().unwrap()
         title = primary.diagram.label
         if self.options.ids:
             title = f"{title} · {child_id}"
         if child_id in self.chain:
-            return Ok((f"{label} · {title} · Recursive", [caller]))
+            return Ok((f"{label} · {title} · Recursive", None))
         if len(self.chain) > self.options.depth:
-            return Ok((f"{label} · {title}", [caller]))
+            return Ok((f"{label} · {title}", None))
 
         group_id = ElementId(f"{caller}_child")
         child = _Workflow(artifact, self.options, group_id, self.chain)
@@ -108,7 +115,7 @@ class _Workflow:
         self.diagram.groups.append(
             Group(id=group_id, label=title, nodes=child.diagram.nodes, groups=child.diagram.groups)
         )
-        self.diagram.edges.append(Edge(source=caller, target=child.ids[primary.id]))
+        self.diagram.edges.append(Edge(source=caller, target=child.ids[primary.id], bindings=inputs))
         self.diagram.edges.extend(child.diagram.edges)
         return Ok((label, child.exits))
 
