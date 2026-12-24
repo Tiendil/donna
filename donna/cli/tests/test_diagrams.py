@@ -550,9 +550,12 @@ contract.inputs = ["status"]
         [
             ('label = "Choose"', 'shape = "unknown"', ("Original title", "diagram.shape")),
             ('label = "Choose"', "label = 12", ("Original title", "diagram.label")),
+            ('label = "Choose"', 'label = ""', ("Original title", "diagram.label")),
             ('label = "Choose"', 'color = "red"', ("Original title", "diagram.color")),
             ('note = "Operation note"', "note = false", ("Original title", "diagram.note")),
+            ('diagram.note = "Workflow note"', 'diagram.note = ""', ("Review", "diagram.note")),
             ('done_step = "Approve"', "done_step = 12", ("Original title", "diagram.choices.done_step")),
+            ('done_step = "Approve"', 'done_step = ""', ("Original title", "diagram.choices.done_step")),
             ('diagram.label = "Inspection"', 'diagram.shape = "hex"', ("Review", "diagram.shape")),
             ('diagram.label = "Local advice"', 'diagram.shape = "hex"', ("Original hint", "diagram.shape")),
             (

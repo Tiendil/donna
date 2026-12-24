@@ -122,7 +122,7 @@ Omitted fields MUST retain their defaults.
   Each key MUST name an existing choice of that request.
   The key is the destination’s local section id and the value is its edge label.
 
-Labels, notes and shape names MUST be strings.
+Labels (including choice labels), notes and shape names MUST be nonempty strings.
 Donna MUST reject unknown fields, fields used on the wrong kind of section and unlisted shape names.
 It MUST reject choice labels for undeclared destinations.
 An invalid override MUST produce a diagnostic identifying the section and the offending field.

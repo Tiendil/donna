@@ -1,8 +1,9 @@
 """Presentation settings and their resolved values for individual sections."""
 
 import enum
-from typing import Self
+from typing import Annotated, Self
 
+import pydantic
 from llm_tool_cli.core.entities import BaseEntity
 
 from donna.domain.ids import SectionId
@@ -172,11 +173,14 @@ class DiagramPresentation(BaseEntity):
     choices: dict[SectionId, str]
 
 
+type DiagramText = Annotated[str, pydantic.Field(min_length=1)]
+
+
 class DiagramConfig(BaseEntity):
     """Presentation fields shared by workflows, hints and operations."""
 
-    label: str | None = None
-    note: str | None = None
+    label: DiagramText | None = None
+    note: DiagramText | None = None
 
     def resolve(self, title: str, *, is_endpoint: bool) -> DiagramPresentation:
         """Resolve omitted settings using the section title and endpoint status."""

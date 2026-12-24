@@ -23,13 +23,21 @@ from donna.workspaces.tests import make as workspace_make
 
 
 class TestRequestActionDiagramConfig:
-    def test_resolve__preserves_custom_shape_and_choice_labels(self) -> None:
-        config = RequestActionDiagramConfig.model_validate({"shape": "hex", "choices": {"done": "Approve"}})
+    @pytest.mark.parametrize("label", ["Y", " Approve "])
+    def test_resolve__preserves_custom_shape_and_choice_labels(self, label: str) -> None:
+        config = RequestActionDiagramConfig.model_validate({"shape": "hex", "choices": {"done": label}})
 
         diagram = config.resolve("Review", is_endpoint=False)
 
-        assert diagram.choices == {SectionId("done"): "Approve"}
+        assert diagram.choices == {SectionId("done"): label}
         assert diagram.shape == Shape.hexagon
+
+    def test_model_validate__rejects_empty_choice_label(self) -> None:
+        with pytest.raises(ValidationError) as caught:
+            RequestActionDiagramConfig.model_validate({"choices": {"done": ""}})
+
+        [error] = caught.value.errors()
+        assert error["loc"] == ("choices", "done")
 
     def test_resolve__defaults_to_rounded_without_choice_labels(self) -> None:
         diagram = RequestActionDiagramConfig(label="Review").resolve("Ask", is_endpoint=False)

@@ -23,7 +23,7 @@ from donna.machine.operations import (
 from donna.machine.primitives import Primitive
 from donna.machine.tasks import Task, VariableValues, WorkUnit
 from donna.machine.templates import ArtifactRenderContext, RenderMode
-from donna.presentation import OperationDiagramConfig, Shape
+from donna.presentation import DiagramText, OperationDiagramConfig, Shape
 from donna.primitives.sections.hint import (
     HintMeta,
     HintReferences,
@@ -48,7 +48,7 @@ class UnknownDiagramChoice(ArtifactValidationError):
 
 class RequestActionDiagramConfig(OperationDiagramConfig):
     shape: Shape = Shape.rounded
-    choices: dict[SectionId, str] = pydantic.Field(default_factory=dict)
+    choices: dict[SectionId, DiagramText] = pydantic.Field(default_factory=dict)
 
     def choice_labels(self) -> dict[SectionId, str]:
         return self.choices

@@ -11,7 +11,7 @@
 
 - Added `donna diagram workflow` for Mermaid diagrams of workflow routes, nested calls, bindings and hints.
 - Added `donna diagram session` to show the current stack, pending requests and queued work.
-- Added optional `[diagram]` settings for titles, shapes, notes and choice labels.
+- Added optional `[diagram]` settings for titles, shapes, notes and choice labels, with a one-character minimum for text overrides.
 - Made explicit section IDs mandatory for operations and hints.
 - Separated section kinds from template directives. Donna now rejects a directive used as a section's `kind` during lookup.
 - Made `Primitive` describe operation routes in their declared order by default.

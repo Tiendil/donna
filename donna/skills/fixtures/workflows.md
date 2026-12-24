@@ -190,6 +190,8 @@ Text sections must omit `[diagram]`, even when the table is empty.
 - `shape` overrides an operation's shape using a [Mermaid shape name or alias](https://mermaid.js.org/syntax/flowchart.html#shape-reference), such as `"hex"`.
 - `[diagram.choices]` labels existing `request_action` edges by local destination id. Quote ids containing dots.
 
+Use a nonempty string for `label`, `note` and each value in `[diagram.choices]`.
+
 For example, if the developer asks for Yes and No on the [tea workflow](#minimal-workflow) branches, the only addition to `ask_about_tea` is this table.
 
 ```toml
