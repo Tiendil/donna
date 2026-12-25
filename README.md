@@ -38,7 +38,7 @@ I use Donna to develop Donna itself — you can find real examples of workflows 
 
 Below you'll find a simplified workflow that checks the current time, asks the agent whether it is time to drink tea, and branches according to the agent's answer.
 
-From the repository root, preview the [tea workflow](./workflows/examples/time_to_drink_tea.donna.md) without running it.
+From the repository root, preview [`time_to_drink_tea.donna.md`](./workflows/examples/time_to_drink_tea.donna.md) without running it.
 
 ```bash
 donna diagram workflow @/workflows/examples/time_to_drink_tea.donna.md
@@ -67,6 +67,9 @@ flowchart TB
     w_2 --> w_4
     w_3 --> w_4
 ```
+
+<details>
+  <summary>How it works</summary>
 
 Actual workflow code:
 
@@ -132,9 +135,6 @@ kind = "donna.lib.finish"
 
 The workflow is complete. You are a good butler.
 ````
-
-<details>
-  <summary>How it works</summary>
 
 How to read workflow's source:
 
@@ -371,7 +371,7 @@ donna skill usage
 
 ### Mermaid diagrams
 
-Preview the [tea workflow](#example) or inspect the current session.
+Preview [`time_to_drink_tea.donna.md`](#example) or inspect the current session.
 Neither command runs a workflow or changes the session.
 
 ```bash
