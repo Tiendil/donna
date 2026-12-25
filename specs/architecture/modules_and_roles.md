@@ -26,8 +26,7 @@ The following modules are its direct children.
   It MUST NOT depend on CLI behavior or rendering.
 - `donna.skills` owns skill document definitions and packaged Markdown in `donna/skills/fixtures/`.
 - `donna.protocol` owns Donna’s output values and projections, including its journal cells.
-- `donna.presentation` defines the diagram settings shared by sections, including shape names and aliases.
-  It applies section overrides to defaults independently of workflow execution and diagram generation.
+- `donna.presentation` defines and resolves shared diagram settings for workflow sections, including shape names and aliases.
 - `donna.diagram` turns workflow transitions and session state from `donna.machine` into Mermaid Flowchart or Agentflow source.
   It builds the nodes and groups, formats labels and styles the connections.
   It MUST NOT execute operations, access workspace storage directly or depend on output protocols.
