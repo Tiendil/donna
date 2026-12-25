@@ -45,6 +45,7 @@ donna diagram workflow @/workflows/examples/time_to_drink_tea.donna.md
 ```
 
 The default `human` output is [Mermaid source](#mermaid-diagrams).
+A blue border marks the start and an orange border marks the finish.
 In this flowchart, the rectangle marks a script that Donna runs automatically. The inverted trapezoids mark steps where Donna waits for the agent.
 
 **Get Current Time** saves the script’s standard output in `current_time`. Both arrows show this as *stdout → current_time*.
@@ -59,7 +60,7 @@ config:
     wrappingWidth: 400
 ---
 flowchart TB
-    w_0(["Start · Is it time to drink tea?"])
+    w_0(["Is it time to drink tea?"])
     w_1["Get Current Time"]
     w_2[\"Ask About Tea"/]
     w_3[\"Turn On Kettle"/]
@@ -72,6 +73,10 @@ flowchart TB
     w_2 --> w_3
     w_2 --> w_4
     w_3 --> w_4
+    classDef start stroke:#1F81DE,stroke-width:3px
+    class w_0 start
+    classDef finish stroke:#C56A00,stroke-width:3px
+    class w_4 finish
 ```
 
 <details>

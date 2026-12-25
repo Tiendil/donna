@@ -2,7 +2,7 @@ import pytest
 from llm_tool_cli.config.tests.fixtures import project_settings
 
 from donna.context.tests import make as context_make
-from donna.diagram.entities import Diagram, Edge, EdgeKind, WorkflowDiagramOptions
+from donna.diagram.entities import Diagram, Edge, EdgeKind, Endpoint, WorkflowDiagramOptions
 from donna.diagram.workflow import workflow_diagram
 from donna.machine.caches import caches
 from donna.machine.templates import RENDER_CONTEXT_VIEW
@@ -55,6 +55,9 @@ kind = "donna.lib.finish"
         with caches.scope(context_make.caches()):
             artifact = render_markdown_artifact(make.ARTIFACT_ID, source, RENDER_CONTEXT_VIEW).unwrap()
             return workflow_diagram(artifact, options).unwrap()
+
+    def test_marks_only_the_workflow_entry_and_final_operation_as_endpoints(self, diagram: Diagram) -> None:
+        assert [node.endpoint for node in diagram.nodes] == [Endpoint.start, None, None, Endpoint.finish]
 
     def test_labels_only_the_named_choice(self, diagram: Diagram) -> None:
         _, review, check, done = diagram.nodes

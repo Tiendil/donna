@@ -46,6 +46,9 @@ By default, Donna MUST label the workflow with its H1 heading and each operation
 The start node MUST point to the operation named by the H1 `start` field or, if omitted, to the first H2 section.
 An operation’s `fsm_mode = "start"` MUST NOT affect this choice.
 
+Donna MUST give each workflow’s start node a blue border and each final operation an orange border, even when the operation overrides its shape.
+Donna MUST leave the fill and text colors to the Mermaid theme.
+
 Donna MUST include every operation in section order, even if no path reaches it.
 Text and hint sections MUST NOT appear as operations.
 
@@ -158,6 +161,8 @@ flowchart TB
     ask[\"Tea time?"/] -->|Yes| kettle[\"Turn On Kettle"/]
     ask -->|No| done([Finish])
     kettle --> done
+    classDef finish stroke:#C56A00,stroke-width:3px
+    class done finish
 ```
 
 ## Session diagrams

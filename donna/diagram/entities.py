@@ -38,10 +38,16 @@ class EdgeKind(enum.StrEnum):
     reference = "reference"
 
 
+class Endpoint(enum.StrEnum):
+    start = "start"
+    finish = "finish"
+
+
 class Node(BaseEntity):
     id: ElementId
     label: str
     shape: Shape
+    endpoint: Endpoint | None = None
 
 
 class Edge(BaseEntity):

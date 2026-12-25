@@ -131,6 +131,8 @@ def _source(options: list[str], command: str, *args: str) -> str:
     source = cell["content"]
     assert isinstance(source, str)
     assert "```" not in source
+    if command == "session":
+        assert not re.search(r"^\s*class(?:Def)? ", source, re.M)
     return source
 
 
@@ -141,6 +143,12 @@ def _assert_header(source: str, syntax: str, direction: str) -> None:
 def _node_id(source: str, title: str) -> str:
     [declaration] = re.finditer(rf'^\s*(\w+)[({{\[][^"\n]*"[^"\n]*{re.escape(title)}', source, re.M)
     return declaration.group(1)
+
+
+def _assert_border_class(source: str, name: str, color: str, *titles: str) -> None:
+    assert source.count(f"classDef {name} stroke:{color},stroke-width:3px") == 1
+    [ids] = re.findall(rf"^\s*class ([\w,]+) {name}$", source, re.M)
+    assert sorted(ids.split(",")) == sorted(_node_id(source, title) for title in titles)
 
 
 def _binding_edges(source: str) -> list[tuple[str, str, str]]:
@@ -320,7 +328,7 @@ class TestDiagramWorkflow:
 
         assert source == _source(options, *command)
         _assert_header(source, syntax, "LR")
-        assert "Inspection" in source and "Choose" in source and "Finish review" in source
+        assert '"Inspection"' in source and "Choose" in source and "Finish review" in source
         assert "review_step" not in source and "done_step" not in source
         assert source.count('"Approve"') == source.count('"Again"') == 1
         assert source.index("Approve") < source.index("Again")
@@ -458,6 +466,7 @@ kind = "donna.lib.finish"
 ```toml donna
 id = "confirm"
 kind = "donna.lib.request_action"
+diagram.shape = "stadium"
 ```
 {{ donna.lib.goto("choose") }} {{ donna.lib.goto("choose") }}
 
@@ -491,10 +500,12 @@ kind = "donna.lib.finish"
         source = _source(options, "workflow", WORKFLOW, "--syntax", syntax, "--depth", "1", "--no-ids")
 
         _assert_shape(source, "Check article", ("[[", "]]"), "fr-rect")
-        _assert_shape(source, "Confirm", ("[\\", "/]"), "trap-t")
+        _assert_shape(source, "Confirm", ("([", "])"), "stadium")
         _assert_shape(source, "Decide", ("[\\", "/]"), "trap-t")
         _assert_shape(source, "Accept", ("{{", "}}"), "hex")
         _assert_shape(source, "Reject", ("([", "])"), "stadium")
+        _assert_border_class(source, "start", "#1F81DE", "Publish", "Editorial")
+        _assert_border_class(source, "finish", "#C56A00", "Release", "Accept", "Reject")
         edges = [(line.split()[0], line.split()[-1]) for line in source.splitlines() if "-->" in line]
         expected = [
             ("Publish", "Check article"),
@@ -554,6 +565,7 @@ contract.inputs = ["status"]
         shown = _source(options, *command, "--ids")
         hidden = _source(options, *command, "--no-bindings", "--no-notes", "--no-hints", "--no-ids")
 
+        assert '(["Publish"])' in shown and '(["Publish"])' in hidden
         caller = _node_id(shown, "Review")
         release = _node_id(shown, "Release")
         inputs = "*draft → child:article*"
@@ -561,6 +573,7 @@ contract.inputs = ["status"]
         if depth == "0":
             assert _binding_edges(shown) == [(caller, f"{inputs}\n{outputs}", release)]
         else:
+            assert '(["Inspection"])' in shown and '(["Inspection"])' in hidden
             assert _binding_edges(shown) == [
                 (caller, inputs, _node_id(shown, "Inspection")),
                 (_node_id(shown, "Finish review"), outputs, release),

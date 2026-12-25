@@ -2,7 +2,7 @@
 
 from llm_tool_cli.core.result import Ok, Result, unwrap_to_error
 
-from donna.diagram.entities import Diagram, Edge, EdgeKind, ElementId, Group, Node, WorkflowDiagramOptions
+from donna.diagram.entities import Diagram, Edge, EdgeKind, ElementId, Endpoint, Group, Node, WorkflowDiagramOptions
 from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import SectionId
 from donna.machine.artifacts import Artifact, ArtifactSection
@@ -23,10 +23,18 @@ def workflow_diagram(artifact: Artifact, options: WorkflowDiagramOptions) -> Res
     return Ok(workflow.diagram)
 
 
+def _endpoint(section: ArtifactSection, description: SectionFlow) -> Endpoint | None:
+    if section.primary:
+        return Endpoint.start
+    if not description.routes:
+        return Endpoint.finish
+    return None
+
+
 class _Workflow:
     """One occurrence of a workflow. Each call site has its own IDs, annotations and exits."""
 
-    __slots__ = ("artifact", "options", "chain", "ids", "diagram", "exits", "shared_hints", "shown_hints")
+    __slots__ = ("artifact", "options", "chain", "ids", "diagram", "shared_hints", "shown_hints")
 
     def __init__(
         self, artifact: Artifact, options: WorkflowDiagramOptions, prefix: ElementId, ancestors: tuple[ArtifactId, ...]
@@ -36,7 +44,6 @@ class _Workflow:
         self.chain = (*ancestors, artifact.id)
         self.ids = {section.id: ElementId(f"{prefix}_{i}") for i, section in enumerate(artifact.sections)}
         self.diagram = Diagram()
-        self.exits: list[ElementId] = []
         self.shared_hints: set[SectionId] = set()
         self.shown_hints: set[SectionId] = set()
 
@@ -71,17 +78,14 @@ class _Workflow:
                 sources = exits
                 inputs = ()
 
-        self.diagram.nodes.append(Node(id=node_id, label=label, shape=section.diagram.shape))
-        if not description.routes:
-            self.exits.append(node_id)
+        node = Node(id=node_id, label=label, shape=section.diagram.shape, endpoint=_endpoint(section, description))
+        self.diagram.nodes.append(node)
         for route in description.routes:
             self._connect(section, sources, route, inputs + captures)
         return Ok(None)
 
     def _label(self, section: ArtifactSection) -> str:
-        if section.primary:
-            return f"Start · {section.diagram.label}"
-        if self.options.ids:
+        if self.options.ids and not section.primary:
             return f"{section.diagram.label} · {section.id}"
         return section.diagram.label
 
@@ -117,7 +121,8 @@ class _Workflow:
         )
         self.diagram.edges.append(Edge(source=caller, target=child.ids[primary.id], bindings=inputs))
         self.diagram.edges.extend(child.diagram.edges)
-        return Ok((label, child.exits))
+        exits = [node.id for node in child.diagram.nodes if node.endpoint is Endpoint.finish]
+        return Ok((label, exits))
 
     def _note(self, section: ArtifactSection) -> None:
         if not self.options.notes or section.diagram.note is None:

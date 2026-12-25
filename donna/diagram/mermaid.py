@@ -3,9 +3,10 @@ from collections.abc import Iterator
 from typing import Final, assert_never
 
 from donna.diagram import agentflow, flowchart
-from donna.diagram.entities import Diagram, Direction, Edge, EdgeKind, Group, Syntax
+from donna.diagram.entities import Diagram, Direction, Edge, EdgeKind, ElementId, Endpoint, Group, Syntax
 
 _LABEL_WRAPPING_WIDTH: Final = 400
+_ENDPOINT_COLORS: Final = {Endpoint.start: "#1F81DE", Endpoint.finish: "#C56A00"}
 
 
 def _literal(text: str) -> str:
@@ -22,6 +23,14 @@ def _declarations(group: Diagram | Group, syntax: Syntax, indent: str) -> Iterat
         yield f'{indent}{dialect.group_keyword} {child.id}["{_literal(child.label)}"]'
         yield from _declarations(child, syntax, indent + "    ")
         yield indent + "end"
+
+
+def _endpoint_ids(group: Diagram | Group, endpoint: Endpoint) -> Iterator[ElementId]:
+    for node in group.nodes:
+        if node.endpoint is endpoint:
+            yield node.id
+    for child in group.groups:
+        yield from _endpoint_ids(child, endpoint)
 
 
 def _markdown_literal(text: str) -> str:
@@ -70,4 +79,9 @@ def render_mermaid(diagram: Diagram, syntax: Syntax, direction: Direction, *, fr
     lines.append(f"{syntax} {direction}")
     lines.extend(_declarations(diagram, syntax, "    "))
     lines.extend(f"    {edge.source} {_connection(edge, syntax)} {edge.target}" for edge in diagram.edges)
+    for endpoint, color in _ENDPOINT_COLORS.items():
+        ids = ",".join(_endpoint_ids(diagram, endpoint))
+        if ids:
+            lines.append(f"    classDef {endpoint} stroke:{color},stroke-width:3px")
+            lines.append(f"    class {ids} {endpoint}")
     return "\n".join(lines)
