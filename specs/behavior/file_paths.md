@@ -42,9 +42,8 @@ Unless demonstrating other accepted input forms, artifact ids SHOULD be written 
 
 An artifact section id MUST combine a valid artifact id and a local section id with `:`, as in `@/workflows/polish.donna.md:finish`.
 
-Each operation and hint MUST declare an explicit `id` in its `toml donna` block.
-The workflow section (H1) MAY use the [configured default](config.md#defaults) for `id`.
-Text sections MAY omit `id`.
+Operations and hints MUST declare `id` in their `toml donna` blocks.
+The workflow section (H1) and text sections MAY omit `id`.
 
 Section id syntax MUST remain independent from artifact path segment syntax.
 A section id MUST start with an ASCII letter or `_` and contain only the following characters.
