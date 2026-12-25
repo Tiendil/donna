@@ -20,9 +20,12 @@ They MUST support these options.
 | --- | --- | --- |
 | Syntax | [`--syntax flowchart`](https://mermaid.js.org/syntax/flowchart.html) | [`--syntax agentflow`](https://mermaid.js.org/syntax/agentflow.html) |
 | Direction | `--direction TB` (top to bottom) | `--direction LR` (left to right) |
+| YAML header | `--frontmatter` (include) | `--no-frontmatter` (omit) |
 | Operation IDs and workflow paths | `--no-ids` (hide) | `--ids` (show) |
 
 Donna MUST declare the selected syntax and direction without changing the information shown or the meaning of connections.
+With `--frontmatter`, Donna MUST set `wrappingWidth` to `400` in the YAML header under `config.flowchart` or `config.agentflow`, matching the selected syntax.
+With `--no-frontmatter`, Donna MUST omit only the header, so the source starts with the syntax and direction, as in `flowchart TB`.
 If both forms of a flag occur, the last MUST take precedence.
 
 For the same inputs, Donna MUST produce identical source, including element order and Mermaid identifiers.
@@ -55,7 +58,7 @@ Both syntaxes MUST follow these rules.
 | Element | Default shape | Outgoing transitions |
 | --- | --- | --- |
 | Start | Stadium | The [entry point](#entry-and-operations) |
-| `request_action` | Rounded rectangle | One per distinct destination, in [order of first `goto`](cli.md#action-requests), unlabeled by default |
+| `request_action` | Inverted trapezoid (`trap-t`) | One per distinct destination, in [order of first `goto`](cli.md#action-requests), unlabeled by default |
 | `run_script` | Rectangle | One per exit condition, even for a shared destination |
 | `run_workflow` | Subroutine | The named child workflow, then the operation in `next` |
 | `output` | Parallelogram | The operation in `next` |
@@ -146,8 +149,13 @@ finish = "No"
 The flowchart shows the choice labels even when operation IDs are hidden.
 
 ```mermaid
+---
+config:
+  flowchart:
+    wrappingWidth: 400
+---
 flowchart TB
-    ask("Tea time?") -->|Yes| kettle("Turn On Kettle")
+    ask[\"Tea time?"/] -->|Yes| kettle[\"Turn On Kettle"/]
     ask -->|No| done([Finish])
     kettle --> done
 ```
@@ -167,7 +175,7 @@ Both syntaxes MUST show each run, pending request and queued operation as a sepa
 | Node | Shape | Required label information |
 | --- | --- | --- |
 | Workflow run | Subroutine | Workflow title, artifact ID when enabled, task ID and active or suspended status |
-| Pending action request | Rounded rectangle | Pending status, request ID and issuing operation |
+| Pending action request | Inverted trapezoid (`trap-t`) | Pending status, request ID and issuing operation |
 | Queued operation | Rectangle | Queued status, queue position and operation |
 | Operation awaiting retry | Hexagon | Retry status, queue position and failed operation |
 | Idle session | Stadium | Idle status |
@@ -201,6 +209,11 @@ In this `donna diagram session` example, **Package** is queued in **Verify**, wh
 Task and request IDs are abbreviated.
 
 ```mermaid
+---
+config:
+  flowchart:
+    wrappingWidth: 400
+---
 flowchart TB
     release[["Release · T1 · Suspended"]]
     verify[["Verify · T2 · Suspended"]]
@@ -208,7 +221,7 @@ flowchart TB
     release -->|"run_workflow · Check release · Resume at Publish"| verify
     verify -->|"run"| review
     verify -.- package["Queued 1 · Package"]
-    review -.- approve("Pending · AR-17 · Approve")
+    review -.- approve[\"Pending · AR-17 · Approve"/]
 ```
 
 ### Labels and validation

@@ -6,6 +6,7 @@ group_keyword = "subgraph"
 _DELIMITERS = {
     Shape.rectangle: ("[", "]"),
     Shape.rounded: ("(", ")"),
+    Shape.trap_t: ("[\\", "/]"),
     Shape.stadium: ("([", "])"),
     Shape.diamond: ("{", "}"),
     Shape.hexagon: ("{{", "}}"),

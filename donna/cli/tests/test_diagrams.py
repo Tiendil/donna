@@ -134,13 +134,17 @@ def _source(options: list[str], command: str, *args: str) -> str:
     return source
 
 
+def _assert_header(source: str, syntax: str, direction: str) -> None:
+    assert source.startswith(f"---\nconfig:\n  {syntax}:\n    wrappingWidth: 400\n---\n{syntax} {direction}\n")
+
+
 def _node_id(source: str, title: str) -> str:
     [declaration] = re.finditer(rf'^\s*(\w+)[({{\[][^"\n]*"[^"\n]*{re.escape(title)}', source, re.M)
     return declaration.group(1)
 
 
 def _binding_edges(source: str) -> list[tuple[str, str, str]]:
-    if source.startswith("agentflow"):
+    if re.search(r"^agentflow ", source, re.M):
         pattern = r'^\s*(\w+) -- "`([^`]+)`" --[>x] (\w+)$'
     else:
         pattern = r'^\s*(\w+) -->\|"`([^`]+)`"\| (\w+)$'
@@ -151,7 +155,7 @@ def _binding_edges(source: str) -> list[tuple[str, str, str]]:
 
 def _assert_shape(source: str, title: str, delimiters: tuple[str, str], shape: str) -> None:
     [line] = [line.strip() for line in source.splitlines() if title in line]
-    if source.startswith("agentflow"):
+    if re.search(r"^agentflow ", source, re.M):
         assert f"shape: {shape} " in line
     else:
         opening, closing = delimiters
@@ -216,7 +220,7 @@ class TestDiagram:
 
         assert result.exit_code == 0, result.exception
         assert not result.stderr
-        assert "flowchart TB" in source
+        _assert_header(source, "flowchart", "TB")
         if protocol == "llm":
             assert f"kind={command[0]}_diagram\n" in result.stdout
             assert f"```mermaid\n{source}\n```" in result.stdout
@@ -224,6 +228,26 @@ class TestDiagram:
             assert source in result.stdout
             assert "```" not in result.stdout
         assert not (tmp_path / ".session/donna").exists()
+
+    @pytest.mark.parametrize("command", [["workflow", WORKFLOW], ["session"]])
+    @pytest.mark.parametrize("syntax", ["flowchart", "agentflow"])
+    def test_frontmatter_flags_only_change_the_yaml_header(
+        self, tmp_path: Path, options: list[str], command: list[str], syntax: str
+    ) -> None:
+        _write(tmp_path, REVIEW)
+        args = [*command, "--syntax", syntax, "--direction", "LR"]
+        output = tmp_path / "diagram.mmd"
+
+        default = _source(options, *args)
+        omitted = _source(options, *args, "--no-frontmatter")
+        restored = _source(options, *args, "--no-frontmatter", "--frontmatter")
+        _cells(options, "diagram", *args, "--frontmatter", "--no-frontmatter", "-o", str(output))
+
+        _assert_header(default, syntax, "LR")
+        assert restored == default
+        assert omitted.startswith(f"{syntax} LR\n")
+        assert omitted == default.partition("\n---\n")[2]
+        assert output.read_bytes() == omitted.encode("utf-8")
 
     @pytest.mark.parametrize(("command", "flag"), [(["workflow", WORKFLOW], "-o"), (["session"], "--output")])
     def test_output_writes_raw_source_in_place_of_diagram_cell(
@@ -295,7 +319,7 @@ class TestDiagramWorkflow:
         source = _source(options, *command)
 
         assert source == _source(options, *command)
-        assert syntax in source and "LR" in source
+        _assert_header(source, syntax, "LR")
         assert "Inspection" in source and "Choose" in source and "Finish review" in source
         assert "review_step" not in source and "done_step" not in source
         assert source.count('"Approve"') == source.count('"Again"') == 1
@@ -304,7 +328,7 @@ class TestDiagramWorkflow:
         assert source.count("Policy") == source.count("Local advice") == 1
         assert "Workflow note" in source and "Operation note" in source and "Hint note" in source
         assert "-.-" in source
-        _assert_shape(source, "Choose", ("(", ")"), "rounded")
+        _assert_shape(source, "Choose", ("[\\", "/]"), "trap-t")
         _assert_shape(source, "Finish review", ("([", "])"), "stadium")
         _assert_shape(source, "Inspection", ("([", "])"), "stadium")
         assert all(text not in source for text in ["Secret", "Hidden prose", "Original title", "Original hint"])
@@ -467,8 +491,8 @@ kind = "donna.lib.finish"
         source = _source(options, "workflow", WORKFLOW, "--syntax", syntax, "--depth", "1", "--no-ids")
 
         _assert_shape(source, "Check article", ("[[", "]]"), "fr-rect")
-        _assert_shape(source, "Confirm", ("(", ")"), "rounded")
-        _assert_shape(source, "Decide", ("(", ")"), "rounded")
+        _assert_shape(source, "Confirm", ("[\\", "/]"), "trap-t")
+        _assert_shape(source, "Decide", ("[\\", "/]"), "trap-t")
         _assert_shape(source, "Accept", ("{{", "}}"), "hex")
         _assert_shape(source, "Reject", ("([", "])"), "stadium")
         edges = [(line.split()[0], line.split()[-1]) for line in source.splitlines() if "-->" in line]
@@ -688,7 +712,7 @@ class TestDiagramSession:
 
         source = _source(options, "session", "--syntax", "agentflow", "--direction", "LR")
 
-        assert "agentflow" in source and "LR" in source
+        _assert_header(source, "agentflow", "LR")
         assert "idle" in source.lower()
         _assert_shape(source, "Idle", ("([", "])"), "stadium")
         assert "-->" not in source and "-.-" not in source
@@ -723,7 +747,7 @@ class TestDiagramSession:
         for identifier in (WORKFLOW, CHILD, "invoke_child", "resume_step", "review_step"):
             assert identifier in source and identifier not in plain
         _assert_shape(plain, "Inspection", ("[[", "]]"), "fr-rect")
-        _assert_shape(plain, "Choose", ("(", ")"), "rounded")
+        _assert_shape(plain, "Choose", ("[\\", "/]"), "trap-t")
         assert state.read_bytes() == before
 
     def test_repeated_invocations_and_suspended_queue(self, options: list[str], tmp_path: Path) -> None:
@@ -737,6 +761,7 @@ class TestDiagramSession:
 
         assert source.count("Inspection") == 2
         assert "queued" in source.lower() and "Finish review" in source
+        _assert_shape(source, "Choose", ("[\\", "/]"), "trap-t")
         _assert_shape(source, "Finish review", ("[", "]"), "rect")
         assert first not in source and "cannot continue" in source.lower()
         assert "run" in source and "run_workflow" not in source

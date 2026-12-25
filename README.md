@@ -45,6 +45,7 @@ donna diagram workflow @/workflows/examples/time_to_drink_tea.donna.md
 ```
 
 The default `human` output is [Mermaid source](#mermaid-diagrams).
+In this flowchart, the rectangle marks a script that Donna runs automatically. The inverted trapezoids mark steps where Donna waits for the agent.
 
 **Get Current Time** saves the script’s standard output in `current_time`. Both arrows show this as *stdout → current_time*.
 
@@ -52,11 +53,16 @@ The default `human` output is [Mermaid source](#mermaid-diagrams).
 - **Failure** — Donna skips the question and goes straight to **Finish**.
 
 ```mermaid
+---
+config:
+  flowchart:
+    wrappingWidth: 400
+---
 flowchart TB
     w_0(["Start · Is it time to drink tea?"])
     w_1["Get Current Time"]
-    w_2("Ask About Tea")
-    w_3("Turn On Kettle")
+    w_2[\"Ask About Tea"/]
+    w_3[\"Turn On Kettle"/]
     w_4(["Finish"])
     w_0 --> w_1
     w_1 -->|"`Success
@@ -395,10 +401,12 @@ mmdc -i tea.mmd -o tea.svg
 mmdc -i tea.mmd -o tea.png
 ```
 
-For a terminal preview with [mermaid-ascii](https://github.com/AlexanderGrooff/mermaid-ascii), `--no-bindings` hides variable mappings to keep arrow labels on one line.
+With Node.js 20 or later, pipe Donna’s output to [Mermaid 13](https://mermaid.js.org/config/mermaidCLI) for a terminal preview.
+In this preview, both scripts and action requests appear as rectangles.
 
 ```bash
-donna diagram workflow --no-bindings @/workflows/examples/time_to_drink_tea.donna.md | mermaid-ascii
+donna diagram workflow @/workflows/examples/time_to_drink_tea.donna.md \
+  | npx mermaid@13 render --format ascii
 ```
 
 ### Output protocols

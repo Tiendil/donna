@@ -47,7 +47,7 @@ class UnknownDiagramChoice(ArtifactValidationError):
 
 
 class RequestActionDiagramConfig(OperationDiagramConfig):
-    shape: Shape = Shape.rounded
+    shape: Shape = Shape.trap_t
     choices: dict[SectionId, DiagramText] = pydantic.Field(default_factory=dict)
 
     def choice_labels(self) -> dict[SectionId, str]:

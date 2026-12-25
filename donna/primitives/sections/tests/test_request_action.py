@@ -39,10 +39,10 @@ class TestRequestActionDiagramConfig:
         [error] = caught.value.errors()
         assert error["loc"] == ("choices", "done")
 
-    def test_resolve__defaults_to_rounded_without_choice_labels(self) -> None:
+    def test_resolve__defaults_to_inverted_trapezoid_without_choice_labels(self) -> None:
         diagram = RequestActionDiagramConfig(label="Review").resolve("Ask", is_endpoint=False)
 
-        assert diagram.shape == Shape.rounded
+        assert diagram.shape == Shape.trap_t
         assert diagram.choices == {}
 
 

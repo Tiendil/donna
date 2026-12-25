@@ -1,9 +1,11 @@
 import re
 from collections.abc import Iterator
-from typing import assert_never
+from typing import Final, assert_never
 
 from donna.diagram import agentflow, flowchart
 from donna.diagram.entities import Diagram, Direction, Edge, EdgeKind, Group, Syntax
+
+_LABEL_WRAPPING_WIDTH: Final = 400
 
 
 def _literal(text: str) -> str:
@@ -60,8 +62,12 @@ def _connection(edge: Edge, syntax: Syntax) -> str:
     return f'{arrow}|"{label}"|'
 
 
-def render_mermaid(diagram: Diagram, syntax: Syntax, direction: Direction) -> str:
+def render_mermaid(diagram: Diagram, syntax: Syntax, direction: Direction, *, frontmatter: bool) -> str:
     """Declare all nodes in their groups before connecting them across group boundaries."""
-    lines = [f"{syntax} {direction}", *_declarations(diagram, syntax, "    ")]
+    lines = []
+    if frontmatter:
+        lines.extend(["---", "config:", f"  {syntax}:", f"    wrappingWidth: {_LABEL_WRAPPING_WIDTH}", "---"])
+    lines.append(f"{syntax} {direction}")
+    lines.extend(_declarations(diagram, syntax, "    "))
     lines.extend(f"    {edge.source} {_connection(edge, syntax)} {edge.target}" for edge in diagram.edges)
     return "\n".join(lines)

@@ -22,17 +22,23 @@ def _deliver(cell: WorkflowDiagramCell | SessionDiagramCell, path: Path | None) 
 
 @unwrap_to_error
 def workflow(
-    workflow_id: ArtifactId, options: WorkflowDiagramOptions, syntax: Syntax, direction: Direction, path: Path | None
+    workflow_id: ArtifactId,
+    options: WorkflowDiagramOptions,
+    syntax: Syntax,
+    direction: Direction,
+    path: Path | None,
+    *,
+    frontmatter: bool,
 ) -> Result[None]:
     artifact = caches.get().artifacts.load_for_view(workflow_id).unwrap()
     diagram = workflow_diagram(artifact, options).unwrap()
-    source = render_mermaid(diagram, syntax, direction)
+    source = render_mermaid(diagram, syntax, direction, frontmatter=frontmatter)
     return _deliver(WorkflowDiagramCell(artifact_id=workflow_id, source=source), path)
 
 
 @unwrap_to_error
-def session(syntax: Syntax, direction: Direction, path: Path | None, *, ids: bool) -> Result[None]:
+def session(syntax: Syntax, direction: Direction, path: Path | None, *, ids: bool, frontmatter: bool) -> Result[None]:
     state = load_state(save_if_missing=False).unwrap()
     diagram = session_diagram(state, ids=ids).unwrap()
-    source = render_mermaid(diagram, syntax, direction)
+    source = render_mermaid(diagram, syntax, direction, frontmatter=frontmatter)
     return _deliver(SessionDiagramCell(source=source), path)

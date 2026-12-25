@@ -83,7 +83,7 @@ def session_diagram(state: ConsistentState, *, ids: bool) -> Result[Diagram]:
     for index, request in enumerate(state.action_requests):
         node = ElementId(f"request_{index}")
         title = _operation_title(request.operation_id, ids).unwrap()
-        diagram.nodes.append(Node(id=node, label=f"Pending · {request.id} · {title}", shape=Shape.rounded))
+        diagram.nodes.append(Node(id=node, label=f"Pending · {request.id} · {title}", shape=Shape.trap_t))
         diagram.edges.append(Edge(source=tasks[request.task_id], target=node, kind=EdgeKind.reference))
 
     next_unit = state.get_next_work_unit()

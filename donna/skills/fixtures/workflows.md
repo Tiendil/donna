@@ -175,7 +175,8 @@ Choose the first operation with `start` in H1. `fsm_mode = "start"` is metadata.
 ## Diagram Settings
 
 Donna uses headings as labels. It draws one arrow per script outcome and one per distinct `goto` destination, in order of first use.
-Shapes depend on the operation kind and `fsm_mode`. A `request_action` defaults to a rounded rectangle, even with multiple choices.
+Shapes depend on the operation kind and `fsm_mode`.
+A `request_action` defaults to an inverted trapezoid (`trap-t`), even with multiple choices.
 
 Omit `[diagram]` in new workflows and preserve existing settings when editing. If the developer explicitly requests customization, change only the requested settings.
 

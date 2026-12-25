@@ -428,6 +428,9 @@ Use `donna -p llm details` for pending requests and completion commands.
 
 The default is a top-to-bottom flowchart (`--syntax flowchart --direction TB`). Use `--syntax agentflow` for Agentflow or `--direction LR` for left to right.
 
+The default YAML header sets `wrappingWidth` to `400`.
+Use `--no-frontmatter` if a tool expects the source to start with `flowchart` or `agentflow`.
+
 Both commands hide operation IDs and workflow paths by default (`--no-ids`).
 
 - `diagram workflow --ids` shows operation IDs and each child workflow’s file path.
