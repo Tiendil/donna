@@ -878,18 +878,15 @@ The following modules are its direct children.
 - `donna.protocol` owns Donna’s output values and projections, including its journal cells.
 - `donna.presentation` defines and resolves shared diagram settings for workflow sections, including shape names and aliases.
 - `donna.diagram` turns workflow transitions and session state from `donna.machine` into Mermaid Flowchart or Agentflow source.
-  It builds the nodes and groups, formats labels and styles the connections.
   It MUST NOT execute operations, access workspace storage directly or depend on output protocols.
 - `donna.machine` owns workflow execution and session state transitions.
-  Its primitive interface describes how control passes between operations.
-  It MUST NOT depend on `donna.diagram`.
   It defines the operation and primitive interfaces, execution context and shared artifact rendering context.
   It exposes one bound collection of typed cache interfaces for artifacts, primitives and session state.
 - `donna.workspaces` owns the configuration schema and starter template.
   It handles file operations, artifact discovery and loading, and session storage.
 - `donna.context` implements the machine’s cache interfaces.
 - `donna.primitives` implements the built-in artifact, section and directive families.
-  Each section kind defines its own diagram options and describes its control flow without formatting the diagram.
+  Each section kind defines its own diagram options and describes its control flow through the primitive interface.
 - `donna.lib` exposes constructed primitive instances under stable names for configurations and workflows.
 - `donna.runtime` coordinates the session lifecycle and workflow execution.
   It also coordinates artifact rendering and result submission.
