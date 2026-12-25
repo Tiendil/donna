@@ -1,4 +1,7 @@
+from pathlib import Path
 from typing import ClassVar
+
+from llm_tool_cli.paths import ResolvedProjectPath
 
 from donna.core import errors as core_errors
 from donna.domain.artifact_ids import ArtifactId
@@ -15,8 +18,39 @@ class EnvironmentError(core_errors.EnvironmentError):
     """Base class for workspace environment errors."""
 
 
+class OutputWriteFailed(EnvironmentError):
+    code: str = "donna.workspaces.output_write_failed"
+    message: str = "Could not write output to `{error.path}`. {error.reason}"
+    ways_to_fix: list[str] = ["Choose a writable file in an existing directory."]
+    path: Path
+    reason: str
+
+
+class SessionReadFailed(EnvironmentError):
+    code: str = "donna.workspaces.session_read_failed"
+    message: str = "Could not read the session file `{error.path}`. {error.reason}"
+    ways_to_fix: list[str] = ["Check that the session path points to a regular file and that you can read it."]
+    path: ResolvedProjectPath
+    reason: str
+
+
+class SessionWriteFailed(EnvironmentError):
+    code: str = "donna.workspaces.session_write_failed"
+    message: str = "Could not write the session file `{error.path}`. {error.reason}"
+    ways_to_fix: list[str] = ["Check that you can write to the session directory and file."]
+    path: ResolvedProjectPath
+    reason: str
+
+
 class ArtifactError(EnvironmentError):
     artifact_id: ArtifactId
+
+
+class ArtifactUnreadable(ArtifactError):
+    code: str = "donna.workspaces.artifact_unreadable"
+    message: str = "Could not read `{error.artifact_id}`. {error.reason}"
+    ways_to_fix: list[str] = ["Check file permissions and save the workflow as UTF-8."]
+    reason: str
 
 
 class ArtifactNotFound(ArtifactError):
@@ -120,7 +154,7 @@ class DirectiveNotDirective(TemplateDirectiveError):
     message: str = "`{error.module_path}.{error.directive_name}` is not a directive."
     ways_to_fix: list[str] = [
         "Check the directive path for typos.",
-        "Check if you use the right primitive for the task.",
+        "Use directives in template calls and section kinds in the section's `kind` field.",
         "Ensure the referenced object is a `donna.machine.templates.Directive` instance.",
     ]
     module_path: str
@@ -197,9 +231,10 @@ class MarkdownMultipleScriptBlocksInSection(MarkdownError):
 
 class PrimitiveDoesNotSupportMarkdown(MarkdownError):
     code: str = "donna.workspaces.primitive_does_not_support_markdown"
-    message: str = "Primitive {error.primitive_id} cannot construct artifact section from the Markdown source"
+    message: str = "Section kind {error.primitive_id} cannot construct a section from Markdown."
     ways_to_fix: list[str] = [
-        "Ensure the section kind points to a primitive that supports Markdown sections.",
+        "Choose a section kind that supports Markdown. For custom kinds, inherit "
+        "`donna.workspaces.markdown_parser.MarkdownSectionMixin` alongside `donna.machine.primitives.Primitive`.",
     ]
     primitive_id: str
 

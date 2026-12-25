@@ -23,14 +23,16 @@ from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionCo
 from donna.machine.calls import QuotedOperationCall
 from donna.machine.errors import ArtifactValidationError
 from donna.machine.operations import (
+    FlowRoute,
     OperationConfig,
-    OperationKind,
     OperationMeta,
+    SectionFlow,
     Transition,
     VariableDeclarations,
     WorkflowMeta,
     validate_operation_transitions,
 )
+from donna.machine.primitives import Primitive
 from donna.machine.state_transitions import prepare_transition
 from donna.machine.tasks import VariableValues
 from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
@@ -286,8 +288,23 @@ class RunScriptMeta(OperationMeta):
         return routes.get(f"on_exit.{exit_code}", routes["on_failure"])
 
 
-class RunScript(MarkdownTailSectionMixin, OperationKind):
+class RunScript(MarkdownTailSectionMixin, Primitive):
     config_class: ClassVar[type[RunScriptConfig]] = RunScriptConfig
+
+    @unwrap_to_error
+    def describe_control_flow(self, artifact: Artifact, section_id: SectionId) -> Result[SectionFlow]:
+        meta = artifact.get_section(section_id).unwrap().meta
+        assert isinstance(meta, RunScriptMeta)
+        routes = []
+        for route in meta.allowed_transitions:
+            if route.field == "on_success":
+                routes.append(FlowRoute(transition=route, condition="Success"))
+            else:
+                condition = (
+                    "Failure" if route.field == "on_failure" else f"Exit {route.field.removeprefix('on_exit.')}"
+                )
+                routes.append(FlowRoute(transition=route, condition=condition, is_failure=True))
+        return Ok(SectionFlow(routes=routes, inputs_from=dict(meta.input_sources()), outputs_from=meta.outputs_from))
 
     @unwrap_to_error
     def markdown_construct_meta(

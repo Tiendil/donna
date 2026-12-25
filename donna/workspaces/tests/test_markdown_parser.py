@@ -27,6 +27,7 @@ from donna.machine.templates import (
 )
 from donna.machine.templates_context import DirectiveContext
 from donna.machine.tests import make as machine_make
+from donna.presentation import Shape
 from donna.primitives.sections.run_script import RunScript
 from donna.primitives.sections.text import Text
 from donna.workspaces import errors as workspace_errors
@@ -120,7 +121,31 @@ class TestMarkdownSectionMixin:
         assert section.id == SectionId("section")
         assert section.kind == TEXT_KIND
         assert section.title == "Section"
+        assert section.diagram.label == section.title
+        assert section.diagram.shape == Shape.rectangle
         assert not section.primary
+
+    def test_markdown_construct_section__passes_shared_diagram_settings_to_the_section(self) -> None:
+        section = (
+            _MarkdownPrimitive()
+            .markdown_construct_section(
+                artifact_id=make.ARTIFACT_ID,
+                source=make.section_source(title="Original heading"),
+                config={
+                    "id": "review",
+                    "kind": "custom.review",
+                    "diagram": {"label": "Review", "note": "Check the draft"},
+                },
+                primary=True,
+            )
+            .unwrap()
+        )
+
+        assert section.primary
+        assert section.title == "Original heading"
+        assert section.diagram.label == "Review"
+        assert section.diagram.shape == Shape.rectangle
+        assert section.diagram.note == "Check the draft"
 
     def test_markdown_construct_section__preserves_scoped_diagnostics_among_validation_errors(self) -> None:
         with error_scope("workflow", environment=True):
@@ -272,6 +297,7 @@ class TestConstructArtifactFromMarkdownSource:
 
 ## Decide
 ```toml donna
+id = "decide"
 kind = "donna.lib.request_action"
 ```
 {{ donna.workspaces.tests.test_markdown_parser.combined() | upper }}
@@ -328,6 +354,7 @@ Read the conventions.
 
 ## Check
 ```toml donna
+id = "check"
 kind = "donna.lib.run_script"
 on_success = "done()"
 on_failure = "done()"
@@ -356,6 +383,7 @@ Read {{ donna.lib.task_variable("z") }} and {{ donna.lib.task_variable("x") }}.
 
 ## Review {{ donna.lib.goto("heading") }}
 ```toml donna
+id = "review"
 kind = "donna.lib.request_action"
 # {{ donna.lib.goto("config") }}
 ```
@@ -383,7 +411,7 @@ Choose {{ donna.lib.goto("finish") }} or `{{ donna.lib.goto("_approve") }}`.
     @pytest.mark.parametrize("config", ["", "[contract]", "[contract]\ninputs = []"])
     def test_omitted_or_empty_operation_inputs_leave_local_variables_unlisted(self, config: str) -> None:
         artifact = self._construct(
-            f'# Review\n\n## Done\n\n```toml donna\nkind = "donna.lib.finish"\n{config}\n'
+            f'# Review\n\n## Done\n\n```toml donna\nid = "done"\nkind = "donna.lib.finish"\n{config}\n'
             '[vars.count]\ntype = "integer"\n```\n'
         ).unwrap()
 
@@ -403,7 +431,9 @@ Choose {{ donna.lib.goto("finish") }} or `{{ donna.lib.goto("_approve") }}`.
         ],
     )
     def test_preserves_operation_variable_errors(self, config: str, diagnostic: type[object], field: str) -> None:
-        result = self._construct(f'# Review\n\n## Done\n\n```toml donna\nkind = "donna.lib.finish"\n{config}\n```\n')
+        result = self._construct(
+            f'# Review\n\n## Done\n\n```toml donna\nid = "done"\nkind = "donna.lib.finish"\n{config}\n```\n'
+        )
 
         [error] = result.unwrap_err()
         assert isinstance(error, diagnostic)
@@ -440,7 +470,9 @@ Choose {{ donna.lib.goto("finish") }} or `{{ donna.lib.goto("_approve") }}`.
         ],
     )
     def test_rejects_invalid_h2_fields(self, kind: str, config: str, field: str) -> None:
-        result = self._construct(f'# Review\n\n## Step\n\n```toml donna\nkind = "donna.lib.{kind}"\n{config}\n```\n')
+        result = self._construct(
+            f'# Review\n\n## Step\n\n```toml donna\nid = "step"\nkind = "donna.lib.{kind}"\n{config}\n```\n'
+        )
 
         [error] = result.unwrap_err()
         assert isinstance(error, workspace_errors.MarkdownInvalidSectionConfig)
@@ -448,9 +480,30 @@ Choose {{ donna.lib.goto("finish") }} or `{{ donna.lib.goto("_approve") }}`.
         assert error.section_title == "Step"
         assert error.field == field
 
+    @pytest.mark.parametrize(
+        ("kind", "config"),
+        [
+            ("finish", ""),
+            ("hint", ""),
+            ("request_action", ""),
+            ("output", 'next = "done()"'),
+            ("run_script", 'on_success = "done()"\non_failure = "done()"'),
+            ("run_workflow", 'child = "other.donna.md()"\nnext = "done()"'),
+        ],
+    )
+    def test_requires_id_for_operations_and_hints(self, kind: str, config: str) -> None:
+        result = self._construct(f'# Review\n\n## Step\n\n```toml donna\nkind = "donna.lib.{kind}"\n{config}\n```\n')
+
+        [error] = result.unwrap_err()
+        assert isinstance(error, workspace_errors.MarkdownInvalidSectionConfig)
+        assert error.artifact_id == make.ARTIFACT_ID
+        assert error.section_title == "Step"
+        assert error.field == "id"
+
     def test_constructs_artifact_with_default_primary_and_tail_config(self) -> None:
         result = self._construct(
-            '# Workflow\n\n## Done\n\n```toml donna\nkind = "donna.lib.finish"\n```\n\n## Notes\n\nFor reference.\n'
+            '# Workflow\n\n## Done\n\n```toml donna\nid = "{{ \'done\' }}"\nkind = "donna.lib.finish"\n```\n'
+            "\n## Notes\n\nFor reference.\n"
         )
 
         assert result.is_ok()
@@ -459,6 +512,8 @@ Choose {{ donna.lib.goto("finish") }} or `{{ donna.lib.goto("_approve") }}`.
         workflow, done, notes = artifact.sections
         assert [workflow.title, done.title, notes.title] == ["Workflow", "Done", "Notes"]
         assert workflow.primary
+        assert workflow.id == SectionId("primary")
+        assert done.id == SectionId("done")
         assert workflow.kind == LIB_WORKFLOW_KIND
         assert notes.kind == LIB_TEXT_KIND
         assert notes.description.strip() == "For reference."

@@ -1,6 +1,6 @@
 import copy
 from collections.abc import Mapping
-from typing import Sequence
+from typing import Self, Sequence
 
 import pydantic
 from llm_tool_cli.core.entities import BaseEntity
@@ -107,6 +107,15 @@ class BaseState(BaseEntity):
 
 
 class ConsistentState(BaseState):
+
+    @classmethod
+    def from_saved_bytes(cls, content: bytes) -> Result[Self]:
+        """Decode a saved session from UTF-8 JSON."""
+        try:
+            return Ok(cls.from_json(content.decode("utf-8")))
+        except (UnicodeDecodeError, pydantic.ValidationError) as exc:
+            error = machine_errors.SessionStateUnreadable(reason="Expected valid UTF-8 session JSON.")
+            return Err([error.with_cause(exc)])
 
     def mutator(self) -> "MutableState":
         return MutableState.model_validate(copy.deepcopy(self.model_dump()))

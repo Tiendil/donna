@@ -47,6 +47,8 @@ Usage MUST describe:
 
 - session and artifact commands.
 
+Usage MUST explain how to generate [workflow and session diagrams](cli.md#donna-diagram-command-group).
+It MUST direct agents to `donna -p llm skill workflows` to customize diagrams.
 It MUST NOT direct agents to run workflows without developer, project, or Donna instructions.
 
 ## Configuration fixture
@@ -109,6 +111,10 @@ Workflows MUST describe:
 - `donna.lib.include` for inserting UTF-8 file text.
 - using reusable template libraries.
 - validation expectations.
+
+Workflows MUST explain how Donna builds diagrams from workflow declarations and how [section overrides](diagrams.md#section-overrides) change their appearance.
+It MUST tell agents to omit `[diagram]` in new workflows and preserve existing settings unless the developer explicitly requests customization.
+In that case, it MUST tell agents to change only the requested settings.
 
 It MUST include a complete minimal workflow.
 

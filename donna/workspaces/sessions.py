@@ -1,10 +1,12 @@
 import shutil
 
 from llm_tool_cli.config.project import project_config
+from llm_tool_cli.core.result import Err, Ok, Result
 from llm_tool_cli.paths import ResolvedProjectPath
 
 from donna.domain.constants import STATE_FILE_NAME
 from donna.workspaces import config as workspace_config
+from donna.workspaces.errors import SessionReadFailed, SessionWriteFailed
 from donna.workspaces.files import FileFingerprint
 
 
@@ -35,19 +37,38 @@ def reset_dir() -> None:
     ensure_dir()
 
 
-def read_state() -> bytes | None:
+def read_state() -> Result[bytes | None]:
+    """Return the saved bytes, or None if the session file is missing."""
     path = _state_path()
-    if not path.exists():
-        return None
-
-    return path.read_bytes()
-
-
-def state_fingerprint() -> FileFingerprint | None:
-    return FileFingerprint.from_path(_state_path())
+    try:
+        return Ok(path.read_bytes())
+    except FileNotFoundError:
+        return Ok(None)
+    except OSError as exc:
+        return Err([SessionReadFailed(path=path, reason=exc.strerror or str(exc)).with_cause(exc)])
 
 
-def write_state(content: bytes) -> None:
-    ensure_dir()
+def state_fingerprint() -> Result[FileFingerprint | None]:
+    """Return None only for a missing session file. Other file types are invalid."""
     path = _state_path()
-    path.write_bytes(content)
+    try:
+        file_stat = path.stat()
+    except FileNotFoundError:
+        return Ok(None)
+    except OSError as exc:
+        return Err([SessionReadFailed(path=path, reason=exc.strerror or str(exc)).with_cause(exc)])
+
+    fingerprint = FileFingerprint.from_stat(file_stat)
+    if fingerprint is None:
+        return Err([SessionReadFailed(path=path, reason="Expected a regular file.")])
+    return Ok(fingerprint)
+
+
+def write_state(content: bytes) -> Result[None]:
+    path = _state_path()
+    try:
+        ensure_dir()
+        path.write_bytes(content)
+    except OSError as exc:
+        return Err([SessionWriteFailed(path=path, reason=exc.strerror or str(exc)).with_cause(exc)])
+    return Ok(None)

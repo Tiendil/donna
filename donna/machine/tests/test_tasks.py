@@ -11,7 +11,8 @@ from donna.machine.calls import OperationCall
 from donna.machine.changes import Change, ChangeSetTaskVariable
 from donna.machine.context import ExecutionContext, execution_context
 from donna.machine.errors import UnassignedTaskVariable
-from donna.machine.operations import OperationKind, OperationMeta
+from donna.machine.operations import OperationMeta
+from donna.machine.primitives import Primitive
 from donna.machine.state import MutableState
 from donna.machine.tasks import OperationVisit, ReturnToCaller, ReturnToCli, Task, WorkUnit
 from donna.machine.tests import make
@@ -19,7 +20,7 @@ from donna.machine.tests.helpers import MachineServices, native_values, services
 from donna.protocol import WorkflowResultCell
 
 
-class _VariableSettingOperation(OperationKind):
+class _VariableSettingOperation(Primitive):
     def execute_section(
         self,
         task: Task,

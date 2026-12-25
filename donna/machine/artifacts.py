@@ -21,6 +21,7 @@ from donna.machine.errors import (
     MultiplePrimarySectionsError,
     UnknownVariableType,
 )
+from donna.presentation import DiagramConfig, DiagramPresentation
 from donna.protocol import ArtifactStatusCell
 
 if TYPE_CHECKING:
@@ -73,6 +74,14 @@ class InputContractConfig(BaseEntity):
 class ArtifactSectionConfig(BaseEntity):
     id: SectionId
     kind: PythonPath
+    diagram: DiagramConfig = pydantic.Field(default_factory=DiagramConfig)
+
+    def resolve_diagram(self, title: str) -> DiagramPresentation:
+        """Resolve an ordinary section's presentation using its rendered heading.
+
+        Workflow configs override this method to mark the start node as an endpoint.
+        """
+        return self.diagram.resolve(title, is_endpoint=False)
 
 
 class ArtifactSectionMeta(BaseEntity):
@@ -86,6 +95,12 @@ class ArtifactSectionMeta(BaseEntity):
 
 
 class ArtifactSection(BaseEntity):
+    """A rendered section with its resolved diagram presentation.
+
+    For direct construction, use the section kind's config_class to parse the section
+    and pass diagram=config.resolve_diagram(title).
+    """
+
     id: SectionId
     artifact_id: ArtifactId
     kind: PythonPath
@@ -94,6 +109,7 @@ class ArtifactSection(BaseEntity):
     primary: bool = False
 
     meta: ArtifactSectionMeta
+    diagram: DiagramPresentation
 
 
 class Artifact(BaseEntity):

@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING, ClassVar, cast
 
+import pydantic
 from llm_tool_cli.core.result import Err, Ok, Result, unwrap_to_error
 from llm_tool_cli.output import output
 from llm_tool_cli.protocol import cell_shortcuts
@@ -11,12 +12,13 @@ from donna.machine.calls import QuotedOperationCall
 from donna.machine.errors import ArtifactValidationError
 from donna.machine.operations import (
     OperationConfig,
-    OperationKind,
     OperationMeta,
     Transition,
     validate_operation_transitions,
 )
+from donna.machine.primitives import Primitive
 from donna.machine.state_transitions import prepare_transition
+from donna.presentation import OperationDiagramConfig, Shape
 from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
 from donna.workspaces import markdown
 
@@ -33,11 +35,16 @@ class OutputMissingNextOperation(ArtifactValidationError):
     ]
 
 
+class OutputDiagramConfig(OperationDiagramConfig):
+    shape: Shape = Shape.parallelogram
+
+
 class OutputConfig(OperationConfig):
+    diagram: OutputDiagramConfig = pydantic.Field(default_factory=OutputDiagramConfig)
     next: QuotedOperationCall | None = None
 
 
-class Output(MarkdownTailSectionMixin, OperationKind):
+class Output(MarkdownTailSectionMixin, Primitive):
     config_class: ClassVar[type[OutputConfig]] = OutputConfig
 
     def markdown_construct_meta(

@@ -23,6 +23,7 @@ from donna.machine.errors import (
 )
 from donna.machine.operations import FsmMode, OperationMeta, Transition, WorkflowMeta
 from donna.machine.tests import make as machine_make
+from donna.presentation import Shape
 from donna.primitives.artifacts.workflow import (
     BuiltinWorkflowMeta,
     FinalOperationHasTransitions,
@@ -30,9 +31,10 @@ from donna.primitives.artifacts.workflow import (
     StartOperationMissing,
     UndeclaredWorkflowVariable,
     Workflow,
+    WorkflowConfig,
     WorkflowOutsideH1,
 )
-from donna.primitives.sections.hint import InvalidHintReference
+from donna.primitives.sections.hint import HintMeta, InvalidHintReference
 from donna.primitives.tests import make
 from donna.workspaces.errors import MarkdownInvalidSectionConfig
 from donna.workspaces.markdown import SectionSource
@@ -84,6 +86,14 @@ def operation_section(
 
 
 class TestWorkflowConfig:
+    def test_resolve_diagram__uses_a_stadium_for_the_workflow_start(self) -> None:
+        config = WorkflowConfig(id=SectionId("review"), kind=make.primitive_kind("donna.lib.workflow"))
+
+        diagram = config.resolve_diagram("Review")
+
+        assert diagram.label == "Review"
+        assert diagram.shape == Shape.stadium
+
     def test_model_validate__requires_local_hint_ids(self) -> None:
         [error] = construct_workflow('hints = ["common", "@/other.donna.md:review"]').unwrap_err()
 
@@ -141,6 +151,21 @@ class TestWorkflowConfig:
 
 
 class TestWorkflow:
+    @pytest.mark.parametrize(("config", "expected"), [("", "first"), ('start = "last()"', "last")])
+    def test_describe_control_flow__resolves_entry_and_orders_shared_hints(self, config: str, expected: str) -> None:
+        header = construct_workflow('hints = ["rules", "checks"]\n' + config).unwrap()
+        first = operation_section(id=SectionId("first"), fsm_mode=FsmMode.final)
+        last = operation_section(id=SectionId("last"), fsm_mode=FsmMode.final)
+        checks = machine_make.artifact_section(id=SectionId("checks"), meta=HintMeta(referenced_variables=[]))
+        rules = machine_make.artifact_section(id=SectionId("rules"), meta=HintMeta(referenced_variables=[]))
+        artifact = machine_make.artifact([header, first, last, checks, rules])
+
+        flow = Workflow().describe_control_flow(artifact, header.id).unwrap()
+
+        [start] = flow.routes
+        assert start.transition == Transition(destination_id=SectionId(expected), field="start", inputs_from={})
+        assert flow.hints == [checks.id, rules.id]
+
     @pytest.mark.parametrize("config", ["", "[vars]"])
     def test_markdown_construct_meta__allows_no_declarations(self, config: str) -> None:
         meta = construct_workflow(config).unwrap().meta

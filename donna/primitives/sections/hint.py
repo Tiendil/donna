@@ -99,6 +99,10 @@ class Hint(MarkdownTailSectionMixin, Primitive):
 
     forbidden_effects: ClassVar[frozenset[DirectiveEffect]] = frozenset({DirectiveEffect.transition})
 
+    def describe_control_flow(self, artifact: Artifact, section_id: SectionId) -> Result[None]:
+        """Referencing sections supply the hint IDs in their own control flow."""
+        return Ok(None)
+
     def markdown_construct_meta(
         self,
         artifact_id: ArtifactId,

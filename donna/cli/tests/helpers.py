@@ -9,6 +9,7 @@ from donna.cli.application import app
 
 COMMAND_MODULES = (
     "donna.cli.commands.artifacts",
+    "donna.cli.commands.diagrams",
     "donna.cli.commands.sessions",
 )
 

@@ -6,9 +6,22 @@ from donna.domain.internal_ids import ActionRequestId, TaskId, WorkUnitId
 from donna.domain.python_path import PythonPath
 from donna.domain.variable_types import IntegerType, StringType
 from donna.machine.action_requests import ActionRequest
-from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionMeta, VariableConfig
+from donna.machine.artifacts import (
+    Artifact,
+    ArtifactSection,
+    ArtifactSectionConfig,
+    ArtifactSectionMeta,
+    VariableConfig,
+)
 from donna.machine.calls import ChildOutput, OperationCall
-from donna.machine.operations import FsmMode, OperationMeta, Transition, WorkflowCallMeta, WorkflowMeta
+from donna.machine.operations import (
+    FsmMode,
+    OperationConfig,
+    OperationMeta,
+    Transition,
+    WorkflowCallMeta,
+    WorkflowMeta,
+)
 from donna.machine.state import MutableState
 from donna.machine.tasks import OperationVisit, ReturnToCli, Task, VariableValues, WorkUnit
 from donna.machine.templates import ArtifactRenderContext, RenderMode
@@ -36,6 +49,11 @@ def artifact_section(  # noqa: CFQ002
     primary: bool = False,
     meta: ArtifactSectionMeta | None = None,
 ) -> ArtifactSection:
+    config = (
+        OperationConfig(id=id, kind=kind, fsm_mode=meta.fsm_mode)
+        if isinstance(meta, OperationMeta)
+        else ArtifactSectionConfig(id=id, kind=kind)
+    )
     return ArtifactSection(
         id=id,
         artifact_id=artifact_id,
@@ -44,6 +62,7 @@ def artifact_section(  # noqa: CFQ002
         description=description,
         primary=primary,
         meta=meta or ArtifactSectionMeta(),
+        diagram=config.resolve_diagram(title),
     )
 
 

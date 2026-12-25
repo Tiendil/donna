@@ -7,7 +7,8 @@ from llm_tool_cli.protocol import cell_shortcuts
 from donna.domain.artifact_ids import ArtifactId
 from donna.domain.ids import SectionId
 from donna.machine.artifacts import Artifact, ArtifactSectionConfig, ArtifactSectionMeta
-from donna.machine.operations import FsmMode, OperationConfig, OperationKind, OperationMeta
+from donna.machine.operations import FsmMode, OperationConfig, OperationMeta
+from donna.machine.primitives import Primitive
 from donna.primitives.sections.tail_section import MarkdownTailSectionMixin
 from donna.workspaces import markdown
 
@@ -20,7 +21,7 @@ class FinishWorkflowConfig(OperationConfig):
     fsm_mode: Literal[FsmMode.final] = FsmMode.final
 
 
-class FinishWorkflow(MarkdownTailSectionMixin, OperationKind):
+class FinishWorkflow(MarkdownTailSectionMixin, Primitive):
     @unwrap_to_error
     def execute_section(
         self, task: "Task", unit: "WorkUnit", artifact: Artifact, section_id: SectionId

@@ -10,16 +10,20 @@ from donna.domain.internal_ids import ActionRequestId
 from donna.machine.action_requests import ActionRequest
 from donna.machine.artifacts import Artifact, ArtifactSection, ArtifactSectionConfig, ArtifactSectionMeta
 from donna.machine.caches import caches
+from donna.machine.errors import ArtifactValidationError
 from donna.machine.operations import (
+    FlowRoute,
     FsmMode,
     OperationConfig,
-    OperationKind,
     OperationMeta,
+    SectionFlow,
     Transition,
     get_workflow_meta,
 )
+from donna.machine.primitives import Primitive
 from donna.machine.tasks import Task, VariableValues, WorkUnit
 from donna.machine.templates import ArtifactRenderContext, RenderMode
+from donna.presentation import DiagramText, OperationDiagramConfig, Shape
 from donna.primitives.sections.hint import (
     HintMeta,
     HintReferences,
@@ -35,7 +39,23 @@ if TYPE_CHECKING:
     from donna.machine.changes import Change
 
 
+class UnknownDiagramChoice(ArtifactValidationError):
+    code: str = "donna.workflows.unknown_diagram_choice"
+    message: str = "Section `{error.section_id}` has no destination for `diagram.choices.{error.choice}`."
+    ways_to_fix: list[str] = ["Use a local destination ID from a `goto` in this request."]
+    choice: SectionId
+
+
+class RequestActionDiagramConfig(OperationDiagramConfig):
+    shape: Shape = Shape.trap_t
+    choices: dict[SectionId, DiagramText] = pydantic.Field(default_factory=dict)
+
+    def choice_labels(self) -> dict[SectionId, str]:
+        return self.choices
+
+
 class RequestActionConfig(OperationConfig):
+    diagram: RequestActionDiagramConfig = pydantic.Field(default_factory=RequestActionDiagramConfig)
     hints: UniqueHintIds = pydantic.Field(default_factory=list)
 
     @pydantic.field_validator("fsm_mode", mode="after")
@@ -72,8 +92,16 @@ def resolve_action_hints(
     return Ok(hints)
 
 
-class RequestAction(MarkdownTailSectionMixin, OperationKind):
+class RequestAction(MarkdownTailSectionMixin, Primitive):
     config_class: ClassVar[type[RequestActionConfig]] = RequestActionConfig
+
+    @unwrap_to_error
+    def describe_control_flow(self, artifact: Artifact, section_id: SectionId) -> Result[SectionFlow]:
+        section = artifact.get_section(section_id).unwrap()
+        assert isinstance(section.meta, RequestActionMeta)
+        hints = resolve_hint_references(artifact, section).unwrap()
+        routes = [FlowRoute(transition=route) for route in section.meta.allowed_transitions]
+        return Ok(SectionFlow(routes=routes, hints=[hint.id for hint in hints]))
 
     def markdown_construct_meta(
         self,
@@ -87,6 +115,11 @@ class RequestAction(MarkdownTailSectionMixin, OperationKind):
         destinations = dict.fromkeys(
             destination for analysis in source.analysis.body for destination in analysis.transitions
         )
+        for choice in request_config.diagram.choices:
+            if choice not in destinations:
+                return Err(
+                    [UnknownDiagramChoice(artifact_id=artifact_id, section_id=request_config.id, choice=choice)]
+                )
 
         return Ok(
             RequestActionMeta(

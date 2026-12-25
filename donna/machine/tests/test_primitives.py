@@ -1,8 +1,10 @@
 import pytest
 
 from donna.domain.id_paths import NormalizedRawIdPath
+from donna.domain.ids import SectionId
 from donna.domain.python_path import PythonPath
 from donna.machine import errors as machine_errors
+from donna.machine.operations import FsmMode, OperationMeta
 from donna.machine.primitives import Primitive, resolve_primitive
 from donna.machine.tests import make
 
@@ -30,12 +32,25 @@ class TestPrimitive:
         error = exception_info.value
         assert error.details == {"primitive_name": "Primitive", "method_name": "execute_section()"}
 
-    def test_apply_directive__raises_unsupported_method(self) -> None:
-        with pytest.raises(machine_errors.PrimitiveMethodUnsupported) as exception_info:
-            sample_primitive.apply_directive(make.directive_context())
+    def test_describe_control_flow__keeps_the_declared_transition_order(self) -> None:
+        transitions = make.goto_transitions(SectionId("retry"), SectionId("done"))
+        section = make.artifact_section(meta=OperationMeta(allowed_transitions=transitions))
+        artifact = make.artifact([section])
 
-        error = exception_info.value
-        assert error.details == {"primitive_name": "Primitive", "method_name": "apply_directive()"}
+        flow = sample_primitive.describe_control_flow(artifact, section.id).unwrap()
+
+        assert flow is not None
+        assert [route.transition for route in flow.routes] == transitions
+        assert all(route.condition is None and not route.is_failure for route in flow.routes)
+
+    def test_describe_control_flow__keeps_a_final_operation_without_routes(self) -> None:
+        section = make.artifact_section(meta=OperationMeta(fsm_mode=FsmMode.final, allowed_transitions=[]))
+        artifact = make.artifact([section])
+
+        flow = sample_primitive.describe_control_flow(artifact, section.id).unwrap()
+
+        assert flow is not None
+        assert flow.routes == []
 
 
 class TestResolvePrimitive:
@@ -72,12 +87,9 @@ class TestResolvePrimitive:
         assert error.import_path == "donna.machine.tests.test_primitives.missing_primitive"
         assert error.module_path == "donna.machine.tests.test_primitives"
 
-    def test_object_is_not_primitive(self) -> None:
-        result = resolve_primitive(
-            PythonPath(NormalizedRawIdPath("donna.machine.tests.test_primitives.sample_non_primitive"))
-        )
+    @pytest.mark.parametrize("path", ["donna.machine.tests.test_primitives.sample_non_primitive", "donna.lib.goto"])
+    def test_rejects_non_primitive_objects(self, path: str) -> None:
+        [error] = resolve_primitive(PythonPath(NormalizedRawIdPath(path))).unwrap_err()
 
-        assert result.is_err()
-        error = result.unwrap_err()[0]
         assert isinstance(error, machine_errors.PrimitiveNotPrimitive)
-        assert error.import_path == "donna.machine.tests.test_primitives.sample_non_primitive"
+        assert error.import_path == path

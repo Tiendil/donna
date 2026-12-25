@@ -27,6 +27,7 @@ As a bonus, **Donna saves tokens** because the agent does not need to reason abo
 - **Agent-aware automation** — Scripted steps run automatically; agent work is requested when needed.
 - **Nested workflows** — Workflows can start child workflows, generate new ones, or delegate workflow selection to the agent.
 - **Readable workflow sources** — Each workflow is a single Markdown file with a clear structure.
+- **Mermaid diagrams** — Preview the paths through a workflow or see what’s waiting in the current session.
 - **Built-in help for agents** — Your agent can run `donna skill` to get detailed docs written for agents.
 - **Local session state** — Workflow progress stays inspectable and resumable inside the project.
 - **Progress journaling** — Live console messages keep agents informed during long operations; an optional command forwards them externally.
@@ -37,30 +38,51 @@ I use Donna to develop Donna itself — you can find real examples of workflows 
 
 Below you'll find a simplified workflow that checks the current time, asks the agent whether it is time to drink tea, and branches according to the agent's answer.
 
-Here is its schema:
+From the repository root, preview [`time_to_drink_tea.donna.md`](./workflows/examples/time_to_drink_tea.donna.md) without running it.
 
-```
-[Get Current Time]
-          |
-          v
-   [Ask About Tea]
-          |
-     +----+----+
-     |         |
-    yes        no
-     |         |
-     v         |
-  [Turn On     |
-   Kettle]     |
-     |         |
-     +----+----+
-          |
-          v
-       [Finish]
-
+```bash
+donna diagram workflow @/workflows/examples/time_to_drink_tea.donna.md
 ```
 
-Actual workflow code:
+The default `human` output is [Mermaid source](#mermaid-diagrams).
+A blue border marks the start and an orange border marks the finish.
+In this flowchart, the rectangle marks a script that Donna runs automatically. The inverted trapezoids mark steps where Donna waits for the agent.
+
+**Get Current Time** saves the script’s standard output in `current_time`. Both arrows show this as *stdout → current_time*.
+
+- **Success** — At **Ask About Tea**, the agent chooses **Turn On Kettle** for “yes” or **Finish** for “no”.
+- **Failure** — Donna skips the question and goes straight to **Finish**.
+
+```mermaid
+---
+config:
+  flowchart:
+    wrappingWidth: 400
+---
+flowchart TB
+    w_0(["Is it time to drink tea?"])
+    w_1["Get Current Time"]
+    w_2[\"Ask About Tea"/]
+    w_3[\"Turn On Kettle"/]
+    w_4(["Finish"])
+    w_0 --> w_1
+    w_1 -->|"`Success
+*stdout → current_time*`"| w_2
+    w_1 -->|"`Failure
+*stdout → current_time*`"| w_4
+    w_2 --> w_3
+    w_2 --> w_4
+    w_3 --> w_4
+    classDef start stroke:#1F81DE,stroke-width:3px
+    class w_0 start
+    classDef finish stroke:#C56A00,stroke-width:3px
+    class w_4 finish
+```
+
+<details>
+  <summary>How it works</summary>
+
+### Workflow source
 
 ````markdown
 # Is it time to drink tea?
@@ -125,10 +147,7 @@ kind = "donna.lib.finish"
 The workflow is complete. You are a good butler.
 ````
 
-<details>
-  <summary>How it works</summary>
-
-How to read workflow's source:
+### How to read the workflow
 
 - The H1 section is the workflow section. It gives Donna the workflow title and summary that appear in `donna list`. Here we also declare `current_time` as a string.
 - Each H2 section is an operation section. Donna runs operations in the order selected by the workflow state machine.
@@ -361,6 +380,40 @@ Read the built-in usage documentation:
 donna skill usage
 ```
 
+### Mermaid diagrams
+
+Preview [`time_to_drink_tea.donna.md`](#example) or inspect the current session.
+Neither command runs a workflow or changes the session.
+
+```bash
+donna diagram workflow @/workflows/examples/time_to_drink_tea.donna.md -o tea.mmd
+donna diagram session
+```
+
+- `diagram workflow` shows possible paths, including loops. Add `--depth 1` to [expand direct child workflows](./specs/behavior/diagrams.md#nested-workflows).
+- `diagram session` shows active and suspended workflows, pending requests and queued steps.
+
+Both commands print Mermaid source by default. `-o tea.mmd` writes it to a file, replacing any previous contents.
+
+Operation IDs are hidden by default. `--ids` adds them and shows file paths for child workflows in a preview or for each run in a session.
+
+Use `--direction LR` for a left-to-right flowchart or `--syntax agentflow` for [Agentflow](https://mermaid.js.org/syntax/agentflow.html#declaring-a-diagram) (Mermaid 12.3 or later).
+
+Donna generates source without a Mermaid installation. To render an image, use [Mermaid CLI](https://github.com/mermaid-js/mermaid-cli).
+
+```bash
+mmdc -i tea.mmd -o tea.svg
+mmdc -i tea.mmd -o tea.png
+```
+
+With Node.js 20 or later, pipe Donna’s output to [Mermaid 13](https://mermaid.js.org/config/mermaidCLI) for a terminal preview.
+In this preview, both scripts and action requests appear as rectangles.
+
+```bash
+donna diagram workflow @/workflows/examples/time_to_drink_tea.donna.md \
+  | npx mermaid@13 render --format ascii
+```
+
 ### Output protocols
 
 Select the output protocol with the global `-p` option before the subcommand:
@@ -391,6 +444,8 @@ You can get detailed documentation by running `donna skill workflows` or asking 
 Donna workflow artifacts are Markdown files ending with `.donna.md`. Donna discovers them by recursively scanning the configured `workflow_dirs`.
 
 A workflow file has one H1 section for the workflow and H2 sections for operations. Section config is written in fenced `toml donna` code blocks. Transitions are declared in operation config or request text, depending on the operation kind, and validated before execution.
+
+Give every operation and hint a unique `id` within the file. Donna uses headings as diagram labels unless you [override them in `[diagram]`](./specs/behavior/diagrams.md#section-overrides).
 
 Common built-in operation kinds:
 

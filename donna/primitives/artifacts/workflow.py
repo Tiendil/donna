@@ -21,8 +21,10 @@ from donna.machine.artifacts import (
 from donna.machine.calls import QuotedOperationCall
 from donna.machine.errors import ArtifactValidationError, WorkflowSectionNotWorkflow
 from donna.machine.operations import (
+    FlowRoute,
     FsmMode,
     OperationMeta,
+    SectionFlow,
     Transition,
     WorkflowCallMeta,
     WorkflowMeta,
@@ -31,6 +33,7 @@ from donna.machine.operations import (
 )
 from donna.machine.primitives import Primitive
 from donna.machine.state_transitions import prepare_transition
+from donna.presentation import DiagramPresentation
 from donna.primitives.sections.hint import HintReferences, UniqueHintIds, resolve_hint_references
 from donna.workspaces import markdown
 from donna.workspaces.markdown_parser import MarkdownSectionMixin
@@ -102,6 +105,9 @@ class WorkflowConfig(ArtifactSectionConfig):
     vars: dict[VariableName, VariableConfig] = pydantic.Field(default_factory=dict)
     contract: WorkflowContractConfig = pydantic.Field(default_factory=WorkflowContractConfig)
 
+    def resolve_diagram(self, title: str) -> DiagramPresentation:
+        return self.diagram.resolve(title, is_endpoint=True)
+
     @pydantic.field_validator("contract")
     @classmethod
     def validate_variable_references(
@@ -142,6 +148,13 @@ class BuiltinWorkflowMeta(WorkflowMeta, HintReferences):
 
 class Workflow(MarkdownSectionMixin, Primitive):
     config_class: ClassVar[type[WorkflowConfig]] = WorkflowConfig
+
+    @unwrap_to_error
+    def describe_control_flow(self, artifact: Artifact, section_id: SectionId) -> Result[SectionFlow]:
+        section = artifact.get_section(section_id).unwrap()
+        start = self._resolve_start_transition(artifact, section).unwrap()
+        hints = resolve_hint_references(artifact, section).unwrap()
+        return Ok(SectionFlow(routes=[FlowRoute(transition=start)], hints=[h.id for h in hints]))
 
     def markdown_construct_section(
         self,

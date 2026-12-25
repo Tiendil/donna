@@ -12,6 +12,7 @@ from donna.domain.constants import STATE_FILE_NAME
 from donna.workspaces import config as workspace_config
 from donna.workspaces import sessions
 from donna.workspaces.config import Config
+from donna.workspaces.errors import SessionReadFailed, SessionWriteFailed
 from donna.workspaces.files import FileFingerprint
 
 
@@ -83,40 +84,94 @@ class TestReadState:
     ) -> None:
         with _session_globals(tmp_path):
 
-            assert sessions.read_state() is None
+            assert sessions.read_state().unwrap() is None
             assert not (tmp_path / ".session" / "donna").exists()
 
     def test_read_state__returns_state_bytes(self, mocker: MockerFixture, tmp_path: pathlib.Path) -> None:
         with _session_globals(tmp_path):
-            sessions.write_state(b"state")
+            sessions.write_state(b"state").unwrap()
 
-            assert sessions.read_state() == b"state"
+            assert sessions.read_state().unwrap() == b"state"
+
+    def test_read_state__reports_inaccessible_file(self, mocker: MockerFixture, tmp_path: pathlib.Path) -> None:
+        with _session_globals(tmp_path):
+            sessions.write_state(b"state").unwrap()
+            cause = PermissionError("read denied")
+            mocker.patch.object(pathlib.Path, "read_bytes", side_effect=cause)
+
+            [error] = sessions.read_state().unwrap_err()
+
+            assert isinstance(error, SessionReadFailed)
+            assert error.path == tmp_path / ".session/donna" / STATE_FILE_NAME
+            assert error.reason == str(cause)
+            assert error.cause == cause
 
 
 class TestWriteState:
     def test_write_state__creates_session_directory_and_writes_state_bytes(self, tmp_path: pathlib.Path) -> None:
         with _session_globals(tmp_path):
-            sessions.write_state(b"state")
+            sessions.write_state(b"state").unwrap()
 
             assert (tmp_path / ".session" / "donna" / STATE_FILE_NAME).read_bytes() == b"state"
 
+    @pytest.mark.parametrize("operation", ["mkdir", "write_bytes"])
+    def test_write_state__reports_filesystem_failure(
+        self, mocker: MockerFixture, tmp_path: pathlib.Path, operation: str
+    ) -> None:
+        with _session_globals(tmp_path):
+            cause = PermissionError("write denied")
+            mocker.patch.object(pathlib.Path, operation, side_effect=cause)
+
+            [error] = sessions.write_state(b"state").unwrap_err()
+
+            assert isinstance(error, SessionWriteFailed)
+            assert error.path == tmp_path / ".session/donna" / STATE_FILE_NAME
+            assert error.reason == str(cause)
+            assert error.cause == cause
+            assert not error.path.exists()
+
 
 class TestStateFingerprint:
+    def test_state_fingerprint__reports_inaccessible_path(self, mocker: MockerFixture, tmp_path: pathlib.Path) -> None:
+        with _session_globals(tmp_path):
+            cause = PermissionError(13, "access denied", str(tmp_path))
+            stat = mocker.patch.object(pathlib.Path, "stat", side_effect=cause)
+
+            result = sessions.state_fingerprint()
+            mocker.stop(stat)
+
+            [error] = result.unwrap_err()
+            assert isinstance(error, SessionReadFailed)
+            assert error.path == tmp_path / ".session/donna" / STATE_FILE_NAME
+            assert error.reason == cause.strerror
+            assert error.cause == cause
+
+    def test_state_fingerprint__rejects_directory(self, tmp_path: pathlib.Path) -> None:
+        with _session_globals(tmp_path):
+            path = sessions.dir() / STATE_FILE_NAME
+            path.mkdir()
+
+            [error] = sessions.state_fingerprint().unwrap_err()
+
+            assert isinstance(error, SessionReadFailed)
+            assert error.path == path
+            assert error.reason
+
     def test_state_fingerprint__returns_none_for_missing_state_file(
         self, mocker: MockerFixture, tmp_path: pathlib.Path
     ) -> None:
         with _session_globals(tmp_path):
 
-            assert sessions.state_fingerprint() is None
+            assert sessions.state_fingerprint().unwrap() is None
             assert not (tmp_path / ".session" / "donna").exists()
 
     def test_state_fingerprint__returns_fingerprint_for_state_file(
         self, mocker: MockerFixture, tmp_path: pathlib.Path
     ) -> None:
         with _session_globals(tmp_path):
-            sessions.write_state(b"state")
+            sessions.write_state(b"state").unwrap()
 
-            assert sessions.state_fingerprint() == FileFingerprint.from_path(
+            assert sessions.state_fingerprint().unwrap() == FileFingerprint.from_path(
                 tmp_path / ".session" / "donna" / STATE_FILE_NAME
             )
 

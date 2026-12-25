@@ -7,17 +7,43 @@ from donna.machine.changes import ChangeAddActionRequest
 from donna.machine.operations import FsmMode, Transition, WorkflowMeta
 from donna.machine.tests import make as machine_make
 from donna.machine.tests.helpers import MachineServices, services_scope
+from donna.presentation import Shape
 from donna.primitives.artifacts.workflow import BuiltinWorkflowMeta
 from donna.primitives.sections.hint import HintMeta, InvalidHintReference, UnassignedHintVariable
 from donna.primitives.sections.request_action import (
     RequestAction,
     RequestActionConfig,
+    RequestActionDiagramConfig,
     RequestActionMeta,
     resolve_action_hints,
 )
 from donna.primitives.tests import make
 from donna.protocol import HintCell
 from donna.workspaces.tests import make as workspace_make
+
+
+class TestRequestActionDiagramConfig:
+    @pytest.mark.parametrize("label", ["Y", " Approve "])
+    def test_resolve__preserves_custom_shape_and_choice_labels(self, label: str) -> None:
+        config = RequestActionDiagramConfig.model_validate({"shape": "hex", "choices": {"done": label}})
+
+        diagram = config.resolve("Review", is_endpoint=False)
+
+        assert diagram.choices == {SectionId("done"): label}
+        assert diagram.shape == Shape.hexagon
+
+    def test_model_validate__rejects_empty_choice_label(self) -> None:
+        with pytest.raises(ValidationError) as caught:
+            RequestActionDiagramConfig.model_validate({"choices": {"done": ""}})
+
+        [error] = caught.value.errors()
+        assert error["loc"] == ("choices", "done")
+
+    def test_resolve__defaults_to_inverted_trapezoid_without_choice_labels(self) -> None:
+        diagram = RequestActionDiagramConfig(label="Review").resolve("Ask", is_endpoint=False)
+
+        assert diagram.shape == Shape.trap_t
+        assert diagram.choices == {}
 
 
 class TestRequestActionConfig:
@@ -63,6 +89,21 @@ class TestResolveActionHints:
 
 
 class TestRequestAction:
+    def test_describe_control_flow__keeps_destinations_and_only_local_hints(self) -> None:
+        shared = machine_make.artifact_section(id=SectionId("rules"), meta=HintMeta(referenced_variables=[]))
+        local = machine_make.artifact_section(id=SectionId("checks"), meta=HintMeta(referenced_variables=[]))
+        primary = machine_make.artifact_section(primary=True, meta=BuiltinWorkflowMeta(hints=frozenset({shared.id})))
+        choices = machine_make.goto_transitions(SectionId("retry"), SectionId("done"))
+        request = machine_make.artifact_section(
+            id=SectionId("ask"), meta=RequestActionMeta(allowed_transitions=choices, hints=frozenset({local.id}))
+        )
+        artifact = machine_make.artifact([primary, request, shared, local])
+
+        flow = RequestAction().describe_control_flow(artifact, request.id).unwrap()
+
+        assert [route.transition for route in flow.routes] == choices
+        assert flow.hints == [local.id]
+
     def test_validate_section__reports_its_own_invalid_reference(self) -> None:
         primary = machine_make.artifact_section(
             primary=True, meta=BuiltinWorkflowMeta(hints=frozenset({SectionId("other")}))
