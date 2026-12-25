@@ -71,7 +71,7 @@ flowchart TB
 <details>
   <summary>How it works</summary>
 
-Actual workflow code:
+### Workflow source
 
 ````markdown
 # Is it time to drink tea?
@@ -136,7 +136,7 @@ kind = "donna.lib.finish"
 The workflow is complete. You are a good butler.
 ````
 
-How to read workflow's source:
+### How to read the workflow
 
 - The H1 section is the workflow section. It gives Donna the workflow title and summary that appear in `donna list`. Here we also declare `current_time` as a string.
 - Each H2 section is an operation section. Donna runs operations in the order selected by the workflow state machine.
